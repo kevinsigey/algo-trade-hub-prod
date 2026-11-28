@@ -320,3 +320,24 @@ def test_no_cached_payload_waits_for_lock_with_timeout(monkeypatch):
     result = cw.watch()
     assert "coins" in result
     assert cw._cache["payload"] is not None
+
+
+def test_overnight_read_implies_the_opening_gap_from_btc_since_the_close():
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+    et = ZoneInfo("America/New_York")
+    fri_close = datetime(2026, 11, 27, 16, tzinfo=et)  # Fri Nov 27 2026 is a session
+    key = int(fri_close.timestamp() * 1000) - 3600 * 1000
+    sat = datetime(2026, 11, 28, 15, tzinfo=et).astimezone(UTC)
+    out = cw.overnight_read(sat, [(key, 100.0)], 98.0)
+    assert out["state"] == "closed" and out["btc_move_pct"] == -2.0
+    assert out["since"].startswith("2026-11-27T16:00")
+    assert out["next_open"].startswith("2026-11-30T09:30")
+    assert out["implied"]["QQQ"]["gap_pct"] == round(0.37 * -2.0, 2)
+    # After Monday's close the next open is Tuesday, never the same day.
+    mon_eve = datetime(2026, 11, 30, 18, tzinfo=et).astimezone(UTC)
+    assert cw.overnight_read(mon_eve, [], 98.0)["next_open"].startswith("2026-12-01T09:30")
+    # Missing anchor: no move, never a zero.
+    assert cw.overnight_read(sat, [], 98.0)["btc_move_pct"] is None
+    # During the session the read stands down.
+    assert cw.overnight_read(datetime(2026, 11, 30, 11, tzinfo=et).astimezone(UTC), [(key, 100.0)], 98.0)["state"] == "open"

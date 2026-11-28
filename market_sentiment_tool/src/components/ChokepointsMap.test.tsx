@@ -32,29 +32,37 @@ const VIEW = {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+/** The dashboard redesign (2026-11-28) keeps every tile, the flow strip and the coverage banner
+ * behind the Signals card's "Show all": open it and read inside the dialog. */
+async function openSignals() {
+  fireEvent.click(within(await screen.findByLabelText("Signals")).getByRole("button", { name: /Show all/ }));
+  return within(screen.getByRole("dialog", { name: "Chokepoint signals, every feed" }));
+}
+
 describe("ChokepointsMap", () => {
   it("renders tiles, feed health, layer chips and delta cards", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(VIEW), { status: 200 })));
     const { container } = render(<ChokepointsMap />);
     expect(await screen.findByText(/Strait of Hormuz/)).toBeInTheDocument();
-    expect(screen.getByText(/Ships \(AIS\): live/)).toBeInTheDocument();
-    expect(screen.getByText(/Military flights: unknown/)).toBeInTheDocument();
+    // Feed health is one chip; each feed's state is in its tooltip.
+    expect(screen.getByText("1 of 2 feeds live")).toHaveAttribute("title", expect.stringMatching(/Ships \(AIS\): live[\s\S]*Military flights: unknown/));
     expect(container.querySelectorAll("img").length).toBeGreaterThanOrEqual(12);
-    expect(screen.getByText("Tankers in the gate")).toBeInTheDocument();
-    expect(screen.getByText(/\+20% vs median 10/)).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Signals")).getByText("Tankers in the gate")).toBeInTheDocument();
     expect(container.querySelector('[title="Transit gate"]')).not.toBeNull();
     // Ships and aircraft are plotted as big markers, not text (Kevin, 2026-11-03)
     expect(container.querySelector('[aria-label*="TANKER ONE"]')).not.toBeNull();
     expect(container.querySelector('[aria-label*="RCH123"]')).not.toBeNull();
     expect(screen.getByRole("button", { name: /ships \(2\)/ })).toBeInTheDocument();
-    expect(screen.getByText("Vessels tracked")).toBeInTheDocument();
-    expect(screen.getByText(/Tankers 1 · ISR 2/)).toBeInTheDocument();
     // the ships layer toggles the markers off
     fireEvent.click(screen.getByRole("button", { name: /ships \(2\)/ }));
     expect(container.querySelector('[aria-label*="TANKER ONE"]')).toBeNull();
     // terminals layer is off by default; toggling shows its boxes
     fireEvent.click(screen.getByRole("button", { name: "terminals" }));
     expect(container.querySelectorAll('[title="Fujairah"]').length).toBe(2);
+    const all = await openSignals();
+    expect(all.getByText(/\+20% vs median 10/)).toBeInTheDocument();
+    expect(all.getByText("Vessels tracked")).toBeInTheDocument();
+    expect(all.getByText(/Tankers 1 · ISR 2/)).toBeInTheDocument();
   });
 
   it("shows the PortWatch flow strip with its lag stated", async () => {
@@ -68,12 +76,15 @@ describe("ChokepointsMap", () => {
     } };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(withFlow), { status: 200 })));
     render(<ChokepointsMap />);
-    expect(await screen.findByText(/Ship flow · IMF PortWatch/)).toBeInTheDocument();
-    expect(screen.getByText(/Tankers 19.5\/day/)).toBeInTheDocument();
-    expect(screen.getByText(/vs 26 baseline/)).toBeInTheDocument();
-    expect(screen.getByText(/Latest day 2026-10-26: 21 tankers · 55 ships/)).toBeInTheDocument();
-    expect(screen.getByText(/8-day lag/)).toBeInTheDocument();
-    expect(screen.getByText(/a floor, not a total/)).toBeInTheDocument();
+    // The headline card leads with the 7-day tanker count.
+    expect(within(await screen.findByLabelText("Ship flow headline")).getByText("19.5")).toBeInTheDocument();
+    const all = await openSignals();
+    expect(all.getByText(/Ship flow · IMF PortWatch/)).toBeInTheDocument();
+    expect(all.getByText(/Tankers 19.5\/day/)).toBeInTheDocument();
+    expect(all.getByText(/vs 26 baseline/)).toBeInTheDocument();
+    expect(all.getByText(/Latest day 2026-10-26: 21 tankers · 55 ships/)).toBeInTheDocument();
+    expect(all.getByText(/8-day lag/)).toBeInTheDocument();
+    expect(all.getByText(/a floor, not a total/)).toBeInTheDocument();
   });
 
   it("renders nothing when the read API is down", async () => {
@@ -92,12 +103,13 @@ describe("ChokepointsMap", () => {
     ] };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(blind), { status: 200 })));
     render(<ChokepointsMap />);
-    expect(await screen.findByText("Barrels moving")).toBeInTheDocument();
-    expect(screen.getByText("Not visible live")).toBeInTheDocument();
-    expect(screen.queryByText("See the satellite count below")).not.toBeInTheDocument();
-    expect(screen.getByText(/Above normal\./)).toBeInTheDocument();
-    expect(screen.getByText(/Oil's range widens/)).toBeInTheDocument();
-    expect(screen.getByText("In the oil model's test")).toBeInTheDocument();
+    const all = await openSignals();
+    expect(all.getByText("Barrels moving")).toBeInTheDocument();
+    expect(all.getByText("Not visible live")).toBeInTheDocument();
+    expect(all.queryByText("See the satellite count below")).not.toBeInTheDocument();
+    expect(all.getByText(/Above normal\./)).toBeInTheDocument();
+    expect(all.getByText(/Oil's range widens/)).toBeInTheDocument();
+    expect(all.getByText("In the oil model's test")).toBeInTheDocument();
   });
 
   it("masks only the gate cards when the region is seen but the gate is blind", async () => {
@@ -118,12 +130,13 @@ describe("ChokepointsMap", () => {
     ] };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(view), { status: 200 })));
     render(<ChokepointsMap />);
-    expect(await screen.findByText("Barrels moving")).toBeInTheDocument();
+    const all = await openSignals();
+    expect(all.getByText("Barrels moving")).toBeInTheDocument();
     // Exactly the two gate cards mask; the two region cards show their
     // zeros. Asserted per card, scoped with `within`: a bare count of "0"
     // texts cannot say which cards masked.
     const card = (label: string) => {
-      const el = screen.getByText(label).closest(".rounded-lg");
+      const el = all.getByText(label).closest(".rounded-lg");
       if (!el) throw new Error(`no card rendered for ${label}`);
       return within(el as HTMLElement);
     };
@@ -135,7 +148,7 @@ describe("ChokepointsMap", () => {
       expect(card(label).getByText("0")).toBeInTheDocument();
       expect(card(label).queryByText("Not visible live")).not.toBeInTheDocument();
     }
-    expect(screen.getByText(/Ship coverage is thin/)).toBeInTheDocument();
+    expect(all.getByText(/Ship coverage is thin/)).toBeInTheDocument();
   });
 
   it("trusts the stored coverage metrics over the capped vessel list", async () => {
@@ -154,12 +167,12 @@ describe("ChokepointsMap", () => {
     ] };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(view), { status: 200 })));
     render(<ChokepointsMap />);
-    expect(await screen.findByText("Barrels moving")).toBeInTheDocument();
-    const gateCard = screen.getByText("Tankers in the gate").closest(".rounded-lg");
+    const all = await openSignals();
+    const gateCard = all.getByText("Tankers in the gate").closest(".rounded-lg");
     if (!gateCard) throw new Error("no gate card rendered");
     expect(within(gateCard as HTMLElement).getByText("Not visible live")).toBeInTheDocument();
     expect(within(gateCard as HTMLElement).queryByText("7")).not.toBeInTheDocument();
-    expect(screen.getByText(/300 ships seen, 0 in the transit gate, 290 with a known type/))
+    expect(all.getByText(/300 ships seen, 0 in the transit gate, 290 with a known type/))
       .toBeInTheDocument();
   });
 
@@ -180,34 +193,39 @@ describe("ChokepointsMap", () => {
     } };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(withIncidents), { status: 200 })));
     render(<ChokepointsMap />);
-    expect(await screen.findByText(/Reported incidents · UKMTO/)).toBeInTheDocument();
-    expect(screen.getByText(/Latest 2026-11-11 · 2 in the region/)).toBeInTheDocument();
-    expect(screen.getByText(/UKMTO 204-26/)).toBeInTheDocument();
-    expect(screen.getByText(/struck by an unknown projectile/)).toBeInTheDocument();
-    expect(screen.getByText(/a floor, not a total/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /UKMTO Recent Incidents/ }))
+    // On the page: one line per incident (newest first), the story in its tooltip, beside the map.
+    const panel = await screen.findByLabelText("Reported incidents, UKMTO");
+    const lines = within(panel).getAllByRole("listitem");
+    expect(lines[0]).toHaveTextContent("Attack");
+    expect(lines[0]).toHaveAttribute("title", expect.stringContaining("struck by an unknown projectile"));
+    expect(panel.parentElement?.parentElement?.className).toContain("lg:grid-cols");
+    expect(panel.parentElement?.parentElement?.firstElementChild).not.toBe(panel.parentElement);
+    // The full record opens from Show all.
+    fireEvent.click(within(panel).getByRole("button", { name: "Show all 2" }));
+    const full = within(screen.getByRole("dialog", { name: "Reported incidents · UKMTO" }));
+    expect(full.getByText(/Latest 2026-11-11 · 2 in the region/)).toBeInTheDocument();
+    expect(full.getByText(/struck by an unknown projectile/)).toBeInTheDocument();
+    expect(full.getByText(/a floor, not a total/)).toBeInTheDocument();
+    expect(full.getByRole("link", { name: /UKMTO Recent Incidents/ }))
       .toHaveAttribute("href", "https://www.ukmto.org/recent-incidents");
     // Each story carries its time: occurred_at is served as a UTC instant
     // and rendered on the reader's clock (Kevin, 2026-11-16), with the UTC
     // original in the title. The bare served date no longer leads the line.
     const stamp = new Date("2026-11-11T18:00:00Z")
       .toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    const meta = screen.getByTitle(/2026-11-11T18:00:00Z as served \(UTC\)/);
+    const meta = full.getAllByTitle(/2026-11-11T18:00:00Z as served \(UTC\)/)[0];
     expect(meta.textContent).toContain(stamp);
     expect(meta.textContent).toContain("UKMTO 204-26");
-    expect(screen.queryByText(/2026-11-11 · UKMTO 204-26/)).toBeNull();
-    // The panel sits beside the map (same grid wrapper), not under it.
-    const panel = screen.getByLabelText("Reported incidents, UKMTO");
-    expect(panel.parentElement?.className).toContain("lg:grid-cols");
-    expect(panel.parentElement?.firstElementChild).not.toBe(panel);
+    expect(full.queryByText(/2026-11-11 · UKMTO 204-26/)).toBeNull();
   });
 
   it("orders the metric groups with Barrels moving last", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(VIEW), { status: 200 })));
     render(<ChokepointsMap />);
-    const barrels = await screen.findByText("Barrels moving");
-    const background = screen.getByText("Background");
-    const risk = screen.getByText("Chance of trouble");
+    const all = await openSignals();
+    const barrels = all.getByText("Barrels moving");
+    const background = all.getByText("Background");
+    const risk = all.getByText("Chance of trouble");
     // DOCUMENT_POSITION_FOLLOWING on the earlier node: barrels comes after both.
     expect(background.compareDocumentPosition(barrels) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(risk.compareDocumentPosition(barrels) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -234,10 +252,12 @@ describe("ChokepointsMap", () => {
     };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(collapsed), { status: 200 })));
     render(<ChokepointsMap />);
-    expect(await screen.findByText(/The free live feed sees/)).toBeInTheDocument();
-    expect(screen.getByText(/collapsed/)).toBeInTheDocument();
-    expect(screen.getByText(/1 tankers a day against 40 a year ago/)).toBeInTheDocument();
+    const all = await openSignals();
+    expect(all.getByText(/The free live feed sees/)).toBeInTheDocument();
+    expect(all.getByText(/1 tankers a day against 40 a year ago/)).toBeInTheDocument();
     // Should NOT show the old "Zero tankers here means..." text
-    expect(screen.queryByText(/Zero tankers here means/)).not.toBeInTheDocument();
+    expect(all.queryByText(/Zero tankers here means/)).not.toBeInTheDocument();
+    // The same banner rides as the headline flow card's tooltip.
+    expect(screen.getByLabelText("Ship flow headline")).toHaveAttribute("title", expect.stringContaining("collapsed"));
   });
 });

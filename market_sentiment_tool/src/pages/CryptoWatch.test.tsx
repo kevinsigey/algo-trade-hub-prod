@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import Crypto from "@/pages/Crypto";
@@ -39,19 +39,19 @@ describe("Crypto watcher", () => {
   it("leads with the stress read and the prices, then one tile per signal with both coins", async () => {
     serve(WATCH);
     render(<MemoryRouter><Crypto /></MemoryRouter>);
-    expect(await screen.findByText("Watch")).toBeInTheDocument();
+    expect(await screen.findByText(/Stress: Watch/)).toBeInTheDocument();
     expect(screen.getByText("$76,050")).toBeInTheDocument();
     expect(screen.getByText("−5.6%")).toBeInTheDocument();
     const funding = screen.getByRole("region", { name: "Funding rate" });
     expect(within(funding).getByText("BTC")).toBeInTheDocument();
     expect(within(funding).getByText("ETH")).toBeInTheDocument();
     // The tile's sentence is the coin under the most stress.
-    expect(within(funding).getByText("ETH longs pay shorts 10.9% a year.")).toBeInTheDocument();
+    expect(funding.getAttribute("title")).toContain("ETH longs pay shorts 10.9% a year.");
     const realized = screen.getByRole("region", { name: "Realized volatility" });
     expect(within(realized).getByText("—")).toBeInTheDocument();  // unknown is a dash, never zero
-    fireEvent.click(within(funding).getByText("Why it matters"));
-    expect(within(funding).getByText("Why Funding rate")).toBeVisible();
-    expect(screen.getByRole("region", { name: "Stablecoin supply" })).toHaveTextContent("money leaving");
+    // The sentence and "why it matters" live in the tile's tooltip.
+    expect(funding.getAttribute("title")).toContain("Why it matters: Why Funding rate");
+    expect(screen.getByRole("region", { name: "Stablecoin supply" }).getAttribute("title")).toContain("money leaving");
   });
 
   it("says so when the watch is unavailable", async () => {
@@ -82,7 +82,7 @@ describe("Crypto watcher", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const { unmount } = render(<MemoryRouter><Crypto /></MemoryRouter>);
-    await screen.findByText("Watch");
+    await screen.findByText(/Stress: Watch/);
     
     // Verify setInterval was called with 5-minute interval
     expect(global.setInterval).toHaveBeenCalledWith(expect.any(Function), 5 * 60 * 1000);
@@ -118,7 +118,7 @@ describe("Crypto watcher", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     render(<MemoryRouter><Crypto /></MemoryRouter>);
-    await screen.findByText("Watch");
+    await screen.findByText(/Stress: Watch/);
     
     // Make next fetch fail
     shouldFail = true;
@@ -149,11 +149,26 @@ describe("Crypto watcher", () => {
     };
     serve(TIE_WATCH);
     render(<MemoryRouter><Crypto /></MemoryRouter>);
-    await screen.findByText("Watch");
+    await screen.findByText(/Stress: Watch/);
     
     const funding = screen.getByRole("region", { name: "Funding rate" });
     // Both have stress 0.5, but BTC has a value, ETH has null value
     // BTC should lead
-    expect(within(funding).getByText("BTC longs pay shorts 10.9% a year.")).toBeInTheDocument();
+    expect(funding.getAttribute("title")).toContain("BTC longs pay shorts 10.9% a year.");
+  });
+
+  it("leads with the overnight read while stocks are closed, and stands down while they trade", async () => {
+    serve({ ...WATCH, overnight: { state: "closed", since: "2026-11-27T21:00:00+00:00", next_open: "2026-11-30T14:30:00+00:00",
+      btc_move_pct: -2, implied: { QQQ: { gap_pct: -0.74, miss_pct: 0.9 }, SPY: { gap_pct: -0.4, miss_pct: 0.5 } }, basis: "b" } });
+    render(<MemoryRouter><Crypto /></MemoryRouter>);
+    const card = await screen.findByRole("region", { name: "Overnight read" });
+    expect(await within(card).findByText("−0.7%")).toBeInTheDocument();
+    expect(within(card).getByText(/QQQ's likely open \(±0.9%\)/)).toBeInTheDocument();
+    expect(within(card).getByText("−2.0%")).toBeInTheDocument();
+    expect(within(card).getByText(/not a trade/)).toBeInTheDocument();
+    cleanup();
+    serve({ ...WATCH, overnight: { state: "open", closes_at: "2026-11-30T21:00:00+00:00" } });
+    render(<MemoryRouter><Crypto /></MemoryRouter>);
+    expect(await screen.findByText(/Stocks are trading/)).toBeInTheDocument();
   });
 });

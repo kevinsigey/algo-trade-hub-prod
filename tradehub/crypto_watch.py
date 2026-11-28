@@ -212,7 +212,8 @@ def _coin(coin: str, ctx: dict | None, funding_history, closes, dvol) -> dict[st
 
 
 def build_watch(*, ctx: Callable[[], dict], funding_history: Callable[[str], list], closes: Callable[[str], list],
-                dvol: Callable[[str], list], stablecoins: Callable[[], list], fees: Callable[[], dict]) -> dict[str, Any]:
+                dvol: Callable[[str], list], stablecoins: Callable[[], list], fees: Callable[[], dict],
+                btc_candles: Callable[[], list] | None = None) -> dict[str, Any]:
     try:
         ctxs = ctx()
     except SourceDown:
@@ -240,7 +241,57 @@ def build_watch(*, ctx: Callable[[], dict], funding_history: Callable[[str], lis
     except (SourceDown, KeyError, TypeError, ValueError):
         market.append(_down("fees", "Bitcoin fees", "sat/vB", "mempool.space"))
     every = [s for c in coins.values() for s in c["signals"]] + market
-    return {"as_of": datetime.now(UTC).isoformat(), "coins": coins, "market": market, "stress": aggregate(every)}
+    out = {"as_of": datetime.now(UTC).isoformat(), "coins": coins, "market": market, "stress": aggregate(every)}
+    if btc_candles is not None:
+        try:
+            out["overnight"] = overnight_read(datetime.now(UTC), btc_candles(), coins["BTC"]["price"])
+        except SourceDown:
+            out["overnight"] = {"state": "unavailable"}
+    return out
+
+
+# The overnight read (Claude's study, 2026-11-28, Hyperliquid BTC 1h vs Yahoo daily opens, May 4 -
+# Nov 27 2026): BTC's move from the last NYSE close (4 PM ET) to 9 AM ET lines up with the next
+# opening gap -- QQQ corr 0.71 over 29 weekends/holidays and 0.59 over 115 weeknights; SPY 0.68 / 0.58.
+# Pooled slopes and typical misses (residual SD) below, frozen. It forecasts the gap, not the day:
+# BTC's move barely relates to the rest of the session after the open (corr 0.06 QQQ), so it is a
+# read of where the book opens, not a trade. ponytail: 4 PM close assumed; early-close days read 3h long.
+OVERNIGHT_FIT = {"QQQ": {"beta": 0.37, "miss": 0.9}, "SPY": {"beta": 0.20, "miss": 0.5}}
+OVERNIGHT_BASIS = "BTC's move since the stock close vs the next opening gap, 144 closures May-Nov 2026"
+
+
+def overnight_read(now: datetime, candles: list[tuple[int, float]], price_now: float | None) -> dict[str, Any]:
+    """While NYSE is closed: BTC's move since the last session's 4 PM ET close and the opening gap
+    it implies for QQQ and SPY. While it is open: state "open" and nothing else. Pure."""
+    from zoneinfo import ZoneInfo
+
+    from tradehub.journal.nyse import is_session, next_session
+
+    et = ZoneInfo("America/New_York")
+    local = now.astimezone(et)
+    today = local.date()
+    open_t = local.replace(hour=9, minute=30, second=0, microsecond=0)
+    close_t = local.replace(hour=16, minute=0, second=0, microsecond=0)
+    if is_session(today) and open_t <= local < close_t:
+        return {"state": "open", "closes_at": close_t.isoformat()}
+    day = today if (is_session(today) and local >= close_t) else today - timedelta(days=1)
+    for _ in range(10):
+        if is_session(day):
+            break
+        day -= timedelta(days=1)
+    last_close = datetime(day.year, day.month, day.day, 16, tzinfo=et)
+    nxt = today if (is_session(today) and local < open_t) else next_session(today + timedelta(days=1))
+    next_open = datetime(nxt.year, nxt.month, nxt.day, 9, 30, tzinfo=et)
+    # The hourly candle that ends at the close (its open is an hour earlier).
+    key = int((last_close - timedelta(hours=1)).timestamp() * 1000)
+    then = dict(candles).get(key)
+    move = (price_now / then - 1) * 100 if then and price_now else None
+    return {"state": "closed", "since": last_close.isoformat(), "next_open": next_open.isoformat(),
+            "btc_then": then, "btc_now": price_now,
+            "btc_move_pct": None if move is None else round(move, 2),
+            "implied": {sym: {"gap_pct": None if move is None else round(f["beta"] * move, 2), "miss_pct": f["miss"]}
+                        for sym, f in OVERNIGHT_FIT.items()},
+            "basis": OVERNIGHT_BASIS}
 
 
 def _post(body: dict) -> Any:
@@ -296,6 +347,14 @@ def _live_closes(coin: str) -> list:
 
 
 @_shape
+def _live_btc_candles() -> list:
+    """(open ms, close) for BTC's 1h candles over the last 5 days: the overnight read's anchor."""
+    rows = _post({"type": "candleSnapshot", "req": {"coin": "BTC", "interval": "1h", "startTime": _ms(5),
+                                                    "endTime": int(time.time() * 1000)}})
+    return [(int(c["t"]), float(c["c"])) for c in rows]
+
+
+@_shape
 def _live_dvol(coin: str) -> list:
     body = _get(DERIBIT, {"currency": coin, "start_timestamp": _ms(30), "end_timestamp": int(time.time() * 1000),
                           "resolution": 3600})
@@ -340,7 +399,7 @@ def watch() -> dict[str, Any]:
         try:
             payload = build_watch(ctx=_live_ctx, funding_history=_live_funding, closes=_live_closes,
                                   dvol=_live_dvol, stablecoins=_live_stables,
-                                  fees=_shape(lambda: _get(MEMPOOL)))
+                                  fees=_shape(lambda: _get(MEMPOOL)), btc_candles=_live_btc_candles)
             ttl = CACHE_SECONDS
         except Exception:  # noqa: BLE001 -- served as unavailable for a minute; the route never 500s
             payload, ttl = {"state": "unavailable"}, FAIL_CACHE_SECONDS
