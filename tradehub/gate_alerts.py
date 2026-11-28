@@ -21,6 +21,25 @@ ALERTS_TABLE = "watcher_alerts"
 KIND = "gate_switch"
 
 
+def verdicts(client, family: str) -> dict[str, str]:
+    """Each version's standing verdict from its gate_switch alerts:
+    "killed" (terminal, wins over everything) or "eligible". A version
+    with no alert is still recording and is absent. This is the
+    scorer's own record -- the only source the site may show a
+    promotion verdict from."""
+    rows = (client.table(ALERTS_TABLE).select("evidence")
+            .eq("kind", KIND).execute().data) or []
+    out: dict[str, str] = {}
+    for r in rows:
+        ev = r.get("evidence") or {}
+        version, event = ev.get("version"), ev.get("event")
+        if ev.get("family") not in (None, family) or not version:
+            continue
+        if event == "killed" or (event == "eligible" and out.get(version) != "killed"):
+            out[version] = event
+    return out
+
+
 def _already_written(client, version: str, event: str) -> bool:
     rows = (client.table(ALERTS_TABLE).select("id,evidence")
             .eq("kind", KIND).execute().data) or []
