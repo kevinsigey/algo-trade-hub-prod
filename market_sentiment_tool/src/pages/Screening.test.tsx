@@ -135,11 +135,23 @@ function serveSaved() {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+/** Presets, the filter library and each saved screen open in a full view (design rules). */
+async function pickPreset(name: RegExp) {
+  fireEvent.click(await screen.findByRole("button", { name: "Presets" }));
+  fireEvent.click(await screen.findByRole("button", { name }));
+}
+async function openLibrary() {
+  fireEvent.click(await screen.findByRole("button", { name: "Add filters" }));
+}
+async function openSaved() {
+  fireEvent.click(await screen.findByRole("button", { name: /^Open / }));
+}
+
 describe("Screening page (cards)", () => {
   it("runs a preset-built screen, sorts, flags best fits, shows provenance", async () => {
     const f = serve();
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: /Earnings momentum/ }));
+    await pickPreset(/Earnings momentum/);
     expect(await screen.findByLabelText("Last earnings surprise value")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Run the screen" }));
     expect(await screen.findByText("3 survivors")).toBeInTheDocument();
@@ -165,6 +177,7 @@ describe("Screening page (cards)", () => {
     render(<MemoryRouter><Screening /></MemoryRouter>);
     expect(screen.queryByLabelText("The spec (editable JSON)")).not.toBeInTheDocument();
     // The library hides behind group dropdowns (Kevin, 2026-11-03).
+    await openLibrary();
     fireEvent.click(await screen.findByRole("button", { name: /Valuation/ }));
     const blurb = (await screen.findAllByText("Price over trailing earnings."))[0];
     const cardEl = blurb.closest("div") as HTMLElement;
@@ -173,14 +186,14 @@ describe("Screening page (cards)", () => {
     expect((value as HTMLInputElement).value).toBe("15");
   });
 
-  it("shows results directly under the search bar, above the library", async () => {
+  it("shows results directly under the search bar, above the builder", async () => {
     serve();
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: /Earnings momentum/ }));
+    await pickPreset(/Earnings momentum/);
     fireEvent.click(screen.getByRole("button", { name: "Run the screen" }));
     expect(await screen.findByText("3 survivors")).toBeInTheDocument();
     const table = screen.getByRole("table");
-    const library = screen.getByText(/Filter library/);
+    const library = screen.getByRole("region", { name: "Your screen" });
     // The results table must come first in the document.
     expect(table.compareDocumentPosition(library) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -189,7 +202,7 @@ describe("Screening page (cards)", () => {
   it("clicking a row shows its last quote, day change, volume and a chart", async () => {
     serve();
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: /Earnings momentum/ }));
+    await pickPreset(/Earnings momentum/);
     fireEvent.click(screen.getByRole("button", { name: "Run the screen" }));
     expect(await screen.findByText("3 survivors")).toBeInTheDocument();
     fireEvent.click(screen.getByText("AAA"));
@@ -203,7 +216,8 @@ describe("Screening page (cards)", () => {
   it("shows membership entrances and exits on a saved classic screen card", async () => {
     serve(undefined, { screens: [CLASSIC_ROW] });
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    expect(await screen.findByText("Graham value (classic)")).toBeInTheDocument();
+    await openSaved();
+    expect((await screen.findAllByText("Graham value (classic)")).length).toBeGreaterThan(0);
     expect(screen.getByText(/membership tracked since Nov 10/)).toBeInTheDocument();
     expect(screen.getByText(/entered · Nov 11/)).toBeInTheDocument();
     expect(screen.getByText(/exited · was member since Nov 10/)).toBeInTheDocument();
@@ -212,6 +226,7 @@ describe("Screening page (cards)", () => {
   it("shows near misses with units on the saved screen card", async () => {
     serve(undefined, { screens: [CLASSIC_ROW] });
     render(<MemoryRouter><Screening /></MemoryRouter>);
+    await openSaved();
     expect(await screen.findByText(/Near misses — one filter away \(1\)/)).toBeInTheDocument();
     expect(screen.getByText(/P\/E ratio 7\.4 × vs < 7/)).toBeInTheDocument();
     expect(screen.getByText("LEN")).toBeInTheDocument();
@@ -220,7 +235,7 @@ describe("Screening page (cards)", () => {
   it("renders the missing-data record per ticker, with counts", async () => {
     serve(undefined, { run: RUN_MISSING });
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: /Earnings momentum/ }));
+    await pickPreset(/Earnings momentum/);
     fireEvent.click(screen.getByRole("button", { name: "Run the screen" }));
     expect(await screen.findByText(/Missing data \(fails its filter, never zero\): 2 names · 3 field gaps/))
       .toBeInTheDocument();
@@ -234,27 +249,42 @@ describe("Screening page (cards)", () => {
   it("column headers carry units, and the catalog carries a computed-at stamp", async () => {
     serve(undefined, { run: RUN_ROE, catalog: CATALOG_PCT });
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: /Earnings momentum/ }));
+    await pickPreset(/Earnings momentum/);
     fireEvent.click(screen.getByRole("button", { name: "Run the screen" }));
     expect(await screen.findByText("1 survivor")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: /roe \(%\)/ })).toBeInTheDocument();
-    expect(screen.getByText(/computed 2026-11-10 04:30 UTC/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Catalog/ }));
+    expect(screen.getByRole("dialog", { name: /computed 2026-11-10 04:30 UTC/ })).toBeInTheDocument();
+  });
+
+  it("lists five saved screens on the page; Show all opens every one", async () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({ ...SAVED_ONE[0], id: i + 1, name: `screen_${i + 1}` }));
+    serve(undefined, { screens: many });
+    render(<MemoryRouter><Screening /></MemoryRouter>);
+    expect(await screen.findAllByRole("button", { name: /^Open screen_/ })).toHaveLength(5);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
+    expect(within(screen.getByRole("dialog", { name: "Saved screens · 7" })).getAllByText(/^screen_\d$/)).toHaveLength(7);
   });
 
   it("stamps saved screens with time, source, and singular grammar; chips mark presets vs saved", async () => {
     serveSaved();
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    // The saved row: full-year timestamp, sources, and "1 survivor".
+    // The saved row opens to its card: full-year timestamp, sources, and "1 survivor".
+    await openSaved();
     expect(await screen.findByText(/last run .*2026/)).toBeInTheDocument();
     expect(screen.getByText(/sources: EDGAR XBRL, yfinance prices/)).toBeInTheDocument();
-    expect(screen.getByText(/1 survivor(?!s)/)).toBeInTheDocument();
+    expect(screen.getAllByText(/1 survivor(?!s)/).length).toBeGreaterThan(0);
     // The collision is resolved visually: the preset and the saved screen
     // carry different chips.
-    expect(screen.getAllByText("Preset").length).toBeGreaterThan(0);
     expect(screen.getByText("Saved")).toBeInTheDocument();
-    // Universe refresh stamps come from the catalog.
-    expect(screen.getByText(/refreshed .* · wikipedia · 503 names/)).toBeInTheDocument();
-    expect(screen.getAllByText(/bundled list — not refreshed yet/).length).toBeGreaterThan(0);
+    fireEvent.keyDown(document, { key: "Escape" });
+    await pickPreset(/Earnings momentum/);
+    fireEvent.click(await screen.findByRole("button", { name: "Presets" }));
+    expect(screen.getAllByText("Preset").length).toBeGreaterThan(0);
+    fireEvent.keyDown(document, { key: "Escape" });
+    // Universe refresh stamps come from the catalog, in each button's tooltip.
+    expect(screen.getByTitle(/refreshed .* · wikipedia · 503 names/)).toBeInTheDocument();
+    expect(screen.getAllByTitle(/bundled list — not refreshed yet/).length).toBeGreaterThan(0);
   });
 
   it("translate fills the cards, including on the rules fallback", async () => {
@@ -263,7 +293,9 @@ describe("Screening page (cards)", () => {
                               { fn: "last_print_surprise_pct", op: "gt", value: 0 }] },
             model: "rules (AI unavailable: HTTPError)" });
     render(<MemoryRouter><Screening /></MemoryRouter>);
+    await openLibrary();
     await screen.findByRole("button", { name: /Valuation/ }); // catalog loaded (library collapsed)
+    fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.change(screen.getByLabelText("Describe the screen in plain English"),
       { target: { value: "stocks with strong momentum and beat earnings with positive guidance" } });
     fireEvent.click(screen.getByRole("button", { name: "Translate" }));
@@ -289,7 +321,8 @@ describe("Screening page (Round 2)", () => {
   it("loads a saved classic screen with its union universe intact", async () => {
     serve(undefined, { screens: [UNION_ROW] });
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    expect(await screen.findByText("Buffett quality (classic)")).toBeInTheDocument();
+    await openSaved();
+    expect((await screen.findAllByText("Buffett quality (classic)")).length).toBeGreaterThan(0);
     // Rows and issuers both on the saved card.
     expect(screen.getByText(/40 survivors · 39 issuers/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Load into cards" }));
@@ -312,6 +345,7 @@ describe("Screening page (Round 2)", () => {
       survivors: 2, near_misses: stored, near_miss_count: 89 } };
     serve(undefined, { screens: [row] });
     render(<MemoryRouter><Screening /></MemoryRouter>);
+    await openSaved();
     expect(await screen.findByText(/Near misses — one filter away \(8 closest of 89\)/))
       .toBeInTheDocument();
     expect(screen.getByText(/all 8 stored near misses/)).toBeInTheDocument();
@@ -323,6 +357,7 @@ describe("Screening page (Round 2)", () => {
       { ticker: "BRK-A", tickers: ["BRK-A", "BRK-B"], kind: "entered", date: "2026-11-11" }] };
     serve(undefined, { screens: [row] });
     render(<MemoryRouter><Screening /></MemoryRouter>);
+    await openSaved();
     expect(await screen.findByText(/BRK-A \+ BRK-B/)).toBeInTheDocument();
     expect(screen.getByText(/entered · Nov 11/)).toBeInTheDocument();
   });
@@ -338,7 +373,7 @@ describe("Screening page (Round 2)", () => {
     };
     serve(undefined, { run: runUnion });
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: /Earnings momentum/ }));
+    await pickPreset(/Earnings momentum/);
     fireEvent.click(screen.getByRole("button", { name: "Run the screen" }));
     expect(await screen.findByText(/2 survivors/)).toBeInTheDocument();
     expect(screen.getByText(/· 1 issuer/)).toBeInTheDocument();
@@ -359,7 +394,7 @@ describe("Screening page (Round 2)", () => {
     };
     serve(undefined, { run: runEval });
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: /Earnings momentum/ }));
+    await pickPreset(/Earnings momentum/);
     fireEvent.click(screen.getByRole("button", { name: "Run the screen" }));
     expect(await screen.findByText(/evaluated 2 of 3 names/)).toBeInTheDocument();
     expect(screen.getByText(/1 not evaluated/)).toBeInTheDocument();
@@ -374,7 +409,7 @@ describe("Screening page (Round 2)", () => {
     } } };
     serve(undefined, { chips });
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: /Earnings momentum/ }));
+    await pickPreset(/Earnings momentum/);
     fireEvent.click(screen.getByRole("button", { name: "Run the screen" }));
     const chip = await screen.findByTestId("verdict-chip-AAA");
     expect(chip).toHaveTextContent("Debate: Watch · no stated confidence");
@@ -401,7 +436,8 @@ describe("Screening page (Round 3)", () => {
   it("a loaded saved screen with no limit composes NO limit (the builder's 25 must not leak in)", async () => {
     serve(undefined, { screens: [CLASSIC_NO_LIMIT] });
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    expect(await screen.findByText("Buffett quality (classic)")).toBeInTheDocument();
+    await openSaved();
+    expect((await screen.findAllByText("Buffett quality (classic)")).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Load into cards" }));
     const pre = document.querySelector("pre");
     expect(pre?.textContent).toContain("index_union");
@@ -421,7 +457,7 @@ describe("Screening page (Round 3)", () => {
     };
     serve(undefined, { run: truncated });
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: /Earnings momentum/ }));
+    await pickPreset(/Earnings momentum/);
     fireEvent.click(screen.getByRole("button", { name: "Run the screen" }));
     expect(await screen.findByText(/40 survivors/)).toBeInTheDocument();
     expect(screen.getByText(/39 issuers/)).toBeInTheDocument();
@@ -432,7 +468,7 @@ describe("Screening page (Round 3)", () => {
   it("saving a screen never attaches the builder's ad-hoc run as its record", async () => {
     const f = serve();
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: /Earnings momentum/ }));
+    await pickPreset(/Earnings momentum/);
     fireEvent.click(screen.getByRole("button", { name: "Run the screen" }));
     expect(await screen.findByText("3 survivors")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save screen" }));
@@ -455,6 +491,7 @@ describe("Screening page (Round 3)", () => {
                           eps_growth_5y: "SEC EDGAR company facts" } } };
     serve(undefined, { screens: [row] });
     render(<MemoryRouter><Screening /></MemoryRouter>);
+    await openSaved();
     expect(await screen.findByText(/roe \(yfinance\.info\)/)).toBeInTheDocument();
     expect(screen.getByText(/eps_growth_5y \(SEC EDGAR company facts\)/)).toBeInTheDocument();
   });

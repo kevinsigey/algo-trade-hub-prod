@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { FullView } from "@/components/Panel";
+import { PEEK } from "@/pages/portfolio/shared";
 import { ArrowDown, ArrowUp, ChevronDown, Loader2, Plus, Trophy, X } from "lucide-react";
 
 import { adminJson, type ScreenRow } from "@/lib/workshop";
@@ -237,6 +239,9 @@ export default function Screening() {
   const [dA, setDA] = useState("");
   const [dB, setDB] = useState("");
   const [scorePick, setScorePick] = useState("");
+  /** The one open full view: presets, the filter library, all results, every saved
+   * screen, the catalog, or one saved screen by id (design rules: detail behind a click). */
+  const [view, setView] = useState<"presets" | "library" | "results" | "saved" | "catalog" | number | null>(null);
 
   const cards = useMemo(() => catalog?.cards ?? [], [catalog]);
   const byCardId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
@@ -482,383 +487,8 @@ export default function Screening() {
 
   const inTray = (id: string) => tray.some((t) => t.key === id);
 
-  return (
-    <div className="mx-auto max-w-6xl px-4 py-8 md:px-8">
-      <h1 className="text-2xl font-bold tracking-tight text-white">Screening</h1>
-      <p className="mt-1 text-sm text-slate-400">
-        Describe a screen or build one from the filter cards. Every card starts from a plausible number;
-        every result carries its source; missing data fails a filter, never reads as zero.
-      </p>
-
-      <div className="mt-6 flex gap-2">
-        <textarea aria-label="Describe the screen in plain English" value={query} onChange={(e) => setQuery(e.target.value)}
-          rows={2} placeholder="stocks with strong momentum and beat earnings with positive guidance"
-          className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none" />
-        <button type="button" onClick={translate} disabled={!!busy || query.trim().length < 3}
-          className="inline-flex shrink-0 items-center gap-2 self-start rounded-lg bg-emerald-500 px-4 py-2 font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-50">
-          {busy === "translate" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} Translate
-        </button>
-      </div>
-      {error && <p role="alert" className="mt-3 text-sm text-rose-300">{error}</p>}
-      {notice && <p className="mt-3 text-sm text-emerald-300">{notice}</p>}
-
-      {result && (
-        <section aria-label="Results" className="mt-6">
-          <p className="text-sm text-slate-400">
-            <span className="font-medium text-slate-200">{result.footer.spec_name ?? "screen"}</span>
-            {" "}· ran {result.footer.run_at?.replace("T", " ").slice(0, 16)} UTC · universe {result.footer.universe_size ?? "?"}
-            {" "}· <span className="text-slate-200">{survivorText(result.footer.survivors ?? result.rows.length)}</span>
-            {result.footer.survivor_issuers != null
-              && result.footer.survivor_issuers !== (result.footer.survivors ?? result.rows.length) && (
-              <span> · {result.footer.survivor_issuers} issuer{result.footer.survivor_issuers === 1 ? "" : "s"}</span>
-            )}
-            {result.footer.displayed != null && result.footer.survivors != null
-              && result.footer.displayed < result.footer.survivors && (
-              <span className="text-amber-300"> · showing {result.footer.displayed} of {result.footer.survivors}</span>
-            )}
-            {result.footer.universe_capped && (
-              <span className="text-amber-300"> · enrichment capped at {result.footer.universe_capped.cap} of {result.footer.universe_capped.universe_size_full} names — the first {result.footer.universe_capped.cap} in sorted ticker order</span>
-            )}
-            {!result.footer.universe_capped && result.footer.universe_selection && (
-              <span> · {result.footer.universe_selection}</span>
-            )}
-            {result.footer.evaluation && (
-              <span> · evaluated {result.footer.evaluation.evaluated_count} of {result.footer.evaluation.universe_total} names</span>
-            )}
-            {result.footer.evaluation && result.footer.evaluation.not_evaluated_count > 0 && (
-              <span className="text-amber-300"> · {result.footer.evaluation.not_evaluated_count} not evaluated — {result.footer.evaluation.not_evaluated_count <= 200
-                ? "each is named, with its reason, in the run record"
-                : "the run record names the first 200, with their reasons; the count is complete"}</span>
-            )}
-            {result.footer.data_as_of && <> · data as of {result.footer.data_as_of.replace("T", " ").slice(0, 16)} UTC</>}
-            {" "}· click a column to sort, a row for its quote and provenance
-          </p>
-          <div className="mt-3 overflow-x-auto rounded-xl border border-slate-800">
-            <table className="w-full min-w-[640px] text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-800 text-xs uppercase tracking-wide text-slate-500">
-                  {result.columns.map((c) => (
-                    <th key={c} className="px-3 py-2">
-                      <button type="button" onClick={() => toggleSort(c)} className="inline-flex items-center gap-1 hover:text-slate-200">
-                        {c}
-                        {colUnit[c] && <span className="normal-case text-slate-500">({colUnit[c]})</span>}
-                        {sort?.col === c && (sort.dir === 1
-                          ? <ArrowUp className="h-3 w-3" aria-hidden="true" />
-                          : <ArrowDown className="h-3 w-3" aria-hidden="true" />)}
-                      </button>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => {
-                  const t = String(r.ticker);
-                  const fit = bestFit.has(t);
-                  return (
-                    <Fragment key={t}>
-                      <tr onClick={() => setOpenRow(openRow === t ? null : t)}
-                          className={`cursor-pointer border-b border-slate-800/70 hover:bg-slate-800/40 ${fit ? "bg-emerald-500/5" : ""}`}>
-                        {result.columns.map((c) => (
-                          <td key={c} className="px-3 py-2 tabular-nums text-slate-300">
-                            {c === "ticker" ? (
-                              <span>
-                                <span className="flex items-center gap-2 font-mono font-medium text-white">
-                                  {t}
-                                  {fit && <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                                    <Trophy className="h-3 w-3" aria-hidden="true" /> Best fit</span>}
-                                </span>
-                                <VerdictChipLine chip={chips[t]} ticker={t} />
-                              </span>
-                            ) : fmtCell(r[c])}
-                          </td>
-                        ))}
-                      </tr>
-                      {openRow === t && (
-                        <tr key={`${t}-prov`} className="border-b border-slate-800 bg-slate-950/60">
-                          <td colSpan={result.columns.length} className="px-3 py-3">
-                            {quote?.ticker === t && quote.data ? (
-                              <div>
-                                <p className="text-sm text-slate-200">
-                                  Last ${quote.data.price.toFixed(2)}
-                                  {quote.data.change_pct != null && (
-                                    <span className={quote.data.change_pct >= 0 ? "text-emerald-300" : "text-rose-300"}>
-                                      {" "}{quote.data.change_pct >= 0 ? "+" : ""}{quote.data.change_pct.toFixed(2)}% on the day
-                                    </span>
-                                  )}
-                                  {quote.data.volume != null && <span className="text-slate-400"> · volume {quote.data.volume.toLocaleString("en-US")}</span>}
-                                  <span className="text-slate-500"> · as of {quote.data.as_of} · Delayed data (Yahoo Finance)</span>
-                                </p>
-                                <PriceChart closes={quote.data.closes} />
-                              </div>
-                            ) : quote?.ticker === t && quote.error ? (
-                              <p className="text-xs text-slate-500">{quote.error}</p>
-                            ) : (
-                              <p className="text-xs text-slate-500">Loading quote…</p>
-                            )}
-                            <div className="mt-2 text-xs text-slate-400">
-                            {result.columns.filter((c) => c !== "ticker").map((c) => {
-                              const prov = result.footer.columns?.[c];
-                              return (
-                                <span key={c} className="mr-4 inline-block">
-                                  <span className="font-mono text-slate-300">{c}</span>: {prov?.source ?? "derived"}
-                                  {prov?.as_of ? ` · as of ${prov.as_of}` : ""}
-                                </span>
-                              );
-                            })}
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          {missingByTicker.length > 0 && (
-            <div className="mt-2 text-xs text-slate-500">
-              <p>
-                Missing data (fails its filter, never zero): {missingByTicker.length} names ·{" "}
-                {result.footer.missing?.length ?? 0} field gaps
-              </p>
-              <details className="mt-1">
-                <summary className="cursor-pointer hover:text-slate-300">Per-ticker record</summary>
-                <ul className="mt-1 space-y-0.5">
-                  {missingByTicker.map(([t, fields]) => (
-                    <li key={t}>
-                      <span className="font-mono text-slate-400">{t}</span> — {fields.join(", ")}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            </div>
-          )}
-        </section>
-      )}
-
-
-      <section aria-label="Universe" className="mt-6">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Universe</h2>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {UNIVERSES.map((u) => (
-            <button key={u.id} type="button" onClick={() => { setUniverseId(u.id); setCarried(null); }} aria-pressed={universeId === u.id}
-              className={`rounded-xl border px-3.5 py-2 text-left ${universeId === u.id
-                ? "border-emerald-400/70 bg-emerald-500/10" : "border-slate-700 bg-slate-900/60 hover:border-slate-500"}`}>
-              <span className="block text-sm font-medium text-slate-100">{u.label}</span>
-              <span className="block text-xs text-slate-500">{u.note}</span>
-              {(() => {
-                const r = catalog?.universe_refresh?.[u.id];
-                return (
-                  <span className="block text-xs text-slate-600">
-                    {r ? `refreshed ${ctDateTimeYear(r.as_of)} · ${r.source} · ${r.count} names`
-                        : "bundled list — not refreshed yet"}
-                  </span>
-                );
-              })()}
-            </button>
-          ))}
-          {universeId === "custom" && (
-            <input aria-label="Custom tickers" value={customTickers} onChange={(e) => setCustomTickers(e.target.value)}
-              placeholder="AAPL MSFT NVDA ..." className="min-w-56 flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-sm text-white placeholder:text-slate-500" />
-          )}
-        </div>
-        {carried && (
-          <p className="mt-2 text-xs text-amber-200/90">
-            Loaded universe: {universeWords(carried.universe)} — carried from the saved screen, so
-            running or re-saving keeps it. Pick a universe above to replace it.
-            {carried.limit == null
-              ? " The saved screen has no result limit of its own, so a run returns its full cohort — the builder's show-top does not apply."
-              : ` The saved screen's own result limit (${carried.limit}) applies to its runs.`}
-          </p>
-        )}
-      </section>
-
-      <section aria-label="Your screen" className="mt-6 rounded-2xl border border-slate-700/80 bg-slate-900/50 p-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-sm font-semibold text-slate-100">Your screen</h2>
-          <input aria-label="Screen name" value={name} onChange={(e) => setName(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white" />
-          <label className="text-xs text-slate-400">show top
-            <input aria-label="Result limit" type="number" min={1} max={100} value={limitN}
-              onChange={(e) => setLimitN(Math.max(1, Number(e.target.value) || 1))}
-              className="ml-1.5 w-16 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white" />
-          </label>
-          <span className="ml-auto flex gap-2">
-            <button type="button" onClick={() => runSpec(spec)} disabled={!!busy || tray.length === 0}
-              className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-50">
-              {busy === "run" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} Run the screen
-            </button>
-            <button type="button" onClick={save} disabled={!!busy || tray.length === 0}
-              className="rounded-lg border border-slate-600 px-4 py-2 text-sm font-medium text-slate-200 hover:border-slate-400 disabled:opacity-50">
-              Save screen
-            </button>
-          </span>
-        </div>
-
-        {tray.length === 0 && score.length === 0 && derived.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">
-            No filters yet. Describe the screen above, start from a preset, or add cards from the library below.
-          </p>
-        ) : (
-          <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            {tray.map((t) => (
-              <div key={t.key} className="rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-sm font-medium text-slate-100">{t.label}</span>
-                  <button type="button" aria-label={`Remove ${t.label}`}
-                    onClick={() => setTray((prev) => prev.filter((x) => x.key !== t.key))}
-                    className="text-slate-500 hover:text-rose-300"><X className="h-4 w-4" aria-hidden="true" /></button>
-                </div>
-                <div className="mt-1.5 flex items-center gap-1.5 text-sm">
-                  <select aria-label={`${t.label} comparison`} value={t.op}
-                    onChange={(e) => setTray((prev) => prev.map((x) => x.key === t.key ? { ...x, op: e.target.value } : x))}
-                    className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-1 text-xs text-slate-200">
-                    {(t.custom ? ["ge", "gt", "le", "lt", "pct_gte", "pct_lte"] : byCardId.get(t.key)?.ops ?? ["ge", "gt", "le", "lt"])
-                      .map((op) => <option key={op} value={op}>{OP_LABELS[op] ?? op}</option>)}
-                  </select>
-                  <input aria-label={`${t.label} value`} type="number" value={t.value / t.divisor}
-                    onChange={(e) => setTray((prev) => prev.map((x) => x.key === t.key
-                      ? { ...x, value: (Number(e.target.value) || 0) * x.divisor } : x))}
-                    className="w-24 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white" />
-                  <span className="text-xs text-slate-500">{t.unit}</span>
-                </div>
-                <p className="mt-1 text-[11px] text-slate-500">{t.source}</p>
-              </div>
-            ))}
-            {derived.map((d) => (
-              <div key={d.name} className="rounded-xl border border-violet-500/40 bg-violet-500/5 px-3 py-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="font-mono text-sm text-violet-200">{d.name}</span>
-                  <button type="button" aria-label={`Remove ${d.name}`}
-                    onClick={() => setDerived((prev) => prev.filter((x) => x.name !== d.name))}
-                    className="text-slate-500 hover:text-rose-300"><X className="h-4 w-4" aria-hidden="true" /></button>
-                </div>
-                <p className="mt-1 font-mono text-xs text-slate-400">= {d.expr}</p>
-                <p className="mt-1 text-[11px] text-slate-500">derived ratio, composed from catalog fields</p>
-              </div>
-            ))}
-            {score.map((s) => (
-              <div key={s.fn} className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-sm font-medium text-emerald-200">Rank by {s.label}</span>
-                  <button type="button" aria-label={`Remove ranking by ${s.label}`}
-                    onClick={() => setScore((prev) => prev.filter((x) => x.fn !== s.fn))}
-                    className="text-slate-500 hover:text-rose-300"><X className="h-4 w-4" aria-hidden="true" /></button>
-                </div>
-                <div className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-300">
-                  <span>weight</span>
-                  <input aria-label={`Weight for ${s.label}`} type="number" min={1} max={5} value={s.weight}
-                    onChange={(e) => setScore((prev) => prev.map((x) => x.fn === s.fn
-                      ? { ...x, weight: Math.max(1, Number(e.target.value) || 1) } : x))}
-                    className="w-14 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-white" />
-                  <button type="button" onClick={() => setScore((prev) => prev.map((x) => x.fn === s.fn
-                      ? { ...x, direction: x.direction === "high" ? "low" : "high" } : x))}
-                    className="rounded-md border border-slate-700 px-2 py-1 hover:border-slate-500">
-                    {s.direction === "high" ? "higher is better" : "lower is better"}
-                  </button>
-                </div>
-                <p className="mt-1 text-[11px] text-slate-500">percentile blend; the top scores get the Best fit badge</p>
-              </div>
-            ))}
-          </div>
-        )}
-        <details className="mt-3">
-          <summary className="cursor-pointer text-xs text-slate-500 hover:text-slate-300">
-            The spec this composes (read-only, for the record)
-          </summary>
-          <pre className="mt-2 overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-400">
-            {JSON.stringify(spec, null, 2)}
-          </pre>
-        </details>
-      </section>
-
-      <section aria-label="Presets" className="mt-8">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Start from a preset</h2>
-        <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-          {PRESETS.map((p) => (
-            <button key={p.id} type="button" onClick={() => applyPreset(p.id)}
-              className="rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-3 text-left hover:border-slate-500">
-              <span className="flex items-center gap-2 text-sm font-medium text-slate-100">
-                {p.name}
-                <span className="rounded bg-slate-700/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-300">Preset</span>
-              </span>
-              <span className="mt-0.5 block text-xs leading-relaxed text-slate-400">{p.blurb}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section aria-label="Filter library" className="mt-8">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Filter library: pick cards, nudge numbers</h2>
-        {/* The library lives behind dropdowns (Kevin, 2026-11-03): one closed
-            row per group instead of 36 cards of scroll. */}
-        {groups.map(([group, gcards]) => (
-          <LibraryGroup key={group} group={group} count={gcards.length}>
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-              {gcards.map((c) => (
-                <div key={c.id} className={`rounded-xl border px-3.5 py-3 ${inTray(c.id)
-                  ? "border-emerald-500/50 bg-emerald-500/5" : "border-slate-800 bg-slate-900/60"}`}>
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="text-sm font-medium text-slate-100">{c.label}</span>
-                    <button type="button" onClick={() => addCard(c)} disabled={inTray(c.id)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-600 px-2 py-1 text-xs text-slate-200 hover:border-emerald-400 hover:text-emerald-300 disabled:border-emerald-600/50 disabled:text-emerald-300">
-                      {inTray(c.id) ? "Added" : <><Plus className="h-3 w-3" aria-hidden="true" /> Add</>}
-                    </button>
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-400">{c.blurb}</p>
-                  <p className="mt-1.5 text-[11px] text-slate-500">
-                    starts at {OP_LABELS[c.preset.op] ?? c.preset.op} {c.preset.value / c.divisor}{c.unit ? ` ${c.unit}` : ""} · {c.source}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </LibraryGroup>
-        ))}
-
-        <div className="mt-4 rounded-xl border border-violet-500/30 bg-slate-900/60 px-3.5 py-3">
-          <h3 className="text-sm font-medium text-violet-200">Derived ratio: compose a field from two others</h3>
-          <p className="mt-1 text-xs text-slate-400">
-            Name it, pick numerator and denominator; it becomes a column you can filter and rank on, and the formula is stored in the spec.
-          </p>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-            <input aria-label="Derived ratio name" value={dName} onChange={(e) => setDName(e.target.value)}
-              placeholder="name (e.g. cash_per_debt)" className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white placeholder:text-slate-500" />
-            <select aria-label="Derived numerator" value={dA} onChange={(e) => setDA(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200">
-              <option value="">numerator field</option>
-              {numericFields.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}
-            </select>
-            <span className="text-slate-500">/</span>
-            <select aria-label="Derived denominator" value={dB} onChange={(e) => setDB(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200">
-              <option value="">denominator field</option>
-              {numericFields.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}
-            </select>
-            <button type="button" onClick={addDerived} disabled={!dName.trim() || !dA || !dB}
-              className="rounded-lg border border-violet-500/50 px-3 py-1.5 text-xs text-violet-200 hover:border-violet-300 disabled:opacity-50">Add ratio</button>
-          </div>
-        </div>
-
-        <div className="mt-4 rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-3">
-          <h3 className="text-sm font-medium text-slate-200">Ranking (optional)</h3>
-          <p className="mt-1 text-xs text-slate-400">Add a score term; results carry a score column and the top 3 matches get the Best fit badge.</p>
-          <div className="mt-2 flex items-center gap-2">
-            <select aria-label="Score field" value={scorePick} onChange={(e) => setScorePick(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200">
-              <option value="">pick a card field</option>
-              {cards.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-            </select>
-            <button type="button" onClick={addScore} disabled={!scorePick}
-              className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-400 disabled:opacity-50">Add ranking</button>
-          </div>
-        </div>
-      </section>
-
-      <section aria-label="Saved screens" className="mt-8 rounded-2xl border border-slate-800 bg-slate-900/50 p-4">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Saved screens</h2>
-        {screens?.length === 0 && <p className="mt-2 text-sm text-slate-500">None saved yet.</p>}
-        <ul className="mt-2 space-y-2">
-          {(screens ?? []).map((sc) => (
+  /** One saved screen in full: its last run, membership, near misses and actions. */
+  const screenCard = (sc: ScreenRow) => (
             <li key={sc.id} className="rounded-lg border border-slate-800 px-3 py-2.5 text-sm">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="flex items-center gap-2 font-medium text-slate-200">
@@ -958,14 +588,472 @@ export default function Screening() {
                 </div>
               )}
             </li>
+  );
+
+  /** The results table and its missing-data record; `limit` caps the rows on the page. */
+  const resultsTable = (limit?: number) => result && (
+    <>
+          <div className="mt-3 overflow-x-auto rounded-xl border border-slate-800">
+              <table className="w-full min-w-[640px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-800 text-xs uppercase tracking-wide text-slate-500">
+                    {result.columns.map((c) => (
+                      <th key={c} className="px-3 py-2">
+                        <button type="button" onClick={() => toggleSort(c)} className="inline-flex items-center gap-1 hover:text-slate-200">
+                          {c}
+                          {colUnit[c] && <span className="normal-case text-slate-500">({colUnit[c]})</span>}
+                          {sort?.col === c && (sort.dir === 1
+                            ? <ArrowUp className="h-3 w-3" aria-hidden="true" />
+                            : <ArrowDown className="h-3 w-3" aria-hidden="true" />)}
+                        </button>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {(limit == null ? rows : rows.slice(0, limit)).map((r) => {
+                    const t = String(r.ticker);
+                    const fit = bestFit.has(t);
+                    return (
+                      <Fragment key={t}>
+                        <tr onClick={() => setOpenRow(openRow === t ? null : t)}
+                            className={`cursor-pointer border-b border-slate-800/70 hover:bg-slate-800/40 ${fit ? "bg-emerald-500/5" : ""}`}>
+                          {result.columns.map((c) => (
+                            <td key={c} className="px-3 py-2 tabular-nums text-slate-300">
+                              {c === "ticker" ? (
+                                <span>
+                                  <span className="flex items-center gap-2 font-mono font-medium text-white">
+                                    {t}
+                                    {fit && <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                                      <Trophy className="h-3 w-3" aria-hidden="true" /> Best fit</span>}
+                                  </span>
+                                  <VerdictChipLine chip={chips[t]} ticker={t} />
+                                </span>
+                              ) : fmtCell(r[c])}
+                            </td>
+                          ))}
+                        </tr>
+                        {openRow === t && (
+                          <tr key={`${t}-prov`} className="border-b border-slate-800 bg-slate-950/60">
+                            <td colSpan={result.columns.length} className="px-3 py-3">
+                              {quote?.ticker === t && quote.data ? (
+                                <div>
+                                  <p className="text-sm text-slate-200">
+                                    Last ${quote.data.price.toFixed(2)}
+                                    {quote.data.change_pct != null && (
+                                      <span className={quote.data.change_pct >= 0 ? "text-emerald-300" : "text-rose-300"}>
+                                        {" "}{quote.data.change_pct >= 0 ? "+" : ""}{quote.data.change_pct.toFixed(2)}% on the day
+                                      </span>
+                                    )}
+                                    {quote.data.volume != null && <span className="text-slate-400"> · volume {quote.data.volume.toLocaleString("en-US")}</span>}
+                                    <span className="text-slate-500"> · as of {quote.data.as_of} · Delayed data (Yahoo Finance)</span>
+                                  </p>
+                                  <PriceChart closes={quote.data.closes} />
+                                </div>
+                              ) : quote?.ticker === t && quote.error ? (
+                                <p className="text-xs text-slate-500">{quote.error}</p>
+                              ) : (
+                                <p className="text-xs text-slate-500">Loading quote…</p>
+                              )}
+                              <div className="mt-2 text-xs text-slate-400">
+                              {result.columns.filter((c) => c !== "ticker").map((c) => {
+                                const prov = result.footer.columns?.[c];
+                                return (
+                                  <span key={c} className="mr-4 inline-block">
+                                    <span className="font-mono text-slate-300">{c}</span>: {prov?.source ?? "derived"}
+                                    {prov?.as_of ? ` · as of ${prov.as_of}` : ""}
+                                  </span>
+                                );
+                              })}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {missingByTicker.length > 0 && (
+              <div className="mt-2 text-xs text-slate-500">
+                <p>
+                  Missing data (fails its filter, never zero): {missingByTicker.length} names ·{" "}
+                  {result.footer.missing?.length ?? 0} field gaps
+                </p>
+                <details className="mt-1">
+                  <summary className="cursor-pointer hover:text-slate-300">Per-ticker record</summary>
+                  <ul className="mt-1 space-y-0.5">
+                    {missingByTicker.map(([t, fields]) => (
+                      <li key={t}>
+                        <span className="font-mono text-slate-400">{t}</span> — {fields.join(", ")}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              </div>
+            )}
+      </>
+  );
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-3 sm:py-5 md:px-8">
+      <h1 className="text-2xl font-bold tracking-tight text-white">Screening</h1>
+      <p className="mt-1 text-sm text-slate-400" title="Every card starts from a plausible number; every result carries its source; missing data fails a filter, never reads as zero.">
+        Describe a screen or build one from filter cards.
+      </p>
+
+      <div className="mt-3 flex gap-2">
+        <textarea aria-label="Describe the screen in plain English" value={query} onChange={(e) => setQuery(e.target.value)}
+          rows={2} placeholder="stocks with strong momentum and beat earnings with positive guidance"
+          className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none" />
+        <button type="button" onClick={translate} disabled={!!busy || query.trim().length < 3}
+          className="inline-flex shrink-0 items-center gap-2 self-start rounded-lg bg-emerald-500 px-4 py-2 font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-50">
+          {busy === "translate" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} Translate
+        </button>
+      </div>
+      {error && <p role="alert" className="mt-3 text-sm text-rose-300">{error}</p>}
+      {notice && <p className="mt-3 text-sm text-emerald-300">{notice}</p>}
+
+      {result && (
+        <section aria-label="Results" className="mt-4">
+          <p className="text-sm text-slate-400">
+            <span className="font-medium text-slate-200">{result.footer.spec_name ?? "screen"}</span>
+            {" "}· ran {result.footer.run_at?.replace("T", " ").slice(0, 16)} UTC · universe {result.footer.universe_size ?? "?"}
+            {" "}· <span className="text-slate-200">{survivorText(result.footer.survivors ?? result.rows.length)}</span>
+            {result.footer.survivor_issuers != null
+              && result.footer.survivor_issuers !== (result.footer.survivors ?? result.rows.length) && (
+              <span> · {result.footer.survivor_issuers} issuer{result.footer.survivor_issuers === 1 ? "" : "s"}</span>
+            )}
+            {result.footer.displayed != null && result.footer.survivors != null
+              && result.footer.displayed < result.footer.survivors && (
+              <span className="text-amber-300"> · showing {result.footer.displayed} of {result.footer.survivors}</span>
+            )}
+            {result.footer.universe_capped && (
+              <span className="text-amber-300"> · enrichment capped at {result.footer.universe_capped.cap} of {result.footer.universe_capped.universe_size_full} names — the first {result.footer.universe_capped.cap} in sorted ticker order</span>
+            )}
+            {!result.footer.universe_capped && result.footer.universe_selection && (
+              <span> · {result.footer.universe_selection}</span>
+            )}
+            {result.footer.evaluation && (
+              <span> · evaluated {result.footer.evaluation.evaluated_count} of {result.footer.evaluation.universe_total} names</span>
+            )}
+            {result.footer.evaluation && result.footer.evaluation.not_evaluated_count > 0 && (
+              <span className="text-amber-300"> · {result.footer.evaluation.not_evaluated_count} not evaluated — {result.footer.evaluation.not_evaluated_count <= 200
+                ? "each is named, with its reason, in the run record"
+                : "the run record names the first 200, with their reasons; the count is complete"}</span>
+            )}
+            {result.footer.data_as_of && <> · data as of {result.footer.data_as_of.replace("T", " ").slice(0, 16)} UTC</>}
+            {" "}· click a column to sort, a row for its quote and provenance
+          </p>
+          {resultsTable(PEEK)}
+          {rows.length > PEEK && (
+            <button type="button" onClick={() => setView("results")} className="mt-2 text-xs font-medium text-emerald-300 hover:text-emerald-200">
+              Show all {rows.length} results
+            </button>
+          )}
+        </section>
+      )}
+      {view === "results" && result && (
+        <FullView title={`Results · ${rows.length}`} onClose={() => setView(null)}>
+          <p className="text-sm text-slate-400">
+            <span className="font-medium text-slate-200">{result.footer.spec_name ?? "screen"}</span>
+            {" "}· ran {result.footer.run_at?.replace("T", " ").slice(0, 16)} UTC · universe {result.footer.universe_size ?? "?"}
+            {" "}· <span className="text-slate-200">{survivorText(result.footer.survivors ?? result.rows.length)}</span>
+            {result.footer.survivor_issuers != null
+              && result.footer.survivor_issuers !== (result.footer.survivors ?? result.rows.length) && (
+              <span> · {result.footer.survivor_issuers} issuer{result.footer.survivor_issuers === 1 ? "" : "s"}</span>
+            )}
+            {result.footer.displayed != null && result.footer.survivors != null
+              && result.footer.displayed < result.footer.survivors && (
+              <span className="text-amber-300"> · showing {result.footer.displayed} of {result.footer.survivors}</span>
+            )}
+            {result.footer.universe_capped && (
+              <span className="text-amber-300"> · enrichment capped at {result.footer.universe_capped.cap} of {result.footer.universe_capped.universe_size_full} names — the first {result.footer.universe_capped.cap} in sorted ticker order</span>
+            )}
+            {!result.footer.universe_capped && result.footer.universe_selection && (
+              <span> · {result.footer.universe_selection}</span>
+            )}
+            {result.footer.evaluation && (
+              <span> · evaluated {result.footer.evaluation.evaluated_count} of {result.footer.evaluation.universe_total} names</span>
+            )}
+            {result.footer.evaluation && result.footer.evaluation.not_evaluated_count > 0 && (
+              <span className="text-amber-300"> · {result.footer.evaluation.not_evaluated_count} not evaluated — {result.footer.evaluation.not_evaluated_count <= 200
+                ? "each is named, with its reason, in the run record"
+                : "the run record names the first 200, with their reasons; the count is complete"}</span>
+            )}
+            {result.footer.data_as_of && <> · data as of {result.footer.data_as_of.replace("T", " ").slice(0, 16)} UTC</>}
+            {" "}· click a column to sort, a row for its quote and provenance
+          </p>
+          {resultsTable()}
+        </FullView>
+      )}
+
+      <section aria-label="Universe" className="mt-4 flex flex-wrap items-center gap-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Universe</h2>
+        <div className="flex flex-wrap gap-1.5">
+          {UNIVERSES.map((u) => {
+            const r = catalog?.universe_refresh?.[u.id];
+            const info = `${u.note} · ${r ? `refreshed ${ctDateTimeYear(r.as_of)} · ${r.source} · ${r.count} names` : "bundled list — not refreshed yet"}`;
+            return (
+              <button key={u.id} type="button" title={info} onClick={() => { setUniverseId(u.id); setCarried(null); }} aria-pressed={universeId === u.id}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${universeId === u.id
+                  ? "border-emerald-400/70 bg-emerald-500/10 text-emerald-200" : "border-slate-700 bg-slate-900/60 text-slate-300 hover:border-slate-500"}`}>
+                {u.label}{r ? <span className="ml-1 font-normal text-slate-500">{r.count}</span> : null}
+              </button>
+            );
+          })}
+          {universeId === "custom" && (
+            <input aria-label="Custom tickers" value={customTickers} onChange={(e) => setCustomTickers(e.target.value)}
+              placeholder="AAPL MSFT NVDA ..." className="min-w-56 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-xs text-white placeholder:text-slate-500" />
+          )}
+        </div>
+        {carried && (
+          <p className="w-full text-xs text-amber-200/90">
+            Loaded universe: {universeWords(carried.universe)} — carried from the saved screen, so
+            running or re-saving keeps it. Pick a universe above to replace it.
+            {carried.limit == null
+              ? " The saved screen has no result limit of its own, so a run returns its full cohort — the builder's show-top does not apply."
+              : ` The saved screen's own result limit (${carried.limit}) applies to its runs.`}
+          </p>
+        )}
+      </section>
+
+      <section aria-label="Your screen" className="mt-3 rounded-2xl border border-slate-700/80 bg-slate-900/50 p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-sm font-semibold text-slate-100">Your screen</h2>
+          <input aria-label="Screen name" value={name} onChange={(e) => setName(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white" />
+          <label className="text-xs text-slate-400">show top
+            <input aria-label="Result limit" type="number" min={1} max={100} value={limitN}
+              onChange={(e) => setLimitN(Math.max(1, Number(e.target.value) || 1))}
+              className="ml-1.5 w-16 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white" />
+          </label>
+          <span className="ml-auto flex flex-wrap gap-2">
+            <button type="button" onClick={() => setView("presets")}
+              className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:border-slate-400">Presets</button>
+            <button type="button" onClick={() => setView("library")}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:border-emerald-400 hover:text-emerald-300">
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add filters</button>
+            <button type="button" onClick={() => runSpec(spec)} disabled={!!busy || tray.length === 0}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-50">
+              {busy === "run" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} Run the screen
+            </button>
+            <button type="button" onClick={save} disabled={!!busy || tray.length === 0}
+              className="rounded-lg border border-slate-600 px-4 py-2 text-sm font-medium text-slate-200 hover:border-slate-400 disabled:opacity-50">
+              Save screen
+            </button>
+          </span>
+        </div>
+
+        {tray.length === 0 && score.length === 0 && derived.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">
+            No filters yet. Describe the screen above, start from a preset, or add filters.
+          </p>
+        ) : (
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {tray.map((t) => (
+              <div key={t.key} className="rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-sm font-medium text-slate-100">{t.label}</span>
+                  <button type="button" aria-label={`Remove ${t.label}`}
+                    onClick={() => setTray((prev) => prev.filter((x) => x.key !== t.key))}
+                    className="text-slate-500 hover:text-rose-300"><X className="h-4 w-4" aria-hidden="true" /></button>
+                </div>
+                <div className="mt-1.5 flex items-center gap-1.5 text-sm">
+                  <select aria-label={`${t.label} comparison`} value={t.op}
+                    onChange={(e) => setTray((prev) => prev.map((x) => x.key === t.key ? { ...x, op: e.target.value } : x))}
+                    className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-1 text-xs text-slate-200">
+                    {(t.custom ? ["ge", "gt", "le", "lt", "pct_gte", "pct_lte"] : byCardId.get(t.key)?.ops ?? ["ge", "gt", "le", "lt"])
+                      .map((op) => <option key={op} value={op}>{OP_LABELS[op] ?? op}</option>)}
+                  </select>
+                  <input aria-label={`${t.label} value`} type="number" value={t.value / t.divisor}
+                    onChange={(e) => setTray((prev) => prev.map((x) => x.key === t.key
+                      ? { ...x, value: (Number(e.target.value) || 0) * x.divisor } : x))}
+                    className="w-24 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white" />
+                  <span className="text-xs text-slate-500">{t.unit}</span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">{t.source}</p>
+              </div>
+            ))}
+            {derived.map((d) => (
+              <div key={d.name} className="rounded-xl border border-violet-500/40 bg-violet-500/5 px-3 py-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="font-mono text-sm text-violet-200">{d.name}</span>
+                  <button type="button" aria-label={`Remove ${d.name}`}
+                    onClick={() => setDerived((prev) => prev.filter((x) => x.name !== d.name))}
+                    className="text-slate-500 hover:text-rose-300"><X className="h-4 w-4" aria-hidden="true" /></button>
+                </div>
+                <p className="mt-1 font-mono text-xs text-slate-400">= {d.expr}</p>
+                <p className="mt-1 text-[11px] text-slate-500">derived ratio, composed from catalog fields</p>
+              </div>
+            ))}
+            {score.map((s) => (
+              <div key={s.fn} className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-sm font-medium text-emerald-200">Rank by {s.label}</span>
+                  <button type="button" aria-label={`Remove ranking by ${s.label}`}
+                    onClick={() => setScore((prev) => prev.filter((x) => x.fn !== s.fn))}
+                    className="text-slate-500 hover:text-rose-300"><X className="h-4 w-4" aria-hidden="true" /></button>
+                </div>
+                <div className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-300">
+                  <span>weight</span>
+                  <input aria-label={`Weight for ${s.label}`} type="number" min={1} max={5} value={s.weight}
+                    onChange={(e) => setScore((prev) => prev.map((x) => x.fn === s.fn
+                      ? { ...x, weight: Math.max(1, Number(e.target.value) || 1) } : x))}
+                    className="w-14 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-white" />
+                  <button type="button" onClick={() => setScore((prev) => prev.map((x) => x.fn === s.fn
+                      ? { ...x, direction: x.direction === "high" ? "low" : "high" } : x))}
+                    className="rounded-md border border-slate-700 px-2 py-1 hover:border-slate-500">
+                    {s.direction === "high" ? "higher is better" : "lower is better"}
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">percentile blend; the top scores get the Best fit badge</p>
+              </div>
+            ))}
+          </div>
+        )}
+        <details className="mt-3">
+          <summary className="cursor-pointer text-xs text-slate-500 hover:text-slate-300">
+            The spec this composes (read-only, for the record)
+          </summary>
+          <pre className="mt-2 overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-400">
+            {JSON.stringify(spec, null, 2)}
+          </pre>
+        </details>
+      </section>
+
+      {view === "presets" && (
+      <FullView title="Start from a preset" onClose={() => setView(null)}>
+      <section aria-label="Presets">
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {PRESETS.map((p) => (
+            <button key={p.id} type="button" onClick={() => { applyPreset(p.id); setView(null); }}
+              className="rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-3 text-left hover:border-slate-500">
+              <span className="flex items-center gap-2 text-sm font-medium text-slate-100">
+                {p.name}
+                <span className="rounded bg-slate-700/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-300">Preset</span>
+              </span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-slate-400">{p.blurb}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+      </FullView>
+      )}
+
+      {view === "library" && (
+      <FullView title={`Filter library · ${tray.length} in your screen`} onClose={() => setView(null)}>
+      <section aria-label="Filter library">
+        {/* The library lives behind dropdowns (Kevin, 2026-11-03): one closed
+            row per group instead of 36 cards of scroll. */}
+        {groups.map(([group, gcards]) => (
+          <LibraryGroup key={group} group={group} count={gcards.length}>
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {gcards.map((c) => (
+                <div key={c.id} className={`rounded-xl border px-3.5 py-3 ${inTray(c.id)
+                  ? "border-emerald-500/50 bg-emerald-500/5" : "border-slate-800 bg-slate-900/60"}`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-sm font-medium text-slate-100">{c.label}</span>
+                    <button type="button" onClick={() => addCard(c)} disabled={inTray(c.id)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-600 px-2 py-1 text-xs text-slate-200 hover:border-emerald-400 hover:text-emerald-300 disabled:border-emerald-600/50 disabled:text-emerald-300">
+                      {inTray(c.id) ? "Added" : <><Plus className="h-3 w-3" aria-hidden="true" /> Add</>}
+                    </button>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-400">{c.blurb}</p>
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    starts at {OP_LABELS[c.preset.op] ?? c.preset.op} {c.preset.value / c.divisor}{c.unit ? ` ${c.unit}` : ""} · {c.source}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </LibraryGroup>
+        ))}
+
+        <div className="mt-4 rounded-xl border border-violet-500/30 bg-slate-900/60 px-3.5 py-3">
+          <h3 className="text-sm font-medium text-violet-200">Derived ratio: compose a field from two others</h3>
+          <p className="mt-1 text-xs text-slate-400">
+            Name it, pick numerator and denominator; it becomes a column you can filter and rank on, and the formula is stored in the spec.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+            <input aria-label="Derived ratio name" value={dName} onChange={(e) => setDName(e.target.value)}
+              placeholder="name (e.g. cash_per_debt)" className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white placeholder:text-slate-500" />
+            <select aria-label="Derived numerator" value={dA} onChange={(e) => setDA(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200">
+              <option value="">numerator field</option>
+              {numericFields.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}
+            </select>
+            <span className="text-slate-500">/</span>
+            <select aria-label="Derived denominator" value={dB} onChange={(e) => setDB(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200">
+              <option value="">denominator field</option>
+              {numericFields.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}
+            </select>
+            <button type="button" onClick={addDerived} disabled={!dName.trim() || !dA || !dB}
+              className="rounded-lg border border-violet-500/50 px-3 py-1.5 text-xs text-violet-200 hover:border-violet-300 disabled:opacity-50">Add ratio</button>
+          </div>
+        </div>
+
+        <div className="mt-4 rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-3">
+          <h3 className="text-sm font-medium text-slate-200">Ranking (optional)</h3>
+          <p className="mt-1 text-xs text-slate-400">Add a score term; results carry a score column and the top 3 matches get the Best fit badge.</p>
+          <div className="mt-2 flex items-center gap-2">
+            <select aria-label="Score field" value={scorePick} onChange={(e) => setScorePick(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200">
+              <option value="">pick a card field</option>
+              {cards.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
+            <button type="button" onClick={addScore} disabled={!scorePick}
+              className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-400 disabled:opacity-50">Add ranking</button>
+          </div>
+        </div>
+      </section>
+      </FullView>
+      )}
+
+      <section aria-label="Saved screens" className="mt-3 rounded-2xl border border-slate-800 bg-slate-900/50 p-4">
+        <div className="flex items-center gap-3">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Saved screens{screens ? ` · ${screens.length}` : ""}</h2>
+          <span className="ml-auto flex gap-3 text-xs">
+            {(screens?.length ?? 0) > PEEK && (
+              <button type="button" onClick={() => setView("saved")} className="font-medium text-emerald-300 hover:text-emerald-200">Show all {screens?.length}</button>
+            )}
+            <button type="button" onClick={() => setView("catalog")} className="text-slate-400 hover:text-white">
+              Catalog ({catalog?.functions.length ?? 0} functions)</button>
+          </span>
+        </div>
+        {screens?.length === 0 && <p className="mt-2 text-sm text-slate-500">None saved yet.</p>}
+        <ul className="mt-2 divide-y divide-slate-800/70 text-xs tabular-nums">
+          {(screens ?? []).slice(0, PEEK).map((sc) => (
+            <li key={sc.id}>
+              <button type="button" onClick={() => setView(sc.id)} aria-label={`Open ${sc.name}`}
+                className="flex w-full items-baseline gap-2 py-1.5 text-left hover:bg-slate-800/40">
+                <span className="min-w-0 truncate font-medium text-slate-200">{sc.name}</span>
+                <span className="shrink-0 truncate text-slate-500">
+                  {sc.last_run ? `${sc.last_run.run_at ? ctDateTimeYear(sc.last_run.run_at) : "—"}` : "not run yet"}
+                </span>
+                <span className="ml-auto shrink-0 text-slate-300">{sc.last_run ? survivorText(sc.last_run.survivors ?? 0) : "—"}</span>
+                <span className={`w-20 shrink-0 text-right ${sc.promoted_idea_id ? "text-emerald-300" : "text-slate-500"}`}>
+                  {sc.promoted_idea_id ? (sc.promoted_tracked_at ? "tracked" : "promoting") : "not promoted"}
+                </span>
+              </button>
+            </li>
           ))}
         </ul>
-        <details className="mt-4">
-          <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-slate-400">
-            Full catalog ({catalog?.functions.length ?? 0} functions, reference)
-            {catalog?.computed_at ? ` · computed ${catalog.computed_at.replace("T", " ").slice(0, 16)} UTC` : ""}
-          </summary>
-          <ul className="mt-3 space-y-2 text-sm">
+      </section>
+      {typeof view === "number" && (screens ?? []).some((sc) => sc.id === view) && (
+        <FullView title={(screens ?? []).find((sc) => sc.id === view)!.name} onClose={() => setView(null)}>
+          <ul>{(screens ?? []).filter((sc) => sc.id === view).map(screenCard)}</ul>
+        </FullView>
+      )}
+      {view === "saved" && (
+        <FullView title={`Saved screens · ${screens?.length ?? 0}`} onClose={() => setView(null)}>
+          <ul className="space-y-2">{(screens ?? []).map(screenCard)}</ul>
+        </FullView>
+      )}
+      {view === "catalog" && (
+        <FullView title={`Catalog · ${catalog?.functions.length ?? 0} functions${catalog?.computed_at ? ` · computed ${catalog.computed_at.replace("T", " ").slice(0, 16)} UTC` : ""}`} onClose={() => setView(null)}>
+          <ul className="space-y-2 text-sm">
             {(catalog?.functions ?? []).map((f) => (
               <li key={f.name} className="rounded-lg border border-slate-800 px-3 py-2">
                 <span className="font-mono text-slate-200">{f.name}</span>
@@ -974,9 +1062,8 @@ export default function Screening() {
               </li>
             ))}
           </ul>
-        </details>
-      </section>
-
+        </FullView>
+      )}
     </div>
   );
 }
