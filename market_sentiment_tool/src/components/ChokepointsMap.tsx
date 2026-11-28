@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { frameFor, tileLabelUrl, tileUrl, type GeoBox } from "@/lib/geoMap";
 import { GEO_EXPLAIN, GEO_GROUPS, geoCoverage, geoReading, IN_OIL_MODEL } from "@/lib/geoExplain";
 import { getJson } from "@/lib/getJson";
+import { FullView } from "@/components/Panel";
 
 // The Chokepoints monitor on the Oil page (approved plan, Nov 2 2026):
 // a 2D map over Esri satellite tiles with the region's gate, anchorages and
@@ -144,6 +145,8 @@ function PlaneGlyph() {
 
 export default function ChokepointsMap() {
   const [view, setView] = useState<GeoView | null>(null);
+  // The one open full view (dashboard redesign, 2026-11-28): every signal tile, or the incident record.
+  const [open, setOpen] = useState<"signals" | "incidents" | null>(null);
   const [layers, setLayers] = useState<Record<Layer, boolean>>(
     { gate: true, anchorages: true, terminals: false, ships: true, aircraft: true });
 
@@ -199,6 +202,13 @@ export default function ChokepointsMap() {
   const coverage = geoCoverage(vessels, view.metrics);
   const milTanker = byMetric.get("mil_tanker")?.value;
   const milIsr = byMetric.get("mil_isr")?.value;
+  const latest = view.incidents?.incidents?.[0];
+  // The page peeks at five signals: the oil model's own inputs first, then the biggest moves.
+  const peek = [...counters].sort((a, b) => Number(IN_OIL_MODEL.has(b.metric)) - Number(IN_OIL_MODEL.has(a.metric))
+    || Math.abs(b.delta_pct ?? 0) - Math.abs(a.delta_pct ?? 0)).slice(0, 5);
+  const bannerText = view.flow && view.flow.tanker_year_ago_delta_pct != null && view.flow.tanker_year_ago_delta_pct <= -50
+    ? `The free live feed sees ${coverage.seen} ships and none in the strait. Satellite counts say traffic really has collapsed: ${view.flow.n_tanker_7d ?? "—"} tankers a day against ${view.flow.tanker_year_ago ?? "—"} a year ago.`
+    : `Ship coverage is thin: ${coverage.seen} ships seen, ${coverage.inGate} in the transit gate, ${coverage.typed} with a known type. Zero tankers here means the free feed can't see them, not that traffic stopped.`;
 
   return (
     <section aria-label="Chokepoints monitor" className="space-y-3">
@@ -212,19 +222,51 @@ export default function ChokepointsMap() {
         </span>
       </div>
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Map layers">
+      {/* Headline row: supply, incidents, and the read the risk signals give. */}
+      <div className="grid gap-2 sm:grid-cols-3">
+        <div className="rounded-lg border border-slate-700 bg-slate-900/60 px-3 py-2.5" aria-label="Ship flow headline"
+             title={coverage.gap ? bannerText : undefined}>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Tankers through the strait</div>
+          {view.flow ? (
+            <div className="mt-0.5 flex items-center justify-between gap-2">
+              <div>
+                <span className="text-2xl font-semibold tabular-nums text-white">{view.flow.n_tanker_7d ?? "—"}</span>
+                <span className="text-sm text-slate-400"> a day</span>
+                {view.flow.tanker_year_ago_delta_pct != null && (
+                  <div className={`text-xs ${view.flow.tanker_year_ago_delta_pct >= 0 ? "text-emerald-300" : "text-amber-300"}`}>
+                    {view.flow.tanker_year_ago_delta_pct >= 0 ? "▲" : "▼"} {Math.abs(view.flow.tanker_year_ago_delta_pct)}% vs {view.flow.tanker_year_ago}/day a year ago
+                  </div>
+                )}
+              </div>
+              <FlowSpark recent={view.flow.recent} />
+            </div>
+          ) : <div className="mt-1 text-sm text-slate-400">No satellite count yet.</div>}
+        </div>
+        <div className="rounded-lg border border-slate-700 bg-slate-900/60 px-3 py-2.5" aria-label="Incidents headline">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Reported incidents</div>
+          {latest ? (
+            <>
+              <div className="mt-0.5 text-2xl font-semibold text-white">{latest.type ?? "Incident"}</div>
+              <div className="text-xs text-slate-400">{latest.place ?? "—"} · {incidentStamp(latest).label} · {view.incidents!.count} in the region</div>
+            </>
+          ) : <div className="mt-1 text-sm text-slate-400">None reported.</div>}
+        </div>
+        <div className="rounded-lg border border-slate-700 bg-slate-900/60 px-3 py-2.5" aria-label="Risk read">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">What it means for oil</div>
+          <p className="mt-1 text-sm text-slate-200">{GEO_GROUPS.find((g) => g.key === "risk")?.note}</p>
+          <p className="mt-0.5 text-[11px] text-slate-500"
+             title={Object.entries(view.feeds).map(([f, h]) => `${FEED_LABEL[f] ?? f}: ${h}`).join("\n")}>
+            {Object.values(view.feeds).filter((h) => h === "live").length} of {Object.keys(view.feeds).length} feeds live
+          </p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Map layers">
         {(Object.keys(layers) as Layer[]).map((layer) => (
           <button key={layer} type="button" onClick={() => toggle(layer)} aria-pressed={layers[layer]}
-                  className={`rounded-full border px-3 py-1 text-[13px] capitalize ${layers[layer] ? "border-slate-400 text-white" : "border-slate-700 text-slate-500"}`}>
+                  className={`rounded-full border px-2.5 py-0.5 text-xs capitalize ${layers[layer] ? "border-slate-400 text-white" : "border-slate-700 text-slate-500"}`}>
             {layerLabel[layer]}
           </button>
-        ))}
-        <span className="mx-1 hidden h-6 w-px bg-slate-700 sm:block" />
-        {Object.entries(view.feeds).map(([feed, health]) => (
-          <span key={feed} className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 px-3 py-1 text-[13px] text-slate-300">
-            <span className={`h-2 w-2 rounded-full ${HEALTH_DOT[health] ?? "bg-slate-500"}`} />
-            {FEED_LABEL[feed] ?? feed}: {health}
-          </span>
         ))}
       </div>
 
@@ -295,6 +337,177 @@ export default function ChokepointsMap() {
         <span className="absolute bottom-1 right-2 text-[10px] text-slate-300">Imagery © Esri, Maxar, Earthstar Geographics</span>
       </div>
 
+      <div className="space-y-2">
+        {view.incidents && view.incidents.incidents.length > 0 && (
+          <div className="rounded-lg border border-slate-700 px-3 py-2.5" aria-label="Reported incidents, UKMTO">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Incidents · {view.incidents.source}</span>
+              <button type="button" onClick={() => setOpen("incidents")} className="text-xs font-medium text-emerald-300 hover:text-emerald-200">
+                Show all {view.incidents.incidents.length}
+              </button>
+            </div>
+            <ul className="mt-1 divide-y divide-slate-800/70 text-[13px]">
+              {view.incidents.incidents.slice(0, 5).map((inc) => {
+                const stamp = incidentStamp(inc);
+                return (
+                  <li key={`${inc.ref}-${inc.occurred_at}`} title={inc.description ?? undefined} className="flex cursor-help items-baseline gap-2 py-1">
+                    <span className="shrink-0 font-semibold text-white">{inc.type ?? "Incident"}</span>
+                    <span className="min-w-0 truncate text-slate-300">{inc.place ?? "—"}</span>
+                    <span className="ml-auto shrink-0 text-slate-500" title={stamp.title}>{stamp.label}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+        <div className="rounded-lg border border-slate-700 px-3 py-2.5" aria-label="Signals">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Signals vs their median</span>
+            <button type="button" onClick={() => setOpen("signals")} className="text-xs font-medium text-emerald-300 hover:text-emerald-200">
+              Show all {counters.length}
+            </button>
+          </div>
+          <ul className="mt-1 divide-y divide-slate-800/70 text-[13px] tabular-nums">
+            {peek.map((m) => (
+              <li key={`${m.feed}-${m.metric}`} title={GEO_EXPLAIN[m.metric]?.effect} className="flex cursor-help items-baseline gap-2 py-1">
+                <span className="min-w-0 truncate text-slate-200">{METRIC_LABEL[m.metric] ?? m.metric}</span>
+                {IN_OIL_MODEL.has(m.metric) && <span className="shrink-0 text-[10px] text-slate-500">in oil test</span>}
+                <span className="ml-auto shrink-0 font-semibold text-white">{m.value === null ? "—" : m.metric.startsWith("jamming") ? `${Math.round(m.value * 100)}%` : m.value}</span>
+                <span className={`w-14 shrink-0 text-right text-xs ${m.delta_pct == null ? "text-slate-500" : m.delta_pct >= 0 ? "text-amber-300" : "text-sky-300"}`}>
+                  {m.delta_pct == null ? "—" : `${m.delta_pct >= 0 ? "+" : ""}${Math.round(m.delta_pct)}%`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      </div>
+
+      {open === "signals" && (
+        <FullView title="Chokepoint signals, every feed" onClose={() => setOpen(null)}>
+          <div className="space-y-4">
+      {coverage.gap && (
+              <p className="rounded-lg border border-amber-500/40 px-3 py-2 text-sm text-amber-200">
+                {view.flow && view.flow.tanker_year_ago_delta_pct != null && view.flow.tanker_year_ago_delta_pct <= -50
+                  ? `The free live feed sees ${coverage.seen} ships and none in the strait. Satellite counts say traffic really has collapsed: ${view.flow.n_tanker_7d ?? "—"} tankers a day against ${view.flow.tanker_year_ago ?? "—"} a year ago.`
+                  : `Ship coverage is thin: ${coverage.seen} ships seen, ${coverage.inGate} in the transit gate, ${coverage.typed} with a known type. Zero tankers here means the free feed can't see them, not that traffic stopped.`}
+              </p>
+            )}
+      
+            {view.flow && (
+              <div className="rounded-lg border border-slate-700 px-3 py-2.5" aria-label="Ship flow, IMF PortWatch">
+                <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                  <span className="text-[13px] font-semibold uppercase tracking-wide text-slate-300">
+                    Ship flow · {view.flow.source}
+                  </span>
+                  <span className="text-[15px] text-white">
+                    Tankers {view.flow.n_tanker_7d ?? "—"}/day (7d avg)
+                    {view.flow.tanker_baseline_30d != null && (
+                      <span className="text-slate-400"> vs {view.flow.tanker_baseline_30d} baseline</span>
+                    )}
+                    {view.flow.tanker_delta_pct != null && (
+                      <span className={view.flow.tanker_delta_pct >= 0 ? "text-emerald-300" : "text-amber-300"}>
+                        {" "}{view.flow.tanker_delta_pct >= 0 ? "▲" : "▼"} {Math.abs(view.flow.tanker_delta_pct)}%
+                      </span>
+                    )}
+                    {view.flow.tanker_year_ago != null && (
+                      <span className="text-slate-400"> · {view.flow.tanker_year_ago}/day a year ago</span>
+                    )}
+                    {view.flow.tanker_year_ago_delta_pct != null && (
+                      <span className={view.flow.tanker_year_ago_delta_pct >= 0 ? "text-emerald-300" : "text-amber-300"}>
+                        {" "}{view.flow.tanker_year_ago_delta_pct >= 0 ? "▲" : "▼"} {Math.abs(view.flow.tanker_year_ago_delta_pct)}%
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[13px] text-slate-400">
+                    Latest day {view.flow.as_of}: {view.flow.n_tanker_latest ?? "—"} tankers ·{" "}
+                    {view.flow.n_total_latest ?? "—"} ships
+                    {view.flow.capacity_tanker_7d != null &&
+                      ` · ${Math.round(view.flow.capacity_tanker_7d).toLocaleString()} t tanker capacity/day`}
+                  </span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <FlowSpark recent={view.flow.recent} />
+                  <span className="text-[12px] text-slate-500">
+                    Daily transits, published with a {view.flow.lag_days}-day lag and updated weekly ·
+                    AIS-visible ships only — a floor, not a total
+                  </span>
+                </div>
+              </div>
+            )}
+      
+            {GEO_GROUPS.map((group) => {
+              const tiles = counters.filter((m) => (GEO_EXPLAIN[m.metric]?.group ?? "background") === group.key);
+              if (tiles.length === 0) return null;
+              return (
+                <div key={group.key}>
+                  <h3 className="text-sm font-semibold text-slate-200">{group.title}</h3>
+                  <p className="text-xs text-slate-400">{group.note}</p>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    {tiles.map((m) => {
+                      const isShare = m.metric.startsWith("jamming");
+                      // Per-zone masking (2026-11-14): gate cards are hidden only
+                      // when the gate itself is blind; region cards show their
+                      // observed values unless the whole region picture is blind.
+                      const blind = group.key === "flow"
+                        && (GATE_METRICS.has(m.metric) ? coverage.gateGap : coverage.regionGap);
+                      const display = m.value === null ? "—" : isShare ? `${Math.round(m.value * 100)}%` : `${m.value}`;
+                      const barPct = m.baseline && m.baseline > 0 && m.value !== null
+                        ? Math.min(100, (m.value / m.baseline) * 100) : 0;
+                      const up = (m.delta_pct ?? 0) >= 0;
+                      return (
+                        <div key={`${m.feed}-${m.metric}`} className="rounded-lg border border-slate-700 bg-slate-900/60 px-3 py-2.5">
+                          <div className="flex items-center gap-1.5 text-[13px] text-slate-300">
+                            {m.feed === "ais" ? <ShipGlyph /> : m.feed === "adsb" ? <PlaneGlyph /> : null}
+                            {METRIC_LABEL[m.metric] ?? m.metric}
+                          </div>
+                          {blind ? (
+                            <>
+                              <div className="mt-1 text-xl font-semibold text-slate-300">Not visible live</div>
+                              {view.flow && (
+                                <div className="mt-1 text-[12px] text-slate-400">See the satellite count below</div>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <div className="mt-1 flex items-baseline gap-2">
+                                <span className="text-3xl font-bold leading-none text-white">{display}</span>
+                                {m.delta_pct != null && (
+                                  <span className={`text-[13px] font-semibold ${up ? "text-amber-300" : "text-sky-300"}`}>
+                                    {up ? "▲" : "▼"} {`${m.delta_pct >= 0 ? "+" : ""}${m.delta_pct}% vs median ${m.baseline}`}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-2 h-1.5 overflow-hidden rounded bg-slate-800" aria-hidden="true">
+                                <div className={`h-full rounded ${up ? "bg-amber-400/80" : "bg-sky-400/80"}`}
+                                     style={{ width: `${barPct}%` }} />
+                              </div>
+                            </>
+                          )}
+                          {m.metric === "mil_total" && (milTanker != null || milIsr != null) && (
+                            <div className="mt-1.5 text-[12px] text-slate-400">
+                              Tankers {milTanker ?? "—"} · ISR {milIsr ?? "—"}
+                            </div>
+                          )}
+                          <p className="mt-2 text-xs leading-snug text-slate-300">
+                            {!blind && <span className="font-medium text-white">{geoReading(m.delta_pct)} </span>}
+                            {GEO_EXPLAIN[m.metric]?.effect}
+                          </p>
+                          {IN_OIL_MODEL.has(m.metric) && (
+                            <p className="mt-1 text-[11px] text-slate-400">In the oil model&apos;s test</p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+                </div>
+        </FullView>
+      )}
+      {open === "incidents" && view.incidents && (
+        <FullView title={`Reported incidents · ${view.incidents.source}`} onClose={() => setOpen(null)}>
       {view.incidents && view.incidents.incidents.length > 0 && (
         <div className="rounded-lg border border-slate-700 px-3 py-2.5" aria-label="Reported incidents, UKMTO">
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -313,7 +526,7 @@ export default function ChokepointsMap() {
             </a>
           </div>
           <ul className="mt-2 space-y-2">
-            {view.incidents.incidents.slice(0, 6).map((inc) => {
+            {view.incidents.incidents.map((inc) => {
               const stamp = incidentStamp(inc);
               return (
               <li key={`${inc.ref}-${inc.occurred_at}`} className="border-l-2 border-rose-400/50 pl-3">
@@ -337,125 +550,8 @@ export default function ChokepointsMap() {
           </p>
         </div>
       )}
-      </div>
-
-      {coverage.gap && (
-        <p className="rounded-lg border border-amber-500/40 px-3 py-2 text-sm text-amber-200">
-          {view.flow && view.flow.tanker_year_ago_delta_pct != null && view.flow.tanker_year_ago_delta_pct <= -50
-            ? `The free live feed sees ${coverage.seen} ships and none in the strait. Satellite counts say traffic really has collapsed: ${view.flow.n_tanker_7d ?? "—"} tankers a day against ${view.flow.tanker_year_ago ?? "—"} a year ago.`
-            : `Ship coverage is thin: ${coverage.seen} ships seen, ${coverage.inGate} in the transit gate, ${coverage.typed} with a known type. Zero tankers here means the free feed can't see them, not that traffic stopped.`}
-        </p>
+        </FullView>
       )}
-
-      {view.flow && (
-        <div className="rounded-lg border border-slate-700 px-3 py-2.5" aria-label="Ship flow, IMF PortWatch">
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <span className="text-[13px] font-semibold uppercase tracking-wide text-slate-300">
-              Ship flow · {view.flow.source}
-            </span>
-            <span className="text-[15px] text-white">
-              Tankers {view.flow.n_tanker_7d ?? "—"}/day (7d avg)
-              {view.flow.tanker_baseline_30d != null && (
-                <span className="text-slate-400"> vs {view.flow.tanker_baseline_30d} baseline</span>
-              )}
-              {view.flow.tanker_delta_pct != null && (
-                <span className={view.flow.tanker_delta_pct >= 0 ? "text-emerald-300" : "text-amber-300"}>
-                  {" "}{view.flow.tanker_delta_pct >= 0 ? "▲" : "▼"} {Math.abs(view.flow.tanker_delta_pct)}%
-                </span>
-              )}
-              {view.flow.tanker_year_ago != null && (
-                <span className="text-slate-400"> · {view.flow.tanker_year_ago}/day a year ago</span>
-              )}
-              {view.flow.tanker_year_ago_delta_pct != null && (
-                <span className={view.flow.tanker_year_ago_delta_pct >= 0 ? "text-emerald-300" : "text-amber-300"}>
-                  {" "}{view.flow.tanker_year_ago_delta_pct >= 0 ? "▲" : "▼"} {Math.abs(view.flow.tanker_year_ago_delta_pct)}%
-                </span>
-              )}
-            </span>
-            <span className="text-[13px] text-slate-400">
-              Latest day {view.flow.as_of}: {view.flow.n_tanker_latest ?? "—"} tankers ·{" "}
-              {view.flow.n_total_latest ?? "—"} ships
-              {view.flow.capacity_tanker_7d != null &&
-                ` · ${Math.round(view.flow.capacity_tanker_7d).toLocaleString()} t tanker capacity/day`}
-            </span>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-            <FlowSpark recent={view.flow.recent} />
-            <span className="text-[12px] text-slate-500">
-              Daily transits, published with a {view.flow.lag_days}-day lag and updated weekly ·
-              AIS-visible ships only — a floor, not a total
-            </span>
-          </div>
-        </div>
-      )}
-
-      {GEO_GROUPS.map((group) => {
-        const tiles = counters.filter((m) => (GEO_EXPLAIN[m.metric]?.group ?? "background") === group.key);
-        if (tiles.length === 0) return null;
-        return (
-          <div key={group.key}>
-            <h3 className="text-sm font-semibold text-slate-200">{group.title}</h3>
-            <p className="text-xs text-slate-400">{group.note}</p>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-              {tiles.map((m) => {
-                const isShare = m.metric.startsWith("jamming");
-                // Per-zone masking (2026-11-14): gate cards are hidden only
-                // when the gate itself is blind; region cards show their
-                // observed values unless the whole region picture is blind.
-                const blind = group.key === "flow"
-                  && (GATE_METRICS.has(m.metric) ? coverage.gateGap : coverage.regionGap);
-                const display = m.value === null ? "—" : isShare ? `${Math.round(m.value * 100)}%` : `${m.value}`;
-                const barPct = m.baseline && m.baseline > 0 && m.value !== null
-                  ? Math.min(100, (m.value / m.baseline) * 100) : 0;
-                const up = (m.delta_pct ?? 0) >= 0;
-                return (
-                  <div key={`${m.feed}-${m.metric}`} className="rounded-lg border border-slate-700 bg-slate-900/60 px-3 py-2.5">
-                    <div className="flex items-center gap-1.5 text-[13px] text-slate-300">
-                      {m.feed === "ais" ? <ShipGlyph /> : m.feed === "adsb" ? <PlaneGlyph /> : null}
-                      {METRIC_LABEL[m.metric] ?? m.metric}
-                    </div>
-                    {blind ? (
-                      <>
-                        <div className="mt-1 text-xl font-semibold text-slate-300">Not visible live</div>
-                        {view.flow && (
-                          <div className="mt-1 text-[12px] text-slate-400">See the satellite count below</div>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <div className="mt-1 flex items-baseline gap-2">
-                          <span className="text-3xl font-bold leading-none text-white">{display}</span>
-                          {m.delta_pct != null && (
-                            <span className={`text-[13px] font-semibold ${up ? "text-amber-300" : "text-sky-300"}`}>
-                              {up ? "▲" : "▼"} {`${m.delta_pct >= 0 ? "+" : ""}${m.delta_pct}% vs median ${m.baseline}`}
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-2 h-1.5 overflow-hidden rounded bg-slate-800" aria-hidden="true">
-                          <div className={`h-full rounded ${up ? "bg-amber-400/80" : "bg-sky-400/80"}`}
-                               style={{ width: `${barPct}%` }} />
-                        </div>
-                      </>
-                    )}
-                    {m.metric === "mil_total" && (milTanker != null || milIsr != null) && (
-                      <div className="mt-1.5 text-[12px] text-slate-400">
-                        Tankers {milTanker ?? "—"} · ISR {milIsr ?? "—"}
-                      </div>
-                    )}
-                    <p className="mt-2 text-xs leading-snug text-slate-300">
-                      {!blind && <span className="font-medium text-white">{geoReading(m.delta_pct)} </span>}
-                      {GEO_EXPLAIN[m.metric]?.effect}
-                    </p>
-                    {IN_OIL_MODEL.has(m.metric) && (
-                      <p className="mt-1 text-[11px] text-slate-400">In the oil model&apos;s test</p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
     </section>
   );
 }

@@ -5,13 +5,18 @@ import { Panel } from "@/components/Panel";
 import { getJson } from "@/lib/getJson";
 import { ctTime, pct, usd, type CryptoBoard } from "@/lib/crypto";
 import type { JournalResponse } from "@/lib/journal";
-import { STATUS_WORDS, skillText, viewRows } from "@/lib/journalView";
+import { skillText } from "@/lib/journalView";
 
 /**
  * Crypto (Kevin, 2026-11-06: "a wall of text that says nothing" -- redesign around what we can realistically
  * do). The page reads like the Hormuz watcher: what is happening in BTC and ETH market structure right now,
  * each signal with a plain sentence and an explainer, a stress read from the signals that can speak, then how
  * our hourly models do against Kalshi. Every number comes from the server; nothing here computes a score.
+ *
+ * Rebuilt 2026-11-28 on Claude's study (Kevin: "maybe it doesn't have to be edge"): the page leads with
+ * the overnight read (BTC since the last stock close -> the opening gap it implies), the honest model
+ * record (P&L after fees, not 110k mostly-settled strikes) and what was tested and found no edge. The
+ * market signals follow as context, never as a call.
  */
 
 interface Signal {
@@ -19,8 +24,12 @@ interface Signal {
   stress: number | null; weight: number; reading: string; why: string;
 }
 interface CoinWatch { price: number | null; change_24h_pct: number | null; signals: Signal[] }
+interface Overnight {
+  state: "open" | "closed" | "unavailable"; closes_at?: string; since?: string; next_open?: string;
+  btc_move_pct?: number | null; implied?: Record<string, { gap_pct: number | null; miss_pct: number }>; basis?: string;
+}
 interface Watch {
-  as_of?: string; state?: string;
+  as_of?: string; state?: string; overnight?: Overnight;
   stress?: { stress: number | null; label: string | null; speaking: number; of: number };
   coins?: { BTC: CoinWatch; ETH: CoinWatch };
   market?: Signal[];
@@ -63,69 +72,51 @@ function SignalTile({ label, rows, why }: { label: string; rows: { coin: string;
       return 0;
     })[0];
   return (
-    <section aria-label={label} className="flex flex-col rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label}</h3>
-      <div className={`mt-2 grid gap-3 ${rows.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
+    <section aria-label={label} title={`${lead?.signal?.reading ?? ""}\n\nWhy it matters: ${why}`.trim()}
+             className="flex cursor-help flex-col rounded-lg border border-slate-800 bg-slate-900/60 p-2.5">
+      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</h3>
+      <div className={`mt-1 grid gap-3 ${rows.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
         {rows.map(({ coin, signal }) => (
           <div key={coin} className="min-w-0">
             {rows.length > 1 && <div className="text-[11px] font-medium text-slate-500">{coin}</div>}
-            <div className="text-xl font-semibold tabular-nums text-white">{valueText(signal)}</div>
+            <div className="text-lg font-semibold tabular-nums text-white">{valueText(signal)}</div>
             <div className="mt-1"><StressBar stress={signal?.stress ?? null} /></div>
             {signal?.normal && <div className="mt-1 truncate text-[11px] text-slate-500">{signal.normal}</div>}
           </div>
         ))}
       </div>
-      {lead?.signal && (
-        <p className="mt-2 text-sm text-slate-300">
-          {rows.length > 1 && <span className="font-semibold text-slate-400">{lead.coin} · </span>}
-          <span>{lead.signal.reading}</span>
-        </p>
-      )}
-      <details className="mt-auto pt-2 text-sm">
-        <summary className="cursor-pointer text-xs text-slate-500 hover:text-slate-300">Why it matters</summary>
-        <p className="mt-1 text-slate-400">{why}</p>
-      </details>
     </section>
   );
 }
 
-function CoinPrice({ coin, c }: { coin: string; c: CoinWatch }) {
-  const ch = c.change_24h_pct;
-  return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-      <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">{coin}</div>
-      <div className="mt-1 text-2xl font-semibold tabular-nums text-white">
-        {c.price == null ? "—" : `$${c.price.toLocaleString("en-US", { maximumFractionDigits: c.price >= 1000 ? 0 : 2 })}`}
-      </div>
-      <div className={`text-sm tabular-nums ${ch == null ? "text-slate-500" : ch >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
-        {ch == null ? "—" : `${ch >= 0 ? "+" : "−"}${Math.abs(ch).toFixed(1)}%`} <span className="text-slate-500">24h</span>
-      </div>
-    </div>
-  );
-}
-
+/** The market signals as context: the stress read and both prices on one line, then compact tiles
+ * (each tile's sentence and "why it matters" sit in its tooltip). */
 function WatchView({ watch }: { watch: Watch }) {
   const coins = watch.coins!;
   const keys = coins.BTC.signals.map((s) => s.key);
   const st = watch.stress!;
+  const price = (coin: string, c: CoinWatch) => (
+    <span className="tabular-nums">
+      <span className="text-slate-400">{coin}</span>{" "}
+      <span className="font-semibold text-white">{c.price == null ? "—" : `$${c.price.toLocaleString("en-US", { maximumFractionDigits: c.price >= 1000 ? 0 : 2 })}`}</span>{" "}
+      <span className={c.change_24h_pct == null ? "text-slate-500" : c.change_24h_pct >= 0 ? "text-emerald-300" : "text-rose-300"}>
+        {c.change_24h_pct == null ? "—" : `${c.change_24h_pct >= 0 ? "+" : "−"}${Math.abs(c.change_24h_pct).toFixed(1)}%`}
+      </span>
+    </span>
+  );
   return (
-    <>
-      <div className="grid gap-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
-        <div className={`rounded-lg border bg-slate-900/60 p-3 ${LABEL_TONE[st.label ?? ""] ?? "border-slate-800 text-slate-300"}`}>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">Market stress</div>
-          <div className="mt-1 flex items-baseline gap-3">
-            <span className="text-2xl font-bold">{st.label ?? "Not enough signals"}</span>
-            {st.stress != null && <span className="text-sm tabular-nums text-slate-400">{st.stress.toFixed(2)} of 1</span>}
-          </div>
-          <p className="mt-1 text-xs text-slate-400">
-            From the {st.speaking} of {st.of} signals that can speak. A signal with no history or no live value is left
-            out, never read as calm.
-          </p>
-        </div>
-        <CoinPrice coin="BTC" c={coins.BTC} />
-        <CoinPrice coin="ETH" c={coins.ETH} />
+    <section aria-label="Market context" className="space-y-2">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Market context</h2>
+        <span title={`From the ${st.speaking} of ${st.of} signals that can speak. A signal with no history or no live value is left out, never read as calm.`}
+              className={`cursor-help rounded border px-1.5 py-0.5 text-xs font-semibold ${LABEL_TONE[st.label ?? ""] ?? "border-slate-700 text-slate-300"}`}>
+          Stress: {st.label ?? "not enough signals"}{st.stress != null && ` · ${st.stress.toFixed(2)}`}
+        </span>
+        {price("BTC", coins.BTC)}
+        {price("ETH", coins.ETH)}
+        <span className="text-xs text-slate-500">Context, not a call: none of these has predicted a trade (tested Nov 28).</span>
       </div>
-      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
         {keys.map((k) => {
           const btc = coins.BTC.signals.find((s) => s.key === k);
           const eth = coins.ETH.signals.find((s) => s.key === k);
@@ -134,19 +125,92 @@ function WatchView({ watch }: { watch: Watch }) {
         })}
         {(watch.market ?? []).map((m) => <SignalTile key={m.key} label={m.label} why={m.why} rows={[{ coin: "", signal: m }]} />)}
       </div>
-    </>
+    </section>
   );
 }
 
-/** How our hourly models do against Kalshi's own price, from the journal; the server grades. */
+const ET_TIME = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit" });
+const etTime = (iso?: string) => (iso ? `${ET_TIME.format(new Date(iso))} ET` : "—");
+const signedPct = (v: number | null | undefined) => (v == null ? "—" : `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}%`);
+const pctTone = (v: number | null | undefined) => (v == null ? "text-slate-400" : v >= 0 ? "text-emerald-300" : "text-rose-300");
+
+/** While stocks are closed: BTC since the last close and the opening gap it implies. */
+function OvernightCard({ o }: { o: Overnight | undefined }) {
+  const qqq = o?.implied?.QQQ, spy = o?.implied?.SPY;
+  return (
+    <Panel title="Overnight read" meta={<span className="text-[11px] text-slate-500" title={o?.basis}>fit on 144 closures</span>}>
+      {!o || o.state === "unavailable" ? (
+        <p className="text-sm text-slate-400">BTC's price history is unavailable right now.</p>
+      ) : o.state === "open" ? (
+        <p className="text-sm text-slate-400">Stocks are trading. The read returns after the {etTime(o.closes_at)} close.</p>
+      ) : (
+        <>
+          <div className="flex items-baseline gap-2">
+            <span className={`text-3xl font-semibold tabular-nums ${pctTone(qqq?.gap_pct)}`}>{signedPct(qqq?.gap_pct)}</span>
+            <span className="text-sm text-slate-400">QQQ's likely open (±{qqq?.miss_pct}%)</span>
+          </div>
+          <p className="mt-1 text-sm tabular-nums text-slate-300">
+            BTC <span className={pctTone(o.btc_move_pct)}>{signedPct(o.btc_move_pct)}</span> since the {etTime(o.since)} close
+            {" · "}SPY <span className={pctTone(spy?.gap_pct)}>{signedPct(spy?.gap_pct)}</span> (±{spy?.miss_pct}%)
+          </p>
+          <p className="mt-1 text-xs text-slate-500" title="BTC's overnight move barely relates to the rest of the session after the open (corr 0.06 for QQQ): it previews the open, it is not a trade.">
+            Next open {etTime(o.next_open)} · a preview of the open, not a trade
+          </p>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+/** What was tested for an edge, and what came back (Claude's study, 2026-11-28). */
+const TESTED: { test: string; result: string; detail: string }[] = [
+  { test: "Funding extremes → next day", result: "No edge",
+    detail: "377 days of Hyperliquid funding vs next-day and 3-day BTC/ETH moves: t between −1.0 and +1.3, and BTC and ETH disagree in sign." },
+  { test: "Kalshi crypto mispricing", result: "No edge after fees",
+    detail: "10,664 frozen Kalshi hourly quotes vs results: prices are fair. Only 2–10% longshots run slightly rich (win 4.2% vs 5.0% priced); fading them nets about −0.2¢ after fees, before spread." },
+  { test: "Models in calm vs stressed hours", result: "No edge",
+    detail: "Our hourly models trail Kalshi in every volatility regime (BTC −1 to −4%, ETH −9 to −22% skill; live strikes only, a small sample)." },
+];
+
+function TestedCard() {
+  return (
+    <Panel title="Tested: no edge" meta={<span className="text-[11px] text-slate-500">Nov 28</span>}
+           full={(
+             <ul className="space-y-3 text-sm">
+               {TESTED.map((t) => (
+                 <li key={t.test}>
+                   <div className="font-semibold text-white">{t.test} — <span className="text-slate-300">{t.result}</span></div>
+                   <p className="mt-0.5 text-slate-400">{t.detail}</p>
+                 </li>
+               ))}
+             </ul>
+           )} fullTitle="What was tested, and what came back">
+      <ul className="divide-y divide-slate-800/70 text-sm">
+        {TESTED.map((t) => (
+          <li key={t.test} title={t.detail} className="flex cursor-help items-baseline justify-between gap-2 py-1">
+            <span className="min-w-0 truncate text-slate-200">{t.test}</span>
+            <span className="shrink-0 text-xs text-slate-400">{t.result}</span>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+/** The hourly models' honest record: simulated P&L after fees and spread on the trades they would
+ * have made, with skill against Kalshi's price. The full view is Kalshi's crypto markets right now. */
 function ModelsVsMarket({ board }: { board: CryptoBoard | null }) {
   const [journal, setJournal] = useState<JournalResponse | null>(null);
   useEffect(() => {
     getJson<JournalResponse>("/api/journal").then(setJournal).catch(() => undefined);
   }, []);
-  const rows = journal?.forecasters
-    ? viewRows(journal.forecasters.filter((f) => f.forecaster === "crypto_btc_hourly" || f.forecaster === "crypto_eth_hourly"))
-    : [];
+  const rows = (journal?.forecasters ?? [])
+    .filter((f) => f.forecaster === "crypto_btc_hourly" || f.forecaster === "crypto_eth_hourly")
+    .map((f) => ({ key: f.forecaster, label: f.forecaster === "crypto_btc_hourly" ? "BTC hourly" : "ETH hourly",
+                   pnl: f.costs?.net_pnl_cents == null ? null : f.costs.net_pnl_cents / 100,
+                   trades: f.costs?.n_traded ?? null, skill: f.bss }));
+  const total = rows.length && rows.every((r) => r.pnl != null) ? rows.reduce((a, r) => a + (r.pnl ?? 0), 0) : null;
+  const money = (v: number | null) => (v == null ? "—" : `${v >= 0 ? "+" : "−"}$${Math.abs(v).toFixed(2)}`);
   return (
     <Panel title="Our hourly models vs Kalshi"
            full={board ? (
@@ -160,21 +224,26 @@ function ModelsVsMarket({ board }: { board: CryptoBoard | null }) {
       {rows.length === 0 ? (
         <p className="text-sm text-slate-400">The model record is loading or unavailable.</p>
       ) : (
-        <ul className="space-y-1 text-sm">
-          {rows.map((r) => (
-            <li key={r.key} className="flex items-baseline justify-between gap-3">
-              <span className="text-slate-200">{r.label}</span>
-              <span className="tabular-nums text-slate-400">
-                {r.scored.toLocaleString()} scored · skill {skillText(r.skill)} · {STATUS_WORDS[r.status]}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <>
+          <div className="flex items-baseline gap-2">
+            <span className={`text-3xl font-semibold tabular-nums ${total == null ? "text-white" : total >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{money(total)}</span>
+            <span className="text-sm text-slate-400" title="Simulated P&L after fees and spread on the trades the models would have taken against Kalshi's quotes.">
+              after fees · {total != null && total < 0 ? "no edge" : "recording"}
+            </span>
+          </div>
+          <ul className="mt-1 space-y-0.5 text-sm">
+            {rows.map((r) => (
+              <li key={r.key} className="flex items-baseline justify-between gap-3 tabular-nums">
+                <span className="text-slate-200">{r.label}</span>
+                <span className="text-slate-400">
+                  <span className={r.pnl == null ? "" : r.pnl >= 0 ? "text-emerald-300" : "text-rose-300"}>{money(r.pnl)}</span>
+                  {" · "}{r.trades == null ? "—" : r.trades.toLocaleString()} trades · skill {skillText(r.skill)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
-      <p className="mt-2 text-xs text-slate-500">
-        Skill is accuracy against Kalshi's own price: above zero means we read the hour better than the market.
-        Next: test whether the stress read above sharpens these models, as the Hormuz read did for oil.
-      </p>
     </Panel>
   );
 }
@@ -267,11 +336,16 @@ export default function Crypto() {
       <header>
         <h1 className="text-2xl font-bold tracking-tight text-white">Crypto</h1>
         <p className="mt-1 max-w-3xl text-sm text-slate-400">
-          What is moving BTC and ETH right now, from free market data: who is paying to hold leverage, how hard
-          the price is moving, what options charge for protection, and whether money is arriving or leaving.
+          What crypto says about where stocks open, what our models have earned, and the market behind it.
           {watch?.as_of && <span className="text-slate-500"> Read {ctTime(watch.as_of)}, refreshed every 5 minutes.</span>}
         </p>
       </header>
+
+      <div className="grid gap-2 lg:grid-cols-3">
+        <OvernightCard o={watch?.overnight} />
+        <ModelsVsMarket board={board} />
+        <TestedCard />
+      </div>
 
       {failed || (watch && !live) ? (
         <p className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-sm text-slate-400">
@@ -283,15 +357,11 @@ export default function Crypto() {
         <WatchView watch={watch} />
       )}
 
-      <div className="grid gap-2 lg:grid-cols-2">
-        <ModelsVsMarket board={board} />
-        <Panel title="Protocols as companies" full={<CryptoDesk />} fullTitle="The crypto desk">
-          <p className="text-sm text-slate-400">
-            Networks and protocols read like stocks: price, market cap, fees and revenue, and what the price pays
-            for a year of fees. Open it for the full desk.
-          </p>
-        </Panel>
-      </div>
+      <Panel title="Protocols as companies" full={<CryptoDesk />} fullTitle="The crypto desk">
+        <p className="text-sm text-slate-400">
+          Networks and protocols read like stocks: price, market cap, fees and revenue, and what a year of fees costs. Open it for the full desk.
+        </p>
+      </Panel>
     </div>
   );
 }
