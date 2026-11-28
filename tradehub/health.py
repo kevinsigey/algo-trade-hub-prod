@@ -8,9 +8,12 @@ What it reports, and why each fact exists:
   * When each hourly timer last succeeded (scan, settle, journal, orderbooks). A timer that ran and
     found nothing is different from a timer that did not run; only the second is a fault, and this
     reports the fact that separates them (a last-success timestamp) rather than guessing from output.
-  * Forecasts frozen in the last 24h per family. A daily family that froze nothing is a fault; a
-    monthly family that froze nothing in a given 24h window is Tuesday. `expected_daily` is the rule
-    that tells those two apart, and it is deliberately narrow (daily/hourly only).
+  * Forecasts frozen in the count window per family. The window is 24h, extended back to the
+    most recent NYSE session's start across market closures (`frozen_window_start`): session-
+    driven forecasters never freeze on a non-session day, so a plain 24h window flags every
+    one of them every weekend. A daily family that froze nothing in the window is a fault; a
+    monthly family that froze nothing is Tuesday. `expected_daily` is the rule that tells
+    those two apart, and it is deliberately narrow (daily/hourly only).
   * The age of the newest order-book file. `None` means "no file at all", which is NOT zero: zero
     would be a measurement of a search that found nothing, and nothing was searched.
 
@@ -49,6 +52,10 @@ STALE_AFTER_HOURS = 2
 ORDERBOOK_STALE_AFTER_HOURS = 3
 # The window "froze in the last 24h" counts over.
 FROZEN_WINDOW_HOURS = 24
+# The frozen-count window reaches back to the start of the most recent NYSE session when that
+# is the earlier bound (see frozen_window_start), but never further than this: the longest
+# normal market closure is a four-day holiday weekend.
+FROZEN_WINDOW_MAX_HOURS = 96
 
 # The cadences that should produce a freeze on (almost) every calendar day. A monthly or meeting
 # cadence legitimately has quiet days and is never flagged as silent.
@@ -90,6 +97,33 @@ def _age_seconds(now: datetime, when: datetime | None) -> float | None:
     return None if when is None else (now - when).total_seconds()
 
 
+def frozen_window_start(now: datetime) -> datetime:
+    """The frozen-count window's start: the earlier of `now - 24h` and the start of the most
+    recent NYSE session day (ET), floored at `now - FROZEN_WINDOW_MAX_HOURS`.
+
+    The journal's session-driven forecasters freeze only on NYSE sessions (journal/nyse: no
+    freeze on non-session days), so a plain trailing 24h window reads 0 for every one of them
+    from Saturday afternoon until Monday's freeze -- a degraded page every weekend and after
+    every holiday, over families that froze on schedule the last session day (seen live
+    2026-11-28: 17 families flagged, all frozen Fri Nov 27). Reaching back to the last
+    session's start keeps the measurement honest: a family that froze on the last session day
+    is measured, and one that froze nothing that day still counts 0 and still flags.
+    """
+    from zoneinfo import ZoneInfo
+
+    from tradehub.journal.nyse import is_session
+
+    et = ZoneInfo("America/New_York")
+    day = now.astimezone(et).date()
+    for _ in range(10):  # the longest closure is a four-day weekend; ten is slack, not a search
+        if is_session(day):
+            break
+        day -= timedelta(days=1)
+    session_start = datetime(day.year, day.month, day.day, tzinfo=et).astimezone(timezone.utc)
+    return max(now - timedelta(hours=FROZEN_WINDOW_MAX_HOURS),
+               min(now - timedelta(hours=FROZEN_WINDOW_HOURS), session_start))
+
+
 def build_health_report(
     *,
     timers: Mapping[str, datetime | None],
@@ -102,6 +136,7 @@ def build_health_report(
     diagnostics: Mapping[str, Any] | None = None,
     history: Mapping[str, Any] | None = None,
     kalshi_demo: Mapping[str, Mapping[str, int]] | None = None,
+    window_hours: int | None = None,
 ) -> dict[str, Any]:
     """Assemble the whole read-only report. Pure: `timers`/`frozen_by_family` are already fetched.
 
@@ -126,6 +161,9 @@ def build_health_report(
     """
     problems: list[str] = []
     untracked = untracked or frozenset()
+    # The window the counts were actually taken over (collect_health extends it to the last
+    # NYSE session's start across market closures); the text and the payload report it as-is.
+    effective_window = window_hours if window_hours is not None else FROZEN_WINDOW_HOURS
 
     timer_payload: dict[str, Any] = {}
     untracked_seen: list[str] = []
@@ -207,7 +245,7 @@ def build_health_report(
         if reason:
             family_payload[family]["reason"] = reason
         if silent:
-            problems.append(f"family {family} is daily but froze nothing in the last {FROZEN_WINDOW_HOURS}h")
+            problems.append(f"family {family} is daily but froze nothing in the last {effective_window}h")
 
     if orderbook_age_seconds is None:
         orderbook_status = "missing"
@@ -225,7 +263,7 @@ def build_health_report(
     return {
         "status": "degraded" if problems else "ok",
         "generated_at": now.isoformat(),
-        "frozen_window_hours": FROZEN_WINDOW_HOURS,
+        "frozen_window_hours": effective_window,
         "stale_after_hours": STALE_AFTER_HOURS,
         "timers": timer_payload,
         # Carried so a reader can tell "2 of 4 timers fresh" apart from "2 of the 2 timers we
@@ -398,7 +436,8 @@ HISTORY_DAYS = 14
 
 def build_history(*, completed_runs: list[tuple[str, str]], journal_days: set[str],
                   frozen_rows: list[tuple[str, str]], diag_rows: list[tuple[str, list[str]]],
-                  cadences: dict[str, str | None], days_list: list[str]) -> dict[str, Any]:
+                  cadences: dict[str, str | None], days_list: list[str],
+                  session_days: set[str] | None = None) -> dict[str, Any]:
     """The Health heatmap's 14-day grid (phase-3 §2), pure.
 
     Inputs arrive pre-bucketed by the collector as (kind, CT-date) pairs:
@@ -444,7 +483,11 @@ def build_history(*, completed_runs: list[tuple[str, str]], journal_days: set[st
             if count:
                 cells.append({"date": day, "status": "ok", "count": count})
             elif cadence == "daily" and 0 < i < len(days_list) - 1 \
-                    and days_list[i - 1] in days_with and days_list[i + 1] in days_with:
+                    and days_list[i - 1] in days_with and days_list[i + 1] in days_with \
+                    and (session_days is None or day in session_days):
+                # A non-session day between two frozen session days is a market closure,
+                # not a gap (Thanksgiving 2026-11-26 read "silent" before this gate): the
+                # journal never freezes on one, so the cell makes no claim.
                 cells.append({"date": day, "status": "silent", "count": 0})
             else:
                 cells.append({"date": day, "status": "none", "count": 0})
@@ -490,8 +533,13 @@ def _history(supa, now: datetime, cadences: dict[str, str | None]) -> dict[str, 
         flags += [f"{r.get('engine')}: {flag}" for flag in (d.get("residuals") or {}).get("flags") or []]
         if flags:
             diags.append((day_of(r["created_at"]), flags))
+    from datetime import date as _date
+
+    from tradehub.journal.nyse import is_session
+    session_days = {d for d in days_list if is_session(_date.fromisoformat(d))}
     return build_history(completed_runs=completed, journal_days=journal_days, frozen_rows=frozen,
-                         diag_rows=diags, cadences=cadences, days_list=days_list)
+                         diag_rows=diags, cadences=cadences, days_list=days_list,
+                         session_days=session_days)
 
 
 def public_health_report(report: dict[str, Any]) -> dict[str, Any]:
@@ -506,7 +554,8 @@ def public_health_report(report: dict[str, Any]) -> dict[str, Any]:
 def collect_health(supa, *, now: datetime | None = None, orderbook_dir: Path | None = None) -> dict[str, Any]:
     """Read every input and assemble the report. Read-only; never raises."""
     now = now or datetime.now(timezone.utc)
-    since = now - timedelta(hours=FROZEN_WINDOW_HOURS)
+    since = frozen_window_start(now)
+    window_hours = int(round((now - since).total_seconds() / 3600))
 
     timers = {
         # The journal's last scorecard write is written every run, frozen or not, so it is the
@@ -539,6 +588,7 @@ def collect_health(supa, *, now: datetime | None = None, orderbook_dir: Path | N
         diagnostics=_latest_diagnostics(supa),
         history=_history(supa, now, cadences),
         kalshi_demo=_kalshi_demo_counts(supa, now),
+        window_hours=window_hours,
     )
 
 

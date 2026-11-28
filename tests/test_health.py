@@ -13,6 +13,7 @@ from tradehub.health import (
     UNTRACKED_TIMERS,
     build_health_report,
     expected_daily,
+    frozen_window_start,
     timer_status,
 )
 
@@ -85,6 +86,43 @@ def test_a_daily_family_that_froze_nothing_in_24h_is_a_problem_but_a_monthly_one
     assert any("weather_high" in p for p in report["problems"])
     assert not any("cpi_nowcast" in p for p in report["problems"])
     assert report["status"] == "degraded"
+
+
+def test_frozen_window_start_is_a_plain_24h_on_a_session_day():
+    wed = datetime(2026, 11, 25, 15, 0, tzinfo=timezone.utc)  # a Wednesday session, mid-day ET
+    assert frozen_window_start(wed) == wed - timedelta(hours=24)
+
+
+def test_frozen_window_start_reaches_back_to_fridays_session_on_a_saturday():
+    # Sat Nov 28, 2026, 20:05 UTC: Friday's freeze is ~30h old. The window must
+    # start at Friday's ET midnight or every session-driven family reads silent.
+    sat = datetime(2026, 11, 28, 20, 5, tzinfo=timezone.utc)
+    assert frozen_window_start(sat) == datetime(2026, 11, 27, 5, 0, tzinfo=timezone.utc)
+
+
+def test_frozen_window_start_skips_a_holiday_and_the_weekend():
+    # Sun Nov 29, 2026: the most recent session is still Friday Nov 27
+    # (Thanksgiving was Thursday), so the window starts Friday ET midnight.
+    sun = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+    assert frozen_window_start(sun) == datetime(2026, 11, 27, 5, 0, tzinfo=timezone.utc)
+
+
+def test_frozen_window_start_never_reaches_back_past_the_cap(monkeypatch):
+    # A closure longer than the rule calendar produces (a multi-day exchange
+    # shutdown): the last session sits ten days back, and the 96h cap wins over
+    # the session start. The rule-based calendar's own longest stretch (a
+    # four-day holiday weekend) never reaches the cap.
+    import tradehub.journal.nyse as nyse
+
+    now = datetime(2026, 11, 28, 20, 5, tzinfo=timezone.utc)
+    monkeypatch.setattr(nyse, "is_session", lambda day: day.isoformat() == "2026-11-18")
+    assert frozen_window_start(now) == now - timedelta(hours=96)
+
+
+def test_the_problem_text_and_payload_carry_the_effective_window():
+    report = _report(frozen_by_family={"weather_high": 0, "cpi_nowcast": 3}, window_hours=39)
+    assert report["frozen_window_hours"] == 39
+    assert any("weather_high" in p and "39h" in p for p in report["problems"])
 
 
 def test_a_missing_orderbook_file_is_a_problem_not_a_zero():

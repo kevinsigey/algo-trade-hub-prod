@@ -40,6 +40,21 @@ def test_family_cells_carry_counts_and_daily_silence_only():
     assert all(c["status"] == "none" for c in cpi.values())  # monthly: no daily claim
 
 
+def test_a_daily_family_gap_on_a_non_session_day_makes_no_claim():
+    # Thanksgiving week 2026: the family froze Wed Nov 25 and Fri Nov 27. The
+    # Thursday between them is a market closure -- "none", not "silent" -- when
+    # the session days are known; the same shape without them still reads silent.
+    days = [f"2026-11-{d:02d}" for d in range(23, 30)]
+    frozen = [("weather", "2026-11-25", 1), ("weather", "2026-11-27", 1)]
+    sessions = {d for d in days if d != "2026-11-26"}
+    cells = _cells(_build(frozen_rows=frozen, days_list=days, session_days=sessions)
+                   ["families"]["weather"])
+    assert cells["2026-11-26"] == "none"
+    cells = _cells(_build(frozen_rows=frozen, days_list=days,
+                          session_days=set(days))["families"]["weather"])
+    assert cells["2026-11-26"] == "silent"  # a missed session day still flags
+
+
 def test_diagnostics_row_marks_flag_days_as_annotations():
     hist = _build(diag_rows=[("2026-10-28", ["labor_nowcast: pay_rev_3m: mostly_zero"])])
     row = {c["date"]: c for c in hist["diagnostics"]}
