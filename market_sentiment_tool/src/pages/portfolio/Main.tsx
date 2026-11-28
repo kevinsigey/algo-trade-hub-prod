@@ -103,7 +103,8 @@ function PerformanceCard({ data, book, open }: { data: PortfolioPayload; book: s
         </div>
       </div>
       <div className="hidden md:block"><Legend items={[["#34d399", "Book"], ["#94a3b8", "SPY"], ["#38bdf8", "QQQ"]]} /></div>
-      <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-2 md:grid-cols-6">
+      {/* A phone shows the first row; best/worst day and realized are in the full view. */}
+      <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-2 md:grid-cols-6 max-md:[&>*:nth-child(n+4)]:hidden">
         <Fig label="Max drawdown" value={fmtPct(s.max_drawdown_pct)} hint="Deepest fall from a running high, all time." />
         <Fig label="Volatility" value={fmtPct(volatilityPct(daily))} hint="Standard deviation of daily returns, annualized." />
         <Fig label="Sharpe" value={young || s.sharpe == null ? "—" : s.sharpe.toFixed(2)} hint={young ? "Not enough history yet: shown after 1 month (20 trading days)." : "Return per unit of risk, annualized."} />
@@ -207,7 +208,8 @@ function PositionsCard({ data, open }: { data: PortfolioPayload; open: boolean }
                   <PositionsTable rows={aggRows} cashRow={cashRow} />
                 </div>
               )}>
-      <ThesisDonut all={all} />
+      {/* The donut is desktop-only; on a phone the by-thesis breakdown is in the full view. */}
+      <div className="hidden md:block"><ThesisDonut all={all} /></div>
       {/* On a phone the list peeks at 3 rows; "Show all" has every one. */}
       <div className="mt-2 max-md:[&_li:nth-child(n+4)]:hidden">
         <PeekRows empty="No open positions. Cash only." rows={top.map((r) => ({
