@@ -57,11 +57,17 @@ function serve(single: unknown) {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+/** Each saved screen opens in a full view (design rules). */
+async function openSaved() {
+  fireEvent.click(await screen.findByRole("button", { name: /^Open / }));
+}
+
 describe("Screening recorded results (Round 4)", () => {
   it("views the recorded rows from the record itself -- no re-run", async () => {
     const f = serve(SINGLE_WITH_ROWS);
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    expect(await screen.findByText("Buffett quality (classic)")).toBeInTheDocument();
+    await openSaved();
+    expect((await screen.findAllByText("Buffett quality (classic)")).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Recorded results" }));
     expect(await screen.findByText("AAA")).toBeInTheDocument();
     expect(screen.getByText("BBB")).toBeInTheDocument();
@@ -78,7 +84,8 @@ describe("Screening recorded results (Round 4)", () => {
   it("a legacy record without rows says so honestly instead of inventing them", async () => {
     serve(SINGLE_LEGACY);
     render(<MemoryRouter><Screening /></MemoryRouter>);
-    expect(await screen.findByText("Buffett quality (classic)")).toBeInTheDocument();
+    await openSaved();
+    expect((await screen.findAllByText("Buffett quality (classic)")).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Recorded results" }));
     expect(await screen.findByText(/row values were not kept/)).toBeInTheDocument();
     expect(screen.queryByText("AAA")).not.toBeInTheDocument();
