@@ -641,10 +641,14 @@ function OrderForm({ book }: { book: string }) {
   const isOcc = OCC_INPUT.test(cleaned);
   // Stop types are shares-only: when the symbol turns out to be a contract,
   // a stop-family selection would otherwise ride into an option order with
-  // neither price set. Fall back to a plain market order.
+  // neither price set. Fall back to a plain market order -- and reset the
+  // time in force with it: a GTC chosen for the stop is not valid on a market
+  // order, and it would still be in state when the symbol becomes a share
+  // again (CodeRabbit, #624 re-review).
   useEffect(() => {
     if (isOcc && (orderType === "stop" || orderType === "stop_limit" || orderType === "trailing_stop")) {
       setOrderType("market");
+      setTif("day");
     }
   }, [isOcc, orderType]);
 
