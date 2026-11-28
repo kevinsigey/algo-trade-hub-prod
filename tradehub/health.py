@@ -256,7 +256,7 @@ def build_health_report(
     else:
         orderbook_status = "ok"
 
-    demo = kalshi_demo_canary(kalshi_demo)
+    demo = kalshi_demo_canary(kalshi_demo, paused=KALSHI_DEMO_PAUSED)
     if demo is not None:
         problems.extend(demo["problems"])
 
@@ -292,15 +292,26 @@ def build_health_report(
 # 0 orders). One unanswered buy today may still be in flight; two, or any
 # from a finished ET day, is the runner not trading.
 KALSHI_DEMO_SILENT_TODAY = 2
+# Kevin, 2026-11-28 (issue #629): the demo runner was paused on purpose on
+# 2026-11-24 (crontab line commented, backup crontab.bak-20261124-demo-pause)
+# when the live pilot replaced it. The demo lane is gas-only, the series the
+# live lane paused the same day over the Hyperliquid-vs-Pyth settlement
+# mismatch (#590). A paused runner is a state, not a fault, so the canary
+# reports it and raises no problem. Set to None when the runner restarts.
+KALSHI_DEMO_PAUSED: str | None = "2026-11-24"
 
 
-def kalshi_demo_canary(days: Mapping[str, Mapping[str, int]] | None) -> dict[str, Any] | None:
+def kalshi_demo_canary(days: Mapping[str, Mapping[str, int]] | None,
+                       paused: str | None = KALSHI_DEMO_PAUSED) -> dict[str, Any] | None:
     """The Kalshi demo runner's canary from per-ET-day counts
     ({"today"|"yesterday": {"gated_buys", "placed", "skipped"}}): how many
     of the live gate's gated gas buys the runner answered with an order or
     a named skip row. Pure."""
     if days is None:
         return None
+    if paused is not None:
+        return {"summary": f"Kalshi demo runner: paused since {paused} (gas settlement mismatch, #590)",
+                "status": "paused", "days": {k: dict(v) for k, v in days.items()}, "problems": []}
     today = days.get("today") or {}
     y, x = int(today.get("gated_buys", 0)), int(today.get("placed", 0))
     problems = []

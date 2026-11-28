@@ -15,19 +15,33 @@ def day(buys, placed=0, skipped=0):
 
 
 def test_canary_flags_unanswered_gated_buys():
-    ok = health.kalshi_demo_canary({"today": day(3, placed=2, skipped=1), "yesterday": day(0)})
+    ok = health.kalshi_demo_canary(paused=None, days={"today": day(3, placed=2, skipped=1), "yesterday": day(0)})
     assert ok["status"] == "ok" and ok["problems"] == []
     assert ok["summary"] == "Kalshi demo runner: placed 2 of 3 gated gas buys today (ET)"
     # One unanswered buy today may still be in flight; two is the runner not trading.
-    assert health.kalshi_demo_canary({"today": day(1), "yesterday": day(0)})["status"] == "ok"
-    silent = health.kalshi_demo_canary({"today": day(2), "yesterday": day(0)})
+    assert health.kalshi_demo_canary(paused=None, days={"today": day(1), "yesterday": day(0)})["status"] == "ok"
+    silent = health.kalshi_demo_canary(paused=None, days={"today": day(2), "yesterday": day(0)})
     assert silent["status"] == "silent" and "2 gated gas buys today" in silent["problems"][0]
     # A finished ET day with any unanswered buy is a problem.
-    assert health.kalshi_demo_canary({"today": day(0), "yesterday": day(1)})["status"] == "silent"
+    assert health.kalshi_demo_canary(paused=None, days={"today": day(0), "yesterday": day(1)})["status"] == "silent"
     assert health.kalshi_demo_canary(None) is None  # unreadable is unknown, not 0
 
 
-def test_canary_problem_degrades_the_report():
+def test_a_paused_runner_is_a_state_not_a_problem():
+    """Kevin, 2026-11-28: the demo runner is paused on purpose (2026-11-24);
+    unanswered gated buys then read as paused, never as a fault."""
+    out = health.kalshi_demo_canary({"today": day(5), "yesterday": day(14)}, paused="2026-11-24")
+    assert out["status"] == "paused" and out["problems"] == []
+    assert "paused since 2026-11-24" in out["summary"]
+    report = health.build_health_report(
+        timers={}, frozen_by_family={}, cadences={}, orderbook_age_seconds=None, now=NOW,
+        kalshi_demo={"today": day(5), "yesterday": day(14)})
+    assert report["kalshi_demo"]["status"] == "paused"
+    assert not any("Kalshi demo runner" in p for p in report["problems"])
+
+
+def test_canary_problem_degrades_the_report(monkeypatch):
+    monkeypatch.setattr(health, "KALSHI_DEMO_PAUSED", None)
     report = health.build_health_report(
         timers={}, frozen_by_family={}, cadences={}, orderbook_age_seconds=None, now=NOW,
         kalshi_demo={"today": day(2), "yesterday": day(0)})
