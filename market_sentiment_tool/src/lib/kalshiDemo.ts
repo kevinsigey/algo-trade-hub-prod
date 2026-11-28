@@ -46,6 +46,9 @@ export interface KalshiLivePilot {
     pnl: number | null;
     paper_pnl: number | null;
     window_close: string | null;
+    /** Decision-to-send seconds, and sends (2 = re-crossed); absent on old payloads. */
+    latency_s?: number | null;
+    attempts?: number | null;
   }>;
 }
 

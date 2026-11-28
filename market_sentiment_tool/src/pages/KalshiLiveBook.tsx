@@ -70,10 +70,10 @@ export function LivePilotCard({ pilot }: { pilot: KalshiLivePilot | KalshiLivePi
 export function OrdersTable({ orders }: { orders: KalshiLivePilot["orders"] }) {
   return (
     <div className="mt-3 overflow-x-auto">
-      <table className="w-full min-w-[52rem] text-xs tabular-nums">
+      <table className="w-full min-w-[56rem] text-xs tabular-nums">
         <thead><tr className="text-left text-slate-500">
           {["Time", "Market", "Side", "Status"].map((h) => <th key={h} scope="col" className="pb-1 pr-2 font-medium">{h}</th>)}
-          {["Contracts", "Paper price", "Fill", "Slippage"].map((h) => <th key={h} scope="col" className="pb-1 pr-2 text-right font-medium">{h}</th>)}
+          {["Contracts", "Paper price", "Fill", "Slippage", "Latency"].map((h) => <th key={h} scope="col" className="pb-1 pr-2 text-right font-medium">{h}</th>)}
           <th scope="col" className="pb-1 pr-2 font-medium">Outcome</th>
           <th scope="col" className="pb-1 text-right font-medium">P&amp;L</th>
         </tr></thead>
@@ -92,6 +92,9 @@ export function OrdersTable({ orders }: { orders: KalshiLivePilot["orders"] }) {
                 <td className="py-1 pr-2 text-right text-slate-200">{cents(o.frozen_quote)}</td>
                 <td className="py-1 pr-2 text-right text-slate-200">{cents(o.fill_price)}</td>
                 <td className="py-1 pr-2 text-right text-slate-200">{slip == null ? "—" : `${slip.toFixed(1)}¢`}</td>
+                <td className="py-1 pr-2 text-right text-slate-200" title={o.attempts === 2 ? "Re-crossed once" : undefined}>
+                  {o.latency_s == null ? "—" : `${Math.round(o.latency_s)}s${o.attempts === 2 ? " ·2" : ""}`}
+                </td>
                 <td className="py-1 pr-2 text-slate-200">{o.outcome == null ? "—" : o.outcome ? "yes" : "no"}</td>
                 <td className={`py-1 text-right ${tone(o.pnl)}`}>{fmtUsd(o.pnl, { signed: true })}</td>
               </tr>

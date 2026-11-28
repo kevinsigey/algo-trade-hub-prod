@@ -1337,6 +1337,8 @@ def build_scoreboard(supa, now: datetime) -> dict:
             "fee_usd": r.get("fee_usd"), "outcome": r.get("outcome"),
             "pnl": r.get("pnl"), "paper_pnl": r.get("paper_pnl"),
             "window_close": r.get("window_close"),
+            # Execution: decision-to-send seconds and sends (2 = re-crossed).
+            "latency_s": r.get("latency_s"), "attempts": r.get("attempts"),
         # Every fill, plus the newest 2000 orders of any kind, newest
         # first: the book lists all trades and their P&L. ponytail: the
         # 2000 cap trims only unfilled/skipped rows; page it if needed.

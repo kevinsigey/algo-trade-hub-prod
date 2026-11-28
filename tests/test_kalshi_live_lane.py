@@ -855,6 +855,8 @@ def test_scoreboard_totals_cover_all_rows(db):
     # trade list never drops a trade.
     assert len(board["orders"]) == 2001
     assert board["orders"][-1]["pnl"] == 0.58
+    # Each order carries its execution read (latency, sends) for the trades view.
+    assert {"latency_s", "attempts"} <= set(board["orders"][-1])
 
 
 def test_scoreboard_reads_stored_balance(db, monkeypatch):
