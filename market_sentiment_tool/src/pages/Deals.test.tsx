@@ -83,6 +83,8 @@ describe("Deals and IPOs page", () => {
     render(<MemoryRouter><Deals /></MemoryRouter>);
     fireEvent.click(screen.getByRole("tab", { name: "IPO builder" }));
     fireEvent.click(screen.getByRole("button", { name: "Run the IPO builder" }));
+    // The run opens in full in the same view a saved draft does (with its summary button).
+    expect(await screen.findByRole("dialog", { name: "Anthropic" })).toBeInTheDocument();
     expect(await screen.findByText("$97.78")).toBeInTheDocument();
     expect(screen.getAllByText(/Not a clean entry/).length).toBeGreaterThan(0);
     expect(screen.getByText(/bull weight \+5 pts/)).toBeInTheDocument();
@@ -98,5 +100,16 @@ describe("Deals and IPOs page", () => {
     expect(screen.getByText("Our fair value for the target")).toBeInTheDocument();
     expect(screen.getByText(/paying for the synergies upfront/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Draft the AI summary" })).toBeInTheDocument();
+  });
+
+  it("lists five saved drafts; Show all opens every one", async () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({ ...ROWS[0], id: 100 + i, name: `Draft ${i + 1}` }));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(many), { status: 200 })));
+    render(<MemoryRouter><Deals /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("tab", { name: /Saved drafts \(7\)/ }));
+    expect(screen.getAllByRole("button", { name: /^Open Draft/ })).toHaveLength(5);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
+    expect(screen.getByRole("dialog", { name: "Saved drafts · 7" })).toBeInTheDocument();
+    expect(screen.getAllByText(/^Draft \d$/).length).toBe(12);
   });
 });

@@ -4,6 +4,8 @@ import { Loader2, X } from "lucide-react";
 import { adminJson } from "@/lib/workshop";
 import type { DealRun, DealRunRow, IpoOutputs, MaOutputs, PublicCompany } from "@/lib/deals";
 import DealSummary from "@/components/DealSummary";
+import { FullView } from "@/components/Panel";
+import { PEEK } from "@/pages/portfolio/shared";
 
 const num = (v: string): number | null => {
   const n = parseFloat(v);
@@ -15,11 +17,10 @@ const pct = (v: number | null | undefined) => (v == null ? "—" : `${v > 0 ? "+
 
 function Field({ label, value, onChange, hint }: { label: string; value: string; onChange: (v: string) => void; hint?: string }) {
   return (
-    <label className="block">
-      <span className="text-[13px] font-medium text-slate-300">{label}</span>
+    <label className="block" title={hint}>
+      <span className={`text-[13px] font-medium text-slate-300 ${hint ? "underline decoration-dotted decoration-slate-600 underline-offset-2" : ""}`}>{label}</span>
       <input value={value} onChange={(e) => onChange(e.target.value)} inputMode="decimal"
         className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-[15px] text-white focus:border-emerald-400 focus:outline-none" />
-      {hint && <span className="mt-0.5 block text-xs text-slate-500">{hint}</span>}
     </label>
   );
 }
@@ -273,7 +274,7 @@ const ANTHROPIC_SCEN: ScenRow[] = [
   { name: "Bull — all three go right (DCF)", ev: "4628", revenue: "", multiple: "", weight: "15" },
 ];
 
-function IpoBuilder({ onSaved }: { onSaved: () => void }) {
+function IpoBuilder({ onSaved, onRun }: { onSaved: () => void; onRun: (d: DealRun) => void }) {
   const [company, setCompany] = useState("Anthropic");
   const [shares, setShares] = useState("16.9368");
   const [revenue, setRevenue] = useState("65");
@@ -301,13 +302,14 @@ function IpoBuilder({ onSaved }: { onSaved: () => void }) {
       };
       const d = await adminJson<DealRun>("/api/deals/ipo/run", { method: "POST", body: JSON.stringify({ inputs }) });
       setRun(d);
+      onRun(d);
       onSaved();
     } catch (e) { setError(e instanceof Error ? e.message : "The run failed"); }
     setBusy(false);
   };
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[400px_1fr]">
+    <div className="grid gap-6 lg:grid-cols-[1fr_1.4fr_1fr]">
       <section className="space-y-3">
         <p className="text-[13px] leading-relaxed text-slate-400">Prefilled with the Anthropic paper's own form (S-1 fully-diluted shares, its four outcome values and weights). Every field is editable; private inputs are the form — nothing is pulled or invented.</p>
         <Field label="Company" value={company} onChange={setCompany} />
@@ -319,7 +321,9 @@ function IpoBuilder({ onSaved }: { onSaved: () => void }) {
           <Field label="Talk range low ($/sh)" value={talkLow} onChange={setTalkLow} />
           <Field label="Talk range high ($/sh)" value={talkHigh} onChange={setTalkHigh} />
         </div>
-        <h3 className="pt-2 text-[15px] font-semibold text-white">Scenarios — value ($B) or revenue × multiple, and weight %</h3>
+      </section>
+      <section className="space-y-3">
+        <h3 className="text-[15px] font-semibold text-white">Scenarios — value ($B) or revenue × multiple, and weight %</h3>
         {scen.map((s, i) => (
           <div key={i} className="grid grid-cols-[1fr_64px_64px_56px] items-end gap-2">
             <Field label={i === 0 ? "Name" : ""} value={s.name}
@@ -332,7 +336,9 @@ function IpoBuilder({ onSaved }: { onSaved: () => void }) {
               onChange={(v) => setScen(scen.map((x, j) => (j === i ? { ...x, weight: v } : x)))} />
           </div>
         ))}
-        <h3 className="pt-2 text-[15px] font-semibold text-white">Conditions (the filing's own forks) — odds %</h3>
+      </section>
+      <section className="space-y-3">
+        <h3 className="text-[15px] font-semibold text-white">Conditions (the filing's own forks) — odds %</h3>
         {conds.map((c, i) => (
           <div key={i} className="grid grid-cols-[1fr_72px] items-end gap-2">
             <Field label={i === 0 ? "Condition" : ""} value={c.name}
@@ -351,10 +357,7 @@ function IpoBuilder({ onSaved }: { onSaved: () => void }) {
             Cross-check: the pre-IPO perp mark of ${f2(num(perp))}/share is a reported mark on a derivative — it is not the stock and implies nothing by itself.
           </p>
         )}
-      </section>
-      <section>
-        {!run && <p className="text-[15px] text-slate-500">Run it to see our fair value, the ladder, and the entry test.</p>}
-        {run && <IpoDetail o={run.outputs as IpoOutputs} talkLow={num(talkLow)} talkHigh={num(talkHigh)} />}
+        {!run && <p className="text-[13px] text-slate-500">The run opens our fair value, the ladder and the entry test, and saves it as a draft.</p>}
       </section>
     </div>
   );
@@ -396,7 +399,7 @@ function SideForm({ side, setSide, label }: { side: SideState; setSide: (s: Side
   };
   const set = (k: keyof SideState) => (v: string) => setSide({ ...side, [k]: v });
   return (
-    <fieldset className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+    <fieldset className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/40 p-3">
       <legend className="px-1 text-base font-semibold text-white">{label}</legend>
       <div className="flex flex-wrap gap-2 text-[13px]">
         {(["public", "private"] as const).map((m) => (
@@ -426,7 +429,7 @@ function SideForm({ side, setSide, label }: { side: SideState; setSide: (s: Side
       )}
       {err && <p role="alert" className="text-sm text-rose-300">{err}</p>}
       {side.stamp && <p className="text-[13px] text-slate-500">{side.stamp}</p>}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Field label="Name" value={side.name} onChange={set("name")} />
         <Field label="Price ($/sh)" value={side.price} onChange={set("price")} />
         <Field label="Shares (B)" value={side.shares} onChange={set("shares")} />
@@ -435,7 +438,7 @@ function SideForm({ side, setSide, label }: { side: SideState; setSide: (s: Side
         <Field label="EBITDA ($B)" value={side.ebitda} onChange={set("ebitda")} />
         <Field label="EPS ($)" value={side.eps} onChange={set("eps")} />
       </div>
-      <div className="grid grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Field label="EV/Rev low ×" value={side.revLo} onChange={set("revLo")} />
         <Field label="EV/Rev high ×" value={side.revHi} onChange={set("revHi")} />
         <Field label="EV/EBITDA low ×" value={side.ebLo} onChange={set("ebLo")} />
@@ -449,7 +452,7 @@ function SideForm({ side, setSide, label }: { side: SideState; setSide: (s: Side
   );
 }
 
-function MaBuilder({ onSaved }: { onSaved: () => void }) {
+function MaBuilder({ onSaved, onRun }: { onSaved: () => void; onRun: (d: DealRun) => void }) {
   const [acq, setAcq] = useState<SideState>(blankSide("Acquirer"));
   const [tgt, setTgt] = useState<SideState>(blankSide("Target"));
   const [cashPs, setCashPs] = useState("");
@@ -469,20 +472,21 @@ function MaBuilder({ onSaved }: { onSaved: () => void }) {
         tax_rate: 0.21, synergy_multiple: 10, debt_rate: 0 };
       const d = await adminJson<DealRun>("/api/deals/ma/run", { method: "POST", body: JSON.stringify({ inputs }) });
       setRun(d);
+      onRun(d);
       onSaved();
     } catch (e) { setError(e instanceof Error ? e.message : "The run failed"); }
     setBusy(false);
   };
 
   return (
-    <div className="space-y-5">
-      <div className="grid gap-5 lg:grid-cols-2">
+    <div className="space-y-3">
+      <div className="grid gap-3 lg:grid-cols-2">
         <SideForm side={acq} setSide={setAcq} label="Acquirer" />
         <SideForm side={tgt} setSide={setTgt} label="Target" />
       </div>
-      <fieldset className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+      <fieldset className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/40 p-3">
         <legend className="px-1 text-base font-semibold text-white">Offer and synergies</legend>
-        <div className="grid grid-cols-3 gap-3 md:grid-cols-6">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-6">
           <Field label="Cash ($/target sh)" value={cashPs} onChange={setCashPs} />
           <Field label="Exchange ratio" value={ratio} onChange={setRatio} hint="acquirer shares per target share" />
           <Field label="Undisturbed target price ($)" value={undisturbed} onChange={setUndisturbed} hint="blank = current price" />
@@ -490,14 +494,14 @@ function MaBuilder({ onSaved }: { onSaved: () => void }) {
           <Field label="Synergies base ($B/yr)" value={syn.base} onChange={(v) => setSyn({ ...syn, base: v })} />
           <Field label="Synergies bull ($B/yr)" value={syn.bull} onChange={(v) => setSyn({ ...syn, bull: v })} />
         </div>
-        <p className="text-[13px] text-slate-500">House defaults, stated on the run: 21% tax on synergies, synergy value capitalized at 10× after tax, cash portion carries no interest cost (0% debt rate). Standalone basis for the bridge is the target's football-field mid.</p>
+        <p className="text-[13px] text-slate-500" title="21% tax on synergies, synergy value capitalized at 10× after tax, cash portion carries no interest cost (0% debt rate). Standalone basis for the bridge is the target's football-field mid.">House defaults are stated on the run (hover for them).</p>
         {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
         <button type="button" onClick={go} disabled={busy}
           className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2.5 font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-50">
           {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} Run the M&A builder
         </button>
       </fieldset>
-      {run && <MaDetail o={run.outputs as MaOutputs} />}
+      {run && <p className="text-[13px] text-slate-500">Last run saved as “{run.name}”: it opened in full and sits in Saved drafts.</p>}
     </div>
   );
 }
@@ -560,6 +564,7 @@ export default function Deals() {
   const [open, setOpen] = useState<DealRun | null>(null);
   const [summBusy, setSummBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
 
   const load = () => adminJson<DealRunRow[]>("/api/deals/runs").then(setRuns).catch(() => setRuns([]));
   useEffect(() => { load(); }, []);
@@ -578,13 +583,13 @@ export default function Deals() {
   };
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 md:px-8">
+    <div className="mx-auto max-w-6xl px-4 py-3 sm:py-5 md:px-8">
       <h1 className="text-2xl font-bold tracking-tight text-white">Deals and IPOs</h1>
-      <p className="mt-1.5 max-w-3xl text-[15px] leading-relaxed text-slate-300">
-        Draft a deal through the paper apparatus — the Tesla–SpaceX merger bridge on one side, the Anthropic IPO entry test on the other — with our own fair-value estimate next to every offer and every run saved as a draft.
+      <p className="mt-1 text-sm text-slate-400" title="The Tesla–SpaceX merger bridge on one side, the Anthropic IPO entry test on the other — our own fair-value estimate next to every offer.">
+        Draft a deal or an IPO entry test; every run opens in full and saves as a draft.
       </p>
 
-      <div className="mt-6 flex gap-1 border-b border-slate-800" role="tablist" aria-label="Deals sections">
+      <div className="mt-3 flex gap-1 border-b border-slate-800" role="tablist" aria-label="Deals sections">
         {([["ma", "M&A builder"], ["ipo", "IPO builder"], ["saved", "Saved drafts"]] as const).map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={`rounded-t-lg px-4 py-2.5 text-[15px] font-medium ${tab === k ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"}`}>
@@ -593,16 +598,40 @@ export default function Deals() {
         ))}
       </div>
 
-      <div className="mt-6">
-        {tab === "ma" && <MaBuilder onSaved={load} />}
-        {tab === "ipo" && <IpoBuilder onSaved={load} />}
+      <div className="mt-4">
+        {tab === "ma" && <MaBuilder onSaved={load} onRun={setOpen} />}
+        {tab === "ipo" && <IpoBuilder onSaved={load} onRun={setOpen} />}
         {tab === "saved" && (
           <section>
             {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
             {runs?.length === 0 && <p className="text-[15px] text-slate-500">No runs saved yet — run either builder and the draft lands here.</p>}
+            <ul className="divide-y divide-slate-800/70 rounded-xl border border-slate-800 bg-slate-900/60 px-4 text-sm tabular-nums">
+              {(runs ?? []).slice(0, PEEK).map((r) => (
+                <li key={r.id}>
+                  <button type="button" onClick={() => openRun(r.id)} aria-label={`Open ${r.name}`}
+                    className="flex w-full items-baseline gap-3 py-2.5 text-left hover:text-white">
+                    <span className="w-9 shrink-0 rounded-full border border-slate-600 px-1.5 text-center text-[10px] font-semibold uppercase text-slate-300">{r.kind}</span>
+                    <span className="min-w-0 flex-1 truncate font-medium text-slate-100">{r.name}</span>
+                    <span className="hidden shrink-0 text-slate-400 sm:inline">
+                      {r.kind === "ipo"
+                        ? <>fair value <span className="text-emerald-300">${f2(r.headline.pw_ps)}</span> · bear ${f2(r.headline.bear_ps)}</>
+                        : <>offer <span className="text-amber-200">${f2(r.headline.offer_ps)}</span> ({pct(r.headline.premium_pct)}) · ours ${f2(r.headline.fair_ps)}</>}
+                    </span>
+                    <span className="w-20 shrink-0 text-right text-xs text-slate-500">{r.created_at.slice(0, 10)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {(runs?.length ?? 0) > PEEK && (
+              <button type="button" onClick={() => setAll(true)} className="mt-2 text-xs font-medium text-emerald-300 hover:text-emerald-200">
+                Show all {runs?.length}
+              </button>
+            )}
+            {all && (
+              <FullView title={`Saved drafts · ${runs?.length ?? 0}`} onClose={() => setAll(false)}>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {(runs ?? []).map((r) => (
-                <button key={r.id} type="button" onClick={() => openRun(r.id)}
+                <button key={r.id} type="button" onClick={() => { setAll(false); openRun(r.id); }}
                   className="rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3.5 text-left hover:border-slate-500">
                   <span className="flex items-center justify-between gap-2">
                     <span className="rounded-full border border-slate-600 px-2 py-0.5 text-[11px] font-semibold uppercase text-slate-300">{r.kind}</span>
@@ -618,6 +647,8 @@ export default function Deals() {
                 </button>
               ))}
             </div>
+              </FullView>
+            )}
           </section>
         )}
       </div>
