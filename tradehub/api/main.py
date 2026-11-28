@@ -99,6 +99,29 @@ def _warm_swr_caches() -> None:
                             client=supabase)
     except Exception:  # noqa: BLE001
         log.exception("api: cache warm-up failed")
+    _warm_page_snapshots()
+
+
+def _warm_page_snapshots() -> None:
+    """Rebuild the page snapshots (health, macro, weather) at boot when any is
+    missing or past its serving age. The hourly journal run writes them, and a
+    deploy that restarts the container can kill that run mid-write (2026-11-28,
+    exit 137): /api/macro then built live for 19-90s and the Health page served
+    a report from before the deploy until the next hour. Fail-soft and off the
+    request path (this runs in the boot warm-up thread)."""
+    try:
+        from tradehub.api.shared import _snapshot
+
+        if all(_snapshot(n) is not None for n in ("health", "macro", "weather")):
+            return
+        supabase = get_supabase()
+        if supabase is None:
+            return
+        from tradehub.precompute import write_all
+
+        log.info("api: page snapshots warmed: %s", write_all(supabase, datetime.now(timezone.utc)))
+    except Exception:  # noqa: BLE001
+        log.exception("api: page snapshot warm-up failed")
 
 
 # ── App ─────────────────────────────────────────────────────────────────────
