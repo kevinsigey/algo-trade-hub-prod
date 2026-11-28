@@ -80,7 +80,8 @@ interface FifteenPayload {
              gate?: { forward?: SeriesStats; by_series?: Record<string, SeriesStats> } };
   // The redesign board (2026-11-19): the fifteen family grouped by
   // commodity, every model ranked, a simulated account under each.
-  board?: { commodities: BoardCard[]; account_start: number };
+  /** verdicts: the scorer's gate_switch record per version ("eligible" or "killed"); absent = recording. */
+  board?: { commodities: BoardCard[]; account_start: number; verdicts?: Record<string, "eligible" | "killed"> };
 }
 
 interface BoardAccount { start: number; balance: number; drawdown: number; bust: boolean;
@@ -531,8 +532,9 @@ function boardTrials(board: FifteenPayload["board"]): TrialRow[] {
       unit: ms.length > 1 ? `trades (best market; ${trades} across ${ms.length})` : "trades",
       net: net == null ? null : `${signed(net)}¢`, netTone: toneOf(net),
       low95: lead.low95 == null ? null : `${signed(lead.low95)}¢`,
-      // The board carries no promotion verdict, so eligible needs every leg (n, low95, paired) on one market.
-      status: ms.some((m) => m.progress.legs.n && m.progress.legs.low95 && m.progress.legs.paired) ? "eligible" : "recording",
+      // Promotion state is the scorer's own verdict (pooled across markets, kills terminal),
+      // never one market's legs on this board.
+      status: board?.verdicts?.[version] ?? "recording",
       models, curve: lead.account.curve,
     };
   });

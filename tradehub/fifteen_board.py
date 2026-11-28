@@ -361,5 +361,13 @@ def board(supa) -> dict[str, Any]:
                                     trades, live_by_target, fill_short=short, needed=100,
                                     extra_windows=bin_out.get(series, [])))
         cards.append({"series": series, "commodity": commodity, "models": models})
+    # The scorer's verdicts (gate_switch alerts): the site reads promotion
+    # state from here, never from one market's legs on this board.
+    try:
+        from tradehub.gate_alerts import verdicts
+        scored = verdicts(supa, "fifteen")
+    except Exception:  # noqa: BLE001 -- no verdicts reads as "recording"
+        scored = {}
     return {"commodities": sort_board(cards), "account_start": ACCOUNT_START,
+            "verdicts": scored,
             "generated_at": datetime.now(timezone.utc).isoformat()}

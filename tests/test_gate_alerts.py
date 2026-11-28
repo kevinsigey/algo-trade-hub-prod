@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from tradehub.gate_alerts import write_gate_alert
+from tradehub.gate_alerts import verdicts, write_gate_alert
 
 
 class _Q:
@@ -65,3 +65,15 @@ def test_fail_soft_on_a_broken_client():
             raise RuntimeError("db down")
 
     assert _write(Broken()) is False
+
+
+def test_verdicts_read_the_record_and_a_kill_wins():
+    client = _Client()
+    _write(client)                       # edge20: eligible ...
+    _write(client, event="killed")       # ... then killed: terminal
+    write_gate_alert(client, family="fifteen", version="v4-side50-shadow",
+                     event="eligible", title="t", body="b")
+    write_gate_alert(client, family="crypto", version="other", event="eligible",
+                     title="t", body="b")
+    assert verdicts(client, "fifteen") == {"v4-edge20-shadow": "killed",
+                                           "v4-side50-shadow": "eligible"}

@@ -361,4 +361,21 @@ describe("Strategies", () => {
     expect(within(row).getByText("recording")).toBeInTheDocument();
     expect(within(row).queryByText("eligible")).toBeNull();
   });
+
+  it("reads promotion state from the scorer's verdicts, never from one market's legs", async () => {
+    const base = BODIES["/api/oil/fifteen-rule"] as Record<string, unknown>;
+    const allLegs = { low95: 2.4, paired_low95: 0.6, progress: { n: 201, needed: 100, legs: { n: true, low95: true, paired: true } } };
+    const models = ["v4-late-window-shadow", "v4-side50-shadow", "v4-spread3-shadow"]
+      .map((v) => boardModel(v, v, "KXWTI15M", 201, 100, 9, allLegs));
+    serve({ "/api/oil/fifteen-rule": { ...base, board: { account_start: 20,
+      verdicts: { "v4-late-window-shadow": "killed", "v4-side50-shadow": "eligible" },
+      commodities: [{ series: "KXWTI15M", commodity: "WTI", models }] } } });
+    render(<MemoryRouter><Strategies /></MemoryRouter>);
+    const list = await screen.findByRole("list", { name: "Shadows on trial" });
+    const chip = async (v: string) => (await within(list).findByText(v)).closest("li")!;
+    expect(within(await chip("v4-late-window-shadow")).getByText("killed")).toBeInTheDocument();
+    expect(within(await chip("v4-side50-shadow")).getByText("eligible")).toBeInTheDocument();
+    // Every leg passes on its one market, but the scorer has no verdict: still recording.
+    expect(within(await chip("v4-spread3-shadow")).getByText("recording")).toBeInTheDocument();
+  });
 });
