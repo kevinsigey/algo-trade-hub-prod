@@ -472,6 +472,28 @@ describe("Portfolio hand orders (signed-in only)", () => {
     expect(posted[0].order_type).toBe("market");
   });
 
+  it("resets the time in force with the contract fallback, so a share places as market/day", async () => {
+    const posted: Record<string, unknown>[] = [];
+    serveRoutes(true, posted);
+    pageAt("/portfolio?tab=trade");
+    expect(await screen.findByText("Place an order by hand")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Symbol"), { target: { value: "xle" } });
+    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "stop" } });
+    fireEvent.change(screen.getByLabelText("Stop price"), { target: { value: "65" } });
+    fireEvent.change(screen.getByLabelText("Time in force"), { target: { value: "gtc" } });
+    // Contract, then back to a share: the GTC chosen for the stop must not
+    // ride into the market order (the API refuses market/GTC with a 422).
+    fireEvent.change(screen.getByLabelText("Symbol"), { target: { value: "SPY261113P00570000" } });
+    expect(await screen.findByText("SPY Nov 13 2026 $570 put")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Symbol"), { target: { value: "xle" } });
+    await waitFor(() => expect((screen.getByLabelText("Type") as HTMLSelectElement).value).toBe("market"));
+    expect((screen.getByLabelText("Time in force") as HTMLSelectElement).value).toBe("day");
+    fireEvent.click(screen.getByRole("button", { name: "Place order" }));
+    expect(await screen.findByText(/Order sent: buy 1 XLE \(manual-abc123\)/)).toBeInTheDocument();
+    expect(posted[0].order_type).toBe("market");
+    expect(posted[0].time_in_force).toBe("day");
+  });
+
   it("places a stop-limit with both prices through the ticket", async () => {
     const posted: Record<string, unknown>[] = [];
     serveRoutes(true, posted);

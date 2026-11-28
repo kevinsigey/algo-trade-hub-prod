@@ -461,6 +461,24 @@ def place_portfolio_order(body: _OrderIn, user: dict = Depends(admin.require_adm
     if body.order_type == "limit" and (body.stop_price is not None or body.trail_percent is not None
                                        or body.trail_price is not None):
         raise HTTPException(status_code=422, detail="a limit order takes only a limit_price")
+    if body.order_type in ("stop", "stop_limit", "trailing_stop"):
+        # The held-share cap the machine path enforces (CodeRabbit, #624 re-review):
+        # a hand stop protects a position that exists, so its quantity may not exceed
+        # the uncovered shares held -- a larger sell stop would open a short when it
+        # triggers. Same helper, same fail-closed reads as the machine door.
+        from tradehub.api.machine_api import stop_capacity
+
+        try:
+            capacity = stop_capacity(symbol, body.side, book=body.book)
+        except AccountNotConnected:
+            raise HTTPException(status_code=424, detail="the paper account is not connected")
+        except Exception:  # noqa: BLE001 -- an unverifiable position is an unplaceable stop
+            raise HTTPException(status_code=424,
+                                detail="positions could not be read; the stop cannot be checked")
+        if body.qty > capacity:
+            raise HTTPException(
+                status_code=422,
+                detail=f"a {body.side} stop for {body.qty} exceeds the {capacity} uncovered shares held in {symbol}")
     resting = body.order_type in ("stop", "stop_limit", "trailing_stop") or body.time_in_force == "gtc"
     if resting:
         tag = f"idea-{body.idea_id}-manual-rest-" if body.idea_id is not None else "manual-rest-"

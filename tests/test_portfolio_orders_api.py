@@ -8,7 +8,7 @@ order path maps to an honest status (switch off 409, duplicate 409, account 424,
 import pytest
 from fastapi.testclient import TestClient
 
-from tradehub.api import admin, main
+from tradehub.api import admin, machine_api, main
 from tradehub.api.dependencies import get_supabase
 from tradehub.portfolio import paper_orders
 
@@ -23,6 +23,8 @@ def api(monkeypatch):
         return {"id": "alpaca-1", "status": "accepted"}
 
     monkeypatch.setattr(paper_orders, "submit", fake_submit)
+    # The held-share cap reads the account; the default fixture account holds plenty.
+    monkeypatch.setattr(machine_api, "stop_capacity", lambda symbol, side, book=None: 10_000)
     main.app.dependency_overrides[get_supabase] = lambda: object()
     main.app.dependency_overrides[admin.require_admin] = lambda: {"email": "kevin@example.com"}
     yield TestClient(main.app), sent
@@ -126,6 +128,37 @@ def test_an_idea_tagged_stop_and_a_gtc_limit_ride_the_rest_family(api):
                           "limit_price": 90.0, "time_in_force": "gtc"})
     assert r.status_code == 200
     assert r.json()["client_order_id"].startswith("manual-rest-")
+
+
+def test_a_stop_larger_than_the_held_position_is_refused(api, monkeypatch):
+    client, sent = api
+    monkeypatch.setattr(machine_api, "stop_capacity", lambda symbol, side, book=None: 5)
+    r = client.post("/api/portfolio/orders",
+                    json={"symbol": "XLE", "qty": 10, "side": "sell", "order_type": "stop",
+                          "stop_price": 65.0, "time_in_force": "gtc"})
+    assert r.status_code == 422 and "5 uncovered shares" in r.json()["detail"]
+    assert sent == []
+    # Within the held position the same stop places.
+    ok = client.post("/api/portfolio/orders",
+                     json={"symbol": "XLE", "qty": 5, "side": "sell", "order_type": "stop",
+                           "stop_price": 65.0, "time_in_force": "gtc"})
+    assert ok.status_code == 200 and len(sent) == 1
+
+
+def test_a_stop_whose_position_cannot_be_read_is_refused_closed(api, monkeypatch):
+    client, sent = api
+
+    from tradehub.portfolio.alpaca_paper import AccountNotConnected
+
+    def no_account(symbol, side, book=None):
+        raise AccountNotConnected("no keys")
+
+    monkeypatch.setattr(machine_api, "stop_capacity", no_account)
+    r = client.post("/api/portfolio/orders",
+                    json={"symbol": "XLE", "qty": 1, "side": "sell", "order_type": "trailing_stop",
+                          "trail_percent": 5, "time_in_force": "gtc"})
+    assert r.status_code == 424
+    assert sent == []
 
 
 def test_stop_shape_refusals(api):
