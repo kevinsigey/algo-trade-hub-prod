@@ -182,15 +182,17 @@ export function AccountBox({ read }: { read: PaperRead }) {
   return (
     <section aria-label="Account" className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
       <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-xs font-medium text-slate-400">Net liquidation value</h2>
+        {/* The book tile above already carries the value on a phone. */}
+        <h2 className="text-xs font-medium text-slate-400 max-md:sr-only">Net liquidation value</h2>
         {ago != null && (
           <span className={`text-[11px] ${stale ? "text-amber-300" : "text-slate-500"}`}>Updated {ago} s ago{stale ? " · stale" : ""}</span>
         )}
       </div>
-      <div className="mt-0.5 font-display text-[1.75rem] font-semibold leading-none tabular-nums tracking-tight text-white">{money(s.equity)}</div>
-      <div className={`mt-1 text-[11px] ${data.state === "live" ? "text-emerald-300" : "text-amber-300"}`}>{stateLabel(data.state, data.as_of)}</div>
-      <div className="mt-2 space-y-1.5 border-t border-slate-800 pt-2">
-        <TodayBlocks data={data} />
+      <div className="mt-0.5 font-display text-[1.75rem] font-semibold leading-none tabular-nums tracking-tight text-white max-md:sr-only">{money(s.equity)}</div>
+      <div className={`mt-1 text-[11px] max-md:mt-0 ${data.state === "live" ? "text-emerald-300" : "text-amber-300"}`}>{stateLabel(data.state, data.as_of)}</div>
+      {/* Today and since start side by side on a phone, stacked on desktop. */}
+      <div className="mt-2 grid grid-cols-2 gap-2 border-t border-slate-800 pt-2 md:block md:space-y-1.5">
+        <div className="min-w-0"><TodayBlocks data={data} /></div>
         <Move label="Since start" pct={s.return_pct} spy={s.spy_return_pct} qqq={s.qqq_return_pct}
               vsSpy={s.ahead_pts} vsQqq={s.qqq_return_pct != null ? s.ahead_qqq_pts ?? null : undefined} />
       </div>
