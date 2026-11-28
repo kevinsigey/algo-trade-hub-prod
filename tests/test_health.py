@@ -14,6 +14,7 @@ from tradehub.health import (
     build_health_report,
     expected_daily,
     frozen_window_start,
+    market_week_families,
     timer_status,
 )
 
@@ -119,10 +120,49 @@ def test_frozen_window_start_never_reaches_back_past_the_cap(monkeypatch):
     assert frozen_window_start(now) == now - timedelta(hours=96)
 
 
-def test_the_problem_text_and_payload_carry_the_effective_window():
-    report = _report(frozen_by_family={"weather_high": 0, "cpi_nowcast": 3}, window_hours=39)
+def test_frozen_window_start_steps_back_before_the_morning_freeze_on_a_session_day():
+    # Mon Nov 30, 2026, 06:00 CT: today's session has started but its 08:00 CT
+    # freeze has not happened, so the window still reaches Friday's session --
+    # otherwise every session-driven family flags until the freeze lands.
+    mon_early = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+    assert frozen_window_start(mon_early) == datetime(2026, 11, 27, 5, 0, tzinfo=timezone.utc)
+    # By 09:00 CT the freeze has had its chance: the plain 24h window rules.
+    mon_late = datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc)
+    assert frozen_window_start(mon_late) == mon_late - timedelta(hours=24)
+
+
+def test_a_session_driven_family_is_measured_over_the_session_window():
+    report = _report(frozen_by_family={"weather_high": 0, "cpi_nowcast": 3},
+                     frozen_by_family_session={"weather_high": 3},
+                     market_week=frozenset({"weather_high"}), session_window_hours=39)
+    assert report["families"]["weather_high"]["frozen_24h"] == 3
+    assert report["families"]["weather_high"]["silent"] is False
     assert report["frozen_window_hours"] == 39
-    assert any("weather_high" in p and "39h" in p for p in report["problems"])
+    assert report["problems"] == []
+
+
+def test_a_calendar_day_family_is_never_rescued_by_the_session_window():
+    # A family NOT in the session-driven set keeps the 24h measurement even when
+    # the longer window holds rows for it: a Saturday stall must flag on Saturday.
+    report = _report(frozen_by_family={"weather_high": 20, "cpi_nowcast": 3, "crypto_btc": 0},
+                     cadences={"weather_high": "daily", "cpi_nowcast": "monthly", "crypto_btc": "hourly"},
+                     frozen_by_family_session={"crypto_btc": 50},
+                     market_week=frozenset({"weather_high"}), session_window_hours=39)
+    assert report["families"]["crypto_btc"]["frozen_24h"] == 0
+    assert report["families"]["crypto_btc"]["silent"] is True
+    assert any("crypto_btc" in p and "24h" in p for p in report["problems"])
+
+
+def test_market_week_families_come_from_never_freezing_on_a_saturday():
+    days = {
+        "news_tone": {"2026-11-25", "2026-11-27"},        # the NYSE week: Mon-Fri
+        "fx_week": {"2026-11-25", "2026-11-26"},          # the FX week: Mon-Fri, froze
+                                                          # on Thanksgiving
+        "globex_week": {"2026-11-22", "2026-11-27"},      # the Globex week: Sun-Fri
+        "crypto": {"2026-11-27", "2026-11-28"},           # froze Saturday too
+        "one_day": {"2026-11-27"},                        # one day proves nothing
+    }
+    assert market_week_families(days) == frozenset({"news_tone", "fx_week", "globex_week"})
 
 
 def test_a_missing_orderbook_file_is_a_problem_not_a_zero():

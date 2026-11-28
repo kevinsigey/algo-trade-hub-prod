@@ -8,12 +8,14 @@ What it reports, and why each fact exists:
   * When each hourly timer last succeeded (scan, settle, journal, orderbooks). A timer that ran and
     found nothing is different from a timer that did not run; only the second is a fault, and this
     reports the fact that separates them (a last-success timestamp) rather than guessing from output.
-  * Forecasts frozen in the count window per family. The window is 24h, extended back to the
-    most recent NYSE session's start across market closures (`frozen_window_start`): session-
-    driven forecasters never freeze on a non-session day, so a plain 24h window flags every
-    one of them every weekend. A daily family that froze nothing in the window is a fault; a
-    monthly family that froze nothing is Tuesday. `expected_daily` is the rule that tells
-    those two apart, and it is deliberately narrow (daily/hourly only).
+  * Forecasts frozen in the count window per family. The window is 24h for calendar-day
+    families; market-week families (they never freeze on a Saturday -- the report derives
+    which ones from their own freeze days) are measured over a window that reaches back
+    to the last NYSE session's start across market closures (`frozen_window_start`),
+    because a plain 24h window flags every one of them every weekend. A daily family that
+    froze nothing in its window is a fault; a monthly family that froze nothing is
+    Tuesday. `expected_daily` is the rule that tells those two apart, and it is
+    deliberately narrow (daily/hourly only).
   * The age of the newest order-book file. `None` means "no file at all", which is NOT zero: zero
     would be a measurement of a search that found nothing, and nothing was searched.
 
@@ -98,8 +100,9 @@ def _age_seconds(now: datetime, when: datetime | None) -> float | None:
 
 
 def frozen_window_start(now: datetime) -> datetime:
-    """The frozen-count window's start: the earlier of `now - 24h` and the start of the most
-    recent NYSE session day (ET), floored at `now - FROZEN_WINDOW_MAX_HOURS`.
+    """The session-driven frozen-count window's start: the earlier of `now - 24h` and the
+    start of the most recent NYSE session day (ET) whose freeze has had its chance to
+    happen, floored at `now - FROZEN_WINDOW_MAX_HOURS`.
 
     The journal's session-driven forecasters freeze only on NYSE sessions (journal/nyse: no
     freeze on non-session days), so a plain trailing 24h window reads 0 for every one of them
@@ -108,20 +111,58 @@ def frozen_window_start(now: datetime) -> datetime:
     2026-11-28: 17 families flagged, all frozen Fri Nov 27). Reaching back to the last
     session's start keeps the measurement honest: a family that froze on the last session day
     is measured, and one that froze nothing that day still counts 0 and still flags.
+
+    "Whose freeze has had its chance": the daily freeze happens at 08:00 CT (journal/spx
+    freeze_at). Before 08:00 CT on a session day, that day's freeze has not happened yet, so
+    the window reaches to the PREVIOUS session -- otherwise every Monday morning (and the
+    first session after a holiday) flags every session-driven family until the freeze lands.
     """
     from zoneinfo import ZoneInfo
 
     from tradehub.journal.nyse import is_session
 
     et = ZoneInfo("America/New_York")
+    ct = ZoneInfo("America/Chicago")
     day = now.astimezone(et).date()
     for _ in range(10):  # the longest closure is a four-day weekend; ten is slack, not a search
         if is_session(day):
             break
         day -= timedelta(days=1)
+    if day == now.astimezone(et).date() and now.astimezone(ct).hour < 8:
+        # Today's session, but its 08:00 CT freeze is still ahead: measure against the
+        # previous session instead.
+        day -= timedelta(days=1)
+        for _ in range(10):
+            if is_session(day):
+                break
+            day -= timedelta(days=1)
     session_start = datetime(day.year, day.month, day.day, tzinfo=et).astimezone(timezone.utc)
     return max(now - timedelta(hours=FROZEN_WINDOW_MAX_HOURS),
                min(now - timedelta(hours=FROZEN_WINDOW_HOURS), session_start))
+
+
+def market_week_families(frozen_days: Mapping[str, set[str]]) -> frozenset[str]:
+    """Families that never freeze on a Saturday -- the market-week set, derived from
+    evidence rather than a name list that rots.
+
+    Input: family -> the CT dates it froze on recently (the frozen-counts RPC buckets by
+    America/Chicago date). A family needs at least two freeze days to earn the label: one
+    day proves nothing about its rhythm. Saturday is the classifier because it is the one
+    day every market week here closes, while the weeks themselves differ (live evidence,
+    2026-11-28): the NYSE families (news tone, spy, gold/vix direction) freeze Mon-Fri and
+    skip Thanksgiving; eurusd_direction keeps the FX week (Mon-Fri, froze on Thanksgiving);
+    oil_wti_hourly keeps the Globex week (Sun-Fri, froze on Thanksgiving). Calendar-day
+    families (crypto, weather) freeze on Saturdays too -- one Saturday freeze day keeps a
+    family on the plain 24h measurement, the safe direction, since the 24h rule flags
+    sooner. Pure.
+    """
+    from datetime import date as _date
+
+    out = set()
+    for family, days in frozen_days.items():
+        if len(days) >= 2 and all(_date.fromisoformat(d).weekday() != 5 for d in days):
+            out.add(family)
+    return frozenset(out)
 
 
 def build_health_report(
@@ -136,7 +177,9 @@ def build_health_report(
     diagnostics: Mapping[str, Any] | None = None,
     history: Mapping[str, Any] | None = None,
     kalshi_demo: Mapping[str, Mapping[str, int]] | None = None,
-    window_hours: int | None = None,
+    frozen_by_family_session: Mapping[str, int] | None = None,
+    market_week: frozenset[str] | None = None,
+    session_window_hours: int | None = None,
 ) -> dict[str, Any]:
     """Assemble the whole read-only report. Pure: `timers`/`frozen_by_family` are already fetched.
 
@@ -161,9 +204,15 @@ def build_health_report(
     """
     problems: list[str] = []
     untracked = untracked or frozenset()
-    # The window the counts were actually taken over (collect_health extends it to the last
-    # NYSE session's start across market closures); the text and the payload report it as-is.
-    effective_window = window_hours if window_hours is not None else FROZEN_WINDOW_HOURS
+    # Two count windows: the plain 24h one every family is measured over, and the
+    # session-extended one (collect_health reaches back to the last NYSE session's start)
+    # that ONLY market-week families are measured over -- a calendar-day family (crypto,
+    # weather) stalling on a Saturday must still flag on Saturday, so its count never rides
+    # the longer window. The payload's frozen_window_hours reports the longest window in
+    # play; each problem names the window its family was actually measured over.
+    session_counts = frozen_by_family_session
+    session_set = market_week or frozenset()
+    effective_window = session_window_hours if session_window_hours is not None else FROZEN_WINDOW_HOURS
 
     timer_payload: dict[str, Any] = {}
     untracked_seen: list[str] = []
@@ -194,6 +243,7 @@ def build_health_report(
 
     known_counts = frozen_by_family or {}
     counts_known = frozen_by_family is not None
+    session_counts_known = session_counts is not None
     family_payload: dict[str, Any] = {}
     # A daily game-driven family is expected to freeze when a game is still ahead: a cutoff in
     # (now, now + FROZEN_WINDOW_HOURS]. A game that already started was frozen before it started,
@@ -208,6 +258,12 @@ def build_health_report(
             count: int | None = known_counts[family]
         else:
             count = 0 if counts_known else None
+        fam_window = FROZEN_WINDOW_HOURS
+        if family in session_set and session_counts_known:
+            # Market-week: measured over the session window instead. A family absent
+            # from a successfully-read session mapping froze 0 in that window.
+            count = (session_counts or {}).get(family, 0)
+            fam_window = effective_window
 
         # Determine if this daily family is expected to freeze today.
         # A family is expected to freeze if:
@@ -245,7 +301,7 @@ def build_health_report(
         if reason:
             family_payload[family]["reason"] = reason
         if silent:
-            problems.append(f"family {family} is daily but froze nothing in the last {effective_window}h")
+            problems.append(f"family {family} is daily but froze nothing in the last {fam_window}h")
 
     if orderbook_age_seconds is None:
         orderbook_status = "missing"
@@ -392,6 +448,22 @@ def _frozen_counts(supa, since: datetime) -> dict[str, int] | None:
         if name:
             counts[name] = counts.get(name, 0) + int(row.get("n") or 0)
     return counts
+
+
+def _frozen_days_by_family(supa, since: datetime) -> dict[str, set[str]] | None:
+    """Family -> the CT dates it froze on since `since` (same RPC, day buckets kept).
+    None on a failed read, like _frozen_counts: unknown, not empty."""
+    try:
+        rows = supa.rpc("journal_frozen_counts", {"since": since.isoformat()}).execute().data or []
+    except Exception:  # noqa: BLE001 - health must never 500 on a missing table
+        log.exception("health: frozen days unreadable")
+        return None
+    days: dict[str, set[str]] = {}
+    for row in rows:
+        name, day = row.get("forecaster"), row.get("day")
+        if name and day:
+            days.setdefault(name, set()).add(str(day))
+    return days
 
 
 def orderbook_root() -> Path:
@@ -554,8 +626,7 @@ def public_health_report(report: dict[str, Any]) -> dict[str, Any]:
 def collect_health(supa, *, now: datetime | None = None, orderbook_dir: Path | None = None) -> dict[str, Any]:
     """Read every input and assemble the report. Read-only; never raises."""
     now = now or datetime.now(timezone.utc)
-    since = frozen_window_start(now)
-    window_hours = int(round((now - since).total_seconds() / 3600))
+    since = now - timedelta(hours=FROZEN_WINDOW_HOURS)
 
     timers = {
         # The journal's last scorecard write is written every run, frozen or not, so it is the
@@ -571,6 +642,18 @@ def collect_health(supa, *, now: datetime | None = None, orderbook_dir: Path | N
         timers["orderbooks"] = now - timedelta(seconds=orderbook_age)
 
     frozen = _frozen_counts(supa, since)
+    # The session window only exists when it reaches further than the plain 24h one
+    # (a market closure is in the way); on a plain session day both measurements coincide
+    # and the second read would say nothing new.
+    session_start = frozen_window_start(now)
+    frozen_session: dict[str, int] | None = None
+    driven: frozenset[str] | None = None
+    session_window_hours: int | None = None
+    if session_start < since:
+        frozen_session = _frozen_counts(supa, session_start)
+        session_window_hours = int(round((now - session_start).total_seconds() / 3600))
+        days = _frozen_days_by_family(supa, now - timedelta(days=14))
+        driven = market_week_families(days) if days is not None else None
     cadences = _expected_cadences()
 
     # Fetch all calendar entries to determine which daily families have targets in the window
@@ -588,7 +671,9 @@ def collect_health(supa, *, now: datetime | None = None, orderbook_dir: Path | N
         diagnostics=_latest_diagnostics(supa),
         history=_history(supa, now, cadences),
         kalshi_demo=_kalshi_demo_counts(supa, now),
-        window_hours=window_hours,
+        frozen_by_family_session=frozen_session,
+        market_week=driven,
+        session_window_hours=session_window_hours,
     )
 
 
