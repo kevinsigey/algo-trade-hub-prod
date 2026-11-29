@@ -18,7 +18,8 @@ from tradehub.journal.scoring import score
 log = logging.getLogger(__name__)
 
 
-def run_forecaster(supa, fc: Forecaster, now: datetime, *, freeze: bool = True) -> dict[str, Any]:
+def run_forecaster(supa, fc: Forecaster, now: datetime, *, freeze: bool = True,
+                   settle: bool = True) -> dict[str, Any]:
     # A wrapper that reads the store (MarketShrunk) must read THIS run's client, not the singleton its
     # constructor was wired to. Optional, so a plain forecaster is unaffected.
     bind = getattr(fc, "bind_store", None)
@@ -53,6 +54,8 @@ def run_forecaster(supa, fc: Forecaster, now: datetime, *, freeze: bool = True) 
             summary["frozen"] += 1
         else:
             summary["missed"] += 1
+    if not settle:  # a freeze-only pass: the caller settles and scores after every forecaster has frozen
+        return summary
 
     rows = store.fetch_forecasts(supa, fc.name, fc.version)
     targets = [r["target"] for r in rows]
