@@ -79,7 +79,14 @@ from tradehub.journal.runner import run_forecaster
 
 
 def run(supa, forecasters, now: datetime) -> dict[str, Any]:
-    summary = {f.name: run_forecaster(supa, f, now) for f in forecasters}
+    # Freeze every series before settling or scoring any of them (2026-11-29). The tape is fetched once at
+    # `now`, but each series reads its Kalshi quote when its turn comes. Run in one pass, Brent's quote was
+    # read only after WTI's full settle-and-score passes, so the frozen model price lagged the quote it was
+    # compared with -- the likely source of the live lane's "edge gone at the live ask" skips on Brent.
+    summary = {f.name: run_forecaster(supa, f, now, settle=False) for f in forecasters}
+    for f in forecasters:
+        scored = run_forecaster(supa, f, now, freeze=False)
+        summary[f.name].update({k: scored[k] for k in ("settled", "gate_status")})
     for key, fn in (("fifteen_decisions", fifteen_tracking.record_decisions),
                     ("fifteen_offsets", fifteen_tracking.record_offsets),
                     ("fifteen_blend", fifteen_blend.record_blend),
