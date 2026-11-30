@@ -20,7 +20,7 @@ def test_trim_drops_wallets_and_deep_levels():
 
 
 def test_sink_writes_one_file_per_hour_and_prunes_old(tmp_path):
-    old = tmp_path / "hl" / "2026-11-01T00.jsonl.gz"
+    old = tmp_path / "hl" / "2026-09-01T00.jsonl.gz"
     old.parent.mkdir(parents=True)
     old.write_bytes(gzip.compress(b"{}\n"))
     sink = tr.Sink(str(tmp_path), "hl", run_tag="150000")
@@ -28,7 +28,7 @@ def test_sink_writes_one_file_per_hour_and_prunes_old(tmp_path):
     sink.write({"recv_ns": NS + 3600 * 10**9, "msg": {"a": 2}})
     sink.close()
     names = sorted(os.listdir(tmp_path / "hl"))
-    assert names == ["2026-11-30T15.150000.jsonl.gz", "2026-11-30T16.150000.jsonl.gz"]  # the Nov 1 file is past KEEP_DAYS
+    assert names == ["2026-11-30T15.150000.jsonl.gz", "2026-11-30T16.150000.jsonl.gz"]  # the Sep 1 file is past KEEP_DAYS
     with gzip.open(tmp_path / "hl" / names[0]) as fh:
         line = json.loads(fh.read())
     assert line == {"recv_ns": NS, "msg": {"a": 1}}
@@ -63,3 +63,35 @@ def test_read_lines_survives_a_killed_run(tmp_path):
     sink.write({"recv_ns": NS, "msg": {"a": 2}})
     sink._fh.flush()  # flushed, then the process dies: no gzip trailer
     assert [r["msg"]["a"] for r in tr.read_lines(sink.path_for(NS))] == [1, 2]
+
+
+def test_raw_kalshi_keeps_three_days_the_rest_sixty(tmp_path):
+    now = datetime(2026, 11, 30, 15, tzinfo=UTC)
+    for feed, day in (("kalshi", "2026-11-26"), ("kalshi", "2026-11-28"),
+                      ("kalshi_top", "2026-11-26"), ("kalshi_top", "2026-09-01")):
+        (tmp_path / feed).mkdir(exist_ok=True)
+        (tmp_path / feed / f"{day}T00.1.jsonl.gz").write_bytes(b"")
+    assert tr.prune(str(tmp_path), now) == 2
+    assert os.listdir(tmp_path / "kalshi") == ["2026-11-28T00.1.jsonl.gz"]
+    assert os.listdir(tmp_path / "kalshi_top") == ["2026-11-26T00.1.jsonl.gz"]
+
+
+def test_top_book_tracks_best_quotes_and_ignores_float_dust():
+    book = tr.TopBook()
+    snap = {"type": "orderbook_snapshot", "msg": {"market_ticker": "W", "yes_dollars_fp": [["0.40", "10"], ["0.45", "5"]],
+                                                  "no_dollars_fp": [["0.50", "7"]]}}
+    assert book.apply(snap) == {"tk": "W", "bid": 0.45, "ask": 0.5, "bid_sz": 5.0, "ask_sz": 7.0}
+
+    def delta(side, price, qty):
+        return {"type": "orderbook_delta", "msg": {"market_ticker": "W", "side": side,
+                                                   "price_dollars": price, "delta_fp": qty}}
+    assert book.apply(delta("yes", "0.30", "4")) is None  # below the top: nothing to record
+    # 5 - 4.9 - 0.1 leaves float dust, not a quote: the bid falls back to 0.40
+    book.apply(delta("yes", "0.45", "-4.9"))
+    assert book.apply(delta("yes", "0.45", "-0.1"))["bid"] == 0.40
+    assert book.apply(delta("no", "0.52", "3"))["ask"] == 0.48
+    assert book.apply(delta("yes", "0.99", "1")) is not None
+    assert book.apply({"type": "ticker", "msg": {"market_ticker": "W"}}) is None
+    trade = {"type": "trade", "msg": {"market_ticker": "W", "yes_price_dollars": "0.47", "count_fp": "2.5",
+                                      "taker_side": "no"}}
+    assert book.apply(trade) == {"trade": {"tk": "W", "yes": 0.47, "n": 2.5, "taker": "no"}}
