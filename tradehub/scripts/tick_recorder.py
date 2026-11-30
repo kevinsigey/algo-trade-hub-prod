@@ -15,11 +15,16 @@ Feeds, one gzip JSONL file per feed per UTC hour under TICK_DIR:
   kalshi  Kalshi orderbook_snapshot/orderbook_delta, ticker and trade for
           every open KXWTI15M / KXBRENT15M market; new windows are added
           as the once-a-minute REST listing finds them.
+  kalshi_top  the same Kalshi stream reduced as it arrives: one line per change
+          of a market's best bid/ask (price and size) and one per trade.
+          About 10x smaller than `kalshi`; it is what the studies read.
   rtt     one timed GET /exchange/status a minute: our own round trip,
           the floor under any latency a tick lane could reach.
 Files are named <UTC hour>.<run start HHMMSS>.jsonl.gz. Each line is {"recv_ns": <time.time_ns() on arrival>, "msg": <frame>}, or
 {"recv_ns", "event": ...} for connects, drops and refusals; gaps are read
-off those events. Files older than KEEP_DAYS are deleted.
+off those events. Raw `kalshi` files (~330 MB a day) are kept RAW_KEEP_DAYS;
+every other feed KEEP_DAYS. The Mac pulls the kept feeds nightly for good
+(scripts/pull_archive.sh).
 
 Run: python -m tradehub.scripts.tick_recorder   (single instance by flock;
 the deploy crontab starts it every minute, like binance_ws_collect).
@@ -48,7 +53,9 @@ KALSHI_WS_PATH = "/trade-api/ws/v2"
 KALSHI_SERIES = ("KXWTI15M", "KXBRENT15M")
 KALSHI_CHANNELS = ["orderbook_delta", "ticker", "trade"]
 BOOK_LEVELS = 5
-KEEP_DAYS = 14
+KEEP_DAYS = 60
+RAW_KEEP_DAYS = 3
+RAW_FEEDS = ("kalshi",)
 FLUSH_SECONDS = 5
 LIST_SECONDS = 60
 # Closed windows stay subscribed (they go quiet). Past this many, reconnect with only the open set:
@@ -98,14 +105,15 @@ class Sink:
             self._fh = None
 
 
-def prune(root: str, now: datetime, keep_days: int = KEEP_DAYS) -> int:
-    """Delete hour files older than keep_days; returns how many went."""
-    cutoff = (now - timedelta(days=keep_days)).strftime("%Y-%m-%dT%H")
+def prune(root: str, now: datetime, keep_days: int = KEEP_DAYS, raw_keep_days: int = RAW_KEEP_DAYS) -> int:
+    """Delete hour files older than their feed's window; returns how many went."""
     gone = 0
     for feed in os.listdir(root) if os.path.isdir(root) else ():
         folder = os.path.join(root, feed)
         if not os.path.isdir(folder):
             continue
+        days = raw_keep_days if feed in RAW_FEEDS else keep_days
+        cutoff = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H")
         for name in os.listdir(folder):
             if name.endswith(".jsonl.gz") and name[:13] < cutoff:
                 os.remove(os.path.join(folder, name))
@@ -117,13 +125,61 @@ def read_lines(path: str):
     """Every record in one file, tolerating a cut-off tail: a recorder killed
     mid-hour leaves no gzip trailer, which `gzip -dc` refuses but zlib reads
     up to the last flush."""
-    with open(path, "rb") as fh:
-        out = zlib.decompressobj(31).decompress(fh.read())
-    for line in out.decode(errors="replace").splitlines():
+    dec, tail = zlib.decompressobj(31), b""
+    with open(path, "rb") as fh:  # streamed: a raw hour is ~250 MB unpacked and the VPS has little RAM
+        while chunk := fh.read(1 << 20):
+            *lines, tail = (tail + dec.decompress(chunk)).split(b"\n")
+            yield from _parse(lines)
+    yield from _parse([tail])
+
+
+def _parse(lines):
+    for line in lines:
         try:
             yield json.loads(line)
         except ValueError:
             continue  # the half-written last line of a killed run
+
+
+DUST = 1e-6  # deltas are floats: a level summed back to ~1e-15 is empty, not a live quote
+
+
+class TopBook:
+    """Best bid/ask per Kalshi market, rebuilt from snapshot + delta frames.
+    Yes bids are the bid; the ask is 1 - best No bid. apply() returns a
+    kalshi_top record when a market's top changes (or for a trade), else None."""
+
+    def __init__(self):
+        self.books: dict[str, dict[str, dict[float, float]]] = {}
+        self.top: dict[str, tuple] = {}
+
+    @staticmethod
+    def _best(side: dict[float, float]) -> tuple[float | None, float]:
+        live = [(p, q) for p, q in side.items() if q > DUST]
+        return max(live) if live else (None, 0.0)
+
+    def apply(self, msg: dict) -> dict | None:
+        kind, body = msg.get("type"), msg.get("msg") or {}
+        tk = body.get("market_ticker")
+        if kind == "trade":
+            return {"trade": {"tk": tk, "yes": float(body["yes_price_dollars"]),
+                              "n": float(body["count_fp"]), "taker": body.get("taker_side")}}
+        if kind == "orderbook_snapshot":
+            self.books[tk] = {side: {round(float(p), 4): float(q) for p, q in body.get(f"{side}_dollars_fp", [])}
+                              for side in ("yes", "no")}
+        elif kind == "orderbook_delta" and tk in self.books:
+            side = self.books[tk][body["side"]]
+            price = round(float(body["price_dollars"]), 4)
+            side[price] = side.get(price, 0.0) + float(body["delta_fp"])
+        else:
+            return None
+        bid, bid_sz = self._best(self.books[tk]["yes"])
+        no_bid, ask_sz = self._best(self.books[tk]["no"])
+        top = (bid, None if no_bid is None else round(1 - no_bid, 4), bid_sz, ask_sz)
+        if self.top.get(tk) == top:
+            return None
+        self.top[tk] = top
+        return {"tk": tk, "bid": top[0], "ask": top[1], "bid_sz": bid_sz, "ask_sz": ask_sz}
 
 
 # -- frame trimming (what is kept is what the analysis reads) ------------------
@@ -200,7 +256,7 @@ def _ws_headers() -> dict:
     return headers
 
 
-async def run_kalshi(sink: Sink) -> None:
+async def run_kalshi(sink: Sink, top_sink: Sink) -> None:
     backoff = 2.0
     while True:
         up = time.monotonic()
@@ -214,6 +270,7 @@ async def run_kalshi(sink: Sink) -> None:
             async with websockets.connect(f"wss://{KALSHI_HOST}{KALSHI_WS_PATH}", additional_headers=headers,
                                           max_size=2**22, ping_interval=20) as ws:
                 sink.event("connected")
+                book = TopBook()  # a fresh connection resends snapshots
                 subscribed: set[str] = set()
                 cmd_id = 0
                 next_list = 0.0
@@ -235,9 +292,13 @@ async def run_kalshi(sink: Sink) -> None:
                         continue
                     ns = time.time_ns()
                     try:
-                        sink.write({"recv_ns": ns, "msg": json.loads(raw)})
-                    except (ValueError, TypeError):
+                        msg = json.loads(raw)
+                        sink.write({"recv_ns": ns, "msg": msg})
+                        top = book.apply(msg)
+                    except (ValueError, TypeError, KeyError):
                         continue
+                    if top:
+                        top_sink.write({"recv_ns": ns, **top})
         except Exception as exc:  # noqa: BLE001
             sink.event("disconnected", error=f"{type(exc).__name__}: {exc}"[:200])
         backoff = _backoff(backoff, time.monotonic() - up >= 60)
@@ -263,7 +324,7 @@ async def run_rtt(sink: Sink) -> None:
 
 
 async def run(root: str) -> None:
-    await asyncio.gather(run_hl(Sink(root, "hl")), run_kalshi(Sink(root, "kalshi")),
+    await asyncio.gather(run_hl(Sink(root, "hl")), run_kalshi(Sink(root, "kalshi"), Sink(root, "kalshi_top")),
                          run_rtt(Sink(root, "rtt")))
 
 
