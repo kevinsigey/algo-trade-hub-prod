@@ -992,10 +992,12 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
             "client_order_id": f"kl-{d['ticker']}",
         }
 
-        def skip(status: str, reason: str) -> None:
+        def skip(status: str, reason: str, live_ask: float | None = None) -> None:
+            # The live ask is kept on skips too: without it the skipped decisions can't be compared
+            # with the filled ones (how far the price had moved when the edge was gone).
             row = {**base_row, "contracts_requested": 0,
                    "contracts_filled": 0, "status": status,
-                   "skip_reason": reason,
+                   "skip_reason": reason, "live_ask": live_ask,
                    "balance_at_sizing": balance}
             try:
                 supa.table(ORDERS).insert(row).execute()
@@ -1021,10 +1023,10 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
             continue
         price, edge = cross
         if edge < rule.MIN_EDGE - 1e-9:
-            skip("skipped_no_depth", "edge_below_bar_at_live_ask")
+            skip("skipped_no_depth", "edge_below_bar_at_live_ask", price)
             continue
         if price - float(d["cost"]) > max_slippage():
-            skip("skipped_no_depth", "slippage_cap")
+            skip("skipped_no_depth", "slippage_cap", price)
             continue
 
         contracts = size_contracts(balance, price, stage3)
