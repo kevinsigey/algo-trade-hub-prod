@@ -253,6 +253,20 @@ def _halt(supa, state: dict, reason: str, now: datetime) -> None:
     _set_state(supa, state, {"halt": _halt_value(reason, now)})
 
 
+def set_trading(supa, enabled: bool, now: datetime) -> dict:
+    """Kevin's on/off switch (the site's toggle, 2026-11-30): writes the same
+    persisted halt the stops write, so off stops new buys on the next pass
+    while open positions still reconcile and settle. On clears any halt,
+    including a stop's: re-enabling is Kevin's call, made on purpose. Raises
+    on a failed write -- the switch must never report a state it didn't set."""
+    value = (_halt_value("paused_by_kevin", now) if not enabled
+             else {"halted": False, "reason": "resumed_by_kevin", "at": _iso(now)})
+    (supa.table(STATE_TABLE)
+     .upsert([{"key": "halt", "value": value, "updated_at": _iso(now)}], on_conflict="key")
+     .execute())
+    return value
+
+
 # -- alerts -------------------------------------------------------------------
 
 def _alert(supa, *, target: str, event: str, title: str, body: str,

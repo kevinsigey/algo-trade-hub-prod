@@ -211,6 +211,23 @@ def get_kalshi_demo(authorization: str | None = Header(None),
         raise _table_fault(kalshi_demo.ORDERS, exc) from exc
 
 
+class _TradingIn(BaseModel):
+    enabled: bool
+
+
+@router.post("/api/kalshi-live/trading", tags=["Portfolio"])
+def set_kalshi_live_trading(body: _TradingIn, _admin: dict = Depends(admin.require_admin),
+                            supabase=Depends(get_supabase)):
+    """Turn the live lane's buying on or off (Kevin only). Off is the lane's
+    persisted halt: no new buys from the next pass, open trades still settle."""
+    from tradehub import kalshi_live_lane
+    try:
+        value = kalshi_live_lane.set_trading(supabase, body.enabled, datetime.now(timezone.utc))
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail="could not save the switch") from exc
+    return {"enabled": not value["halted"], **value}
+
+
 @router.get("/api/portfolio/closed", tags=["Portfolio"])
 def get_portfolio_closed(book: str = "main", supabase=Depends(get_supabase)):
     from tradehub.portfolio import service

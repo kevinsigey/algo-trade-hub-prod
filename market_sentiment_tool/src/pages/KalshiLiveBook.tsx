@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { sessionToken } from "@/components/RequireAdmin";
+import { TradingToggle } from "@/components/TradingToggle";
 import { GET_JSON_TIMEOUT_MS, getJson } from "@/lib/getJson";
 import { fmtUsd, tone } from "@/lib/paperPortfolio";
 import { DashCard, Fig, PEEK, PeekRows, REFRESH_MS } from "@/pages/portfolio/shared";
@@ -48,6 +49,7 @@ export function LivePilotCard({ pilot }: { pilot: KalshiLivePilot | KalshiLivePi
         <span className="text-sm font-semibold text-white">Live pilot — oil &amp; gas raw rule</span>
         <span className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-xs font-semibold text-rose-300">REAL MONEY</span>
         <span className={`text-xs font-medium ${pilot.halted ? "text-rose-300" : "text-slate-400"}`}>{stateLine}</span>
+        <span className="ml-auto"><TradingToggle halted={pilot.halted} reason={pilot.halt_reason} /></span>
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {stat("Live balance", money(pilot.balance))}
@@ -194,6 +196,7 @@ export function KalshiBox({ k }: { k: KalshiRead }) {
         <span className={REAL_MONEY_BADGE}>REAL MONEY</span>
       </div>
       <div className="mt-0.5 font-display text-[1.75rem] font-semibold leading-none tabular-nums tracking-tight text-white">{money(p.balance)}</div>
+      <div className="mt-2"><TradingToggle halted={p.halted} reason={p.halt_reason} /></div>
       {k.error && <p className="mt-1 text-[11px] text-rose-300">Refresh failed — showing the last report.</p>}
       <dl className="mt-2 divide-y divide-slate-800/70 text-xs">
         {rows.map(([label, value, cls, hint]) => (
