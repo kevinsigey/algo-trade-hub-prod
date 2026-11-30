@@ -1114,3 +1114,16 @@ def test_earlier_unfilled_claims_count_at_the_worst_payable(db, monkeypatch):
     summary = lane.run_once(db, portfolio, NOW)
     assert portfolio.placed == []
     assert summary["skipped_cap"] == 1
+
+
+def test_trading_switch_off_then_on(db):
+    """Kevin's site toggle: off writes the persisted halt (no buys), on clears it."""
+    portfolio = FakeLivePortfolio()
+    seed_open(db, [decision()])
+    lane.set_trading(db, False, NOW)
+    assert lane.run_once(db, portfolio, NOW)["halted"] == "paused_by_kevin"
+    assert portfolio.placed == []
+    lane.set_trading(db, True, NOW)
+    summary = lane.run_once(db, portfolio, NOW)
+    assert "halted" not in summary
+    assert len(portfolio.placed) == 1
