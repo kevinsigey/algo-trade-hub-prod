@@ -431,6 +431,7 @@ def test_edge_below_bar_at_live_ask_skip(db):
     row = db.db[lane.ORDERS][0]
     assert row["skip_reason"] == "edge_below_bar_at_live_ask"
     assert portfolio.placed == []
+    assert row["live_ask"] == 0.5  # kept so skips can be compared with fills
 
 
 def test_unreadable_book_skip(db):
