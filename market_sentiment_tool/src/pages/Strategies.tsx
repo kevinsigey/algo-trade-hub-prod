@@ -494,6 +494,8 @@ const TRIAL_TESTS: Record<string, string> = {
   "oil-trend-agree-v1": "Oil trades only when they agree with the last 15-minute move",
   "oil-big-gap-v1": "Oil buys only when the model's gap is 15+ points",
   "v5-binance-gold-shadow": "Gold read off the Binance tape",
+  "v6-gas-basis-shadow": "Gas with the Hyperliquid–Pyth gap priced in",
+  "v6-gas-move-gate-shadow": "Gas skips near-flat windows",
 };
 
 type TrialStatus = "recording" | "eligible" | "killed" | "no_read";
