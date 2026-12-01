@@ -381,10 +381,10 @@ export function ByIdeaCard({ rows, equity, liveIdeas, book }: {
   }, [closed]);
   const split = closed?.results_split;
   return (
-    <DashCard title="By idea" className="md:col-span-2" value={cards.length}
+    <DashCard title="By idea" className="md:col-span-2" value={cards.filter((c) => c.positions).length}
               sub={split ? <>Tested <span className={tone(split.tested.pnl)}>{signed(split.tested.pnl)}</span> · Disc. <span className={tone(split.discretionary.pnl)}>{signed(split.discretionary.pnl)}</span></> : undefined}
               detail={<ByIdeaTable cards={cards} rows={rows} realizedByIdea={realizedByIdea} closed={closed} />}
-              detailTitle={`By idea · ${cards.length} ideas`}>
+              detailTitle={`By idea · ${cards.filter((c) => c.positions).length} active · ${cards.filter((c) => !c.positions).length} closed`}>
       <ul className="divide-y divide-slate-800/70 text-xs tabular-nums max-md:[&_li:nth-child(n+3)]:hidden" data-peek="">
         {cards.slice(0, PEEK).map((c) => (
           <li key={c.idea} className={`flex items-baseline gap-2 py-1 ${c.id == null && c.idea.endsWith("(manual)") ? "text-slate-400" : "text-slate-200"}`}>
@@ -404,6 +404,7 @@ function ByIdeaTable({ cards, rows, realizedByIdea, closed }: {
   cards: Card[]; rows: PositionRow[]; realizedByIdea: Map<string, number>; closed: ClosedPayload | null;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [showClosed, setShowClosed] = useState(false);
   const [sort, setSort] = useState<{ key: IdeaSort; desc: boolean }>({ key: "value", desc: true });
   const read = (c: Card): number | null => {
     switch (sort.key) {
@@ -419,6 +420,10 @@ function ByIdeaTable({ cards, rows, realizedByIdea, closed }: {
     if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
     return sort.desc ? y - x : x - y;
   }), [cards, sort, realizedByIdea]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // Ideas holding nothing collapse into one summary row at the bottom.
+  const active = ordered.filter((c) => c.positions), idle = ordered.filter((c) => !c.positions);
+  const idleRealized = idle.map((c) => realizedByIdea.get(c.idea)).filter((v): v is number => v != null);
+  const idleSum = idleRealized.length ? idleRealized.reduce((a, b) => a + b, 0) : null;
   const scale = Math.max(10, ...cards.map((c) => Math.max(c.pct ?? 0, c.target_pct ?? 0)));
   const known = cards.some((c) => c.target_pct != null);
   const headBtn = (key: IdeaSort, label: string) => (
@@ -444,7 +449,21 @@ function ByIdeaTable({ cards, rows, realizedByIdea, closed }: {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/70">
-            {ordered.map((c) => {
+            {[...active, ...(idle.length ? [null] : []), ...(showClosed ? idle : [])].map((c) => {
+              if (!c) return (
+              <tr key="closed-ideas" className="text-slate-400">
+                <td colSpan={6} className="py-1">
+                  <button type="button" aria-expanded={showClosed} onClick={() => setShowClosed(!showClosed)}
+                          className="inline-flex items-center gap-1 rounded hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400">
+                    {showClosed ? <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
+                    Closed ideas · {idle.length} · realized{" "}
+                    <span className={tone(idleSum)}>
+                      {idleSum != null ? signed(idleSum) : "—"}
+                    </span>
+                  </button>
+                </td>
+              </tr>
+              );
               const manual = c.id == null && c.idea.endsWith("(manual)");
               const off = c.target_pct != null && c.pct != null ? c.pct - c.target_pct : null;
               const realized = realizedByIdea.get(c.idea);
