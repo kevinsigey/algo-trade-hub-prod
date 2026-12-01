@@ -70,6 +70,10 @@ class Dial:
     fill_checked: bool = False
     min_side_prob: float | None = None
     min_spread: float | None = None
+    # A row rewrite run before every check (#633): returns the row the
+    # candidate would have seen -- its own side, edge and pnl -- or None
+    # when it cannot trade that row.
+    transform: Callable[[dict], dict | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -129,6 +133,76 @@ CANDIDATES: dict[str, Candidate] = {
 }
 
 
+# ------------------------------------------------- gas basis (#633)
+# docs/superpowers/specs/2026-11-28-fifteen-gas-basis-prereg.md. The
+# model reads Hyperliquid's gas perp; Kalshi settles on Pyth. The
+# open-to-close basis change has an SD of 0.40x a typical 15-minute Pyth
+# move (Nov 4-27, 1,788 windows), frozen here as GAS_BASIS_K.
+GAS_BASIS_K = 0.40
+GAS_MOVE_GATE = 0.5
+GAS_PREREG_AT = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
+_N = __import__("statistics").NormalDist()
+
+
+def _z_and_t(row: dict) -> tuple[float, float] | None:
+    """The engine's z = log move / (sigma_1m * sqrt(T)) recovered from
+    the stored prob_up, with T the minutes left (floored like the
+    engine). None when the row has no prob_up."""
+    from tradehub.engines.fifteen_min import MIN_REMAINING
+    if row.get("prob_up") is None:
+        return None
+    p = min(max(float(row["prob_up"]), 1e-6), 1 - 1e-6)
+    t = max(WINDOW_MINUTES - int(row["offset_min"]), MIN_REMAINING)
+    return _N.inv_cdf(p), t
+
+
+def basis_prob(row: dict, k: float = GAS_BASIS_K) -> float | None:
+    """p' = Phi(z * sqrt(T / (T + 15 k^2))): the same move with the
+    basis noise's variance added to the travel left."""
+    zt = _z_and_t(row)
+    if zt is None:
+        return None
+    z, t = zt
+    return _N.cdf(z * math.sqrt(t / (t + WINDOW_MINUTES * k * k)))
+
+
+def gas_basis_row(row: dict) -> dict | None:
+    """The row re-picked at p' with its own quote: side, cost, net edge
+    and pnl recomputed exactly as the offset track does."""
+    from tradehub import oil_fifteen_rule as rule
+    p = basis_prob(row)
+    if p is None or row.get("outcome") is None:
+        return None
+    choice = rule.pick_net(p, yes_ask=row.get("yes_ask"), yes_bid=row.get("yes_bid"))
+    if choice is None:
+        return None
+    side, cost, edge = choice
+    return {**row, "prob_up": round(p, 5), "side": side, "side_cost": cost,
+            "edge_net": edge, "pnl": rule.pnl(side, cost, int(row["outcome"]))}
+
+
+def gas_move_gate_row(row: dict) -> dict | None:
+    """The live row kept only when the move so far is at least half a
+    full-window SD: |z| * sqrt(T / 15) >= 0.5."""
+    zt = _z_and_t(row)
+    if zt is None:
+        return None
+    z, t = zt
+    return row if abs(z) * math.sqrt(t / WINDOW_MINUTES) >= GAS_MOVE_GATE else None
+
+
+CANDIDATES.update({
+    "v6-gas-basis-shadow": Candidate(
+        default=None,
+        per_series={NATGAS: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, transform=gas_basis_row)},
+        prereg_at=GAS_PREREG_AT),
+    "v6-gas-move-gate-shadow": Candidate(
+        default=None,
+        per_series={NATGAS: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, transform=gas_move_gate_row)},
+        prereg_at=GAS_PREREG_AT),
+})
+
+
 def criterion_met(n: int, low95: float | None, paired_low95: float | None) -> bool:
     """The frozen promotion criterion, the house shape (the oil shadow's
     fifteen_shadow.criterion_met is the same test at its own n=150):
@@ -178,6 +252,10 @@ def candidate_trade(rows: list[dict], candidate: Candidate,
     lo, hi = dial.minutes
     for row in sorted(rows, key=lambda r: int(r["offset_min"])):
         k = int(row["offset_min"])
+        if dial.transform is not None and lo <= k <= hi:
+            row = dial.transform(row)
+            if row is None:
+                continue
         if lo <= k <= hi and _settled_trade(row) \
                 and float(row["edge_net"]) >= dial.min_edge \
                 and _filters_ok(row, dial):
