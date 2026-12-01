@@ -87,6 +87,16 @@ describe("Kalshi live book", () => {
     expect(within(screen.getByRole("table")).getByText("1.0¢")).toBeInTheDocument();
   });
 
+  it("the Performance full view shows the skip-if-price-fell shadow line", async () => {
+    const block = (n: number) => ({ settled_fills: n, flagged: 1, flagged_pnl: -0.55, flagged_wins: 0,
+                                    live_pnl: -1.1, shadow_pnl: -0.55 });
+    show({ ...PILOT, fell_shadow: { threshold: 0.05, prereg_at: "2026-12-01T06:00:00Z",
+                                    forward: block(2), in_sample: block(19) } });
+    fireEvent.click(await screen.findByRole("button", { name: "Open Performance" }));
+    expect(screen.getByText(/Skip-if-price-fell shadow \(5¢\): would skip 1 of 2 fills/)).toBeInTheDocument();
+    expect(screen.getByText(/before prereg \(not counted\): would skip 1 of 19 fills/)).toBeInTheDocument();
+  });
+
   it("admin_only payload shows the sign-in line", async () => {
     show({ admin_only: true });
     expect(await screen.findByText("Live pilot: sign in as admin to see the real-money account.")).toBeInTheDocument();

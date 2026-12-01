@@ -28,6 +28,13 @@ export interface KalshiLivePilot {
   };
   daily_stop_usd: number;
   floor_usd: number;
+  /** Skip-if-price-fell shadow (#625): display only, absent on old payloads. */
+  fell_shadow?: {
+    threshold: number;
+    prereg_at: string;
+    forward: FellShadowBlock;
+    in_sample: FellShadowBlock;
+  };
   orders: Array<{
     id: number | null;
     created_at: string | null;
@@ -50,6 +57,15 @@ export interface KalshiLivePilot {
     latency_s?: number | null;
     attempts?: number | null;
   }>;
+}
+
+export interface FellShadowBlock {
+  settled_fills: number;
+  flagged: number;
+  flagged_pnl: number;
+  flagged_wins: number;
+  live_pnl: number;
+  shadow_pnl: number;
 }
 
 /** What a public (non-admin) request gets: the live pilot is Kevin-only. */

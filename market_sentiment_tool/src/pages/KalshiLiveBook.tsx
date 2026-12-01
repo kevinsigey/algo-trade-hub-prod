@@ -5,7 +5,7 @@ import { TradingToggle } from "@/components/TradingToggle";
 import { GET_JSON_TIMEOUT_MS, getJson } from "@/lib/getJson";
 import { fmtUsd, tone } from "@/lib/paperPortfolio";
 import { DashCard, Fig, PEEK, PeekRows, REFRESH_MS } from "@/pages/portfolio/shared";
-import type { KalshiDemoPayload, KalshiLivePilot, KalshiLivePilotAdminOnly } from "@/lib/kalshiDemo";
+import type { FellShadowBlock, KalshiDemoPayload, KalshiLivePilot, KalshiLivePilotAdminOnly } from "@/lib/kalshiDemo";
 
 export const REAL_MONEY_BADGE = "rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300";
 const money = (v: number | null | undefined) => fmtUsd(v);
@@ -65,7 +65,20 @@ export function LivePilotCard({ pilot }: { pilot: KalshiLivePilot | KalshiLivePi
         {stat("Execution gate (50 fills)", `${gate.execution.state} · ${gate.execution.fills}/${gate.execution.bar}`)}
         {stat("Edge gate (150 settled)", `${gate.edge.state} · ${gate.edge.settled}/${gate.edge.bar}${gate.edge.stage3_unlocked ? " · stage 3 unlocked" : ""}`)}
       </dl>
+      {pilot.fell_shadow && <FellShadowLine shadow={pilot.fell_shadow} />}
     </div>
+  );
+}
+
+/** One line for the skip-if-price-fell shadow (#625): forward fills since the prereg, in-sample beside it. */
+function FellShadowLine({ shadow }: { shadow: NonNullable<KalshiLivePilot["fell_shadow"]> }) {
+  const part = (b: FellShadowBlock) =>
+    `would skip ${b.flagged} of ${b.settled_fills} fills · shadow P&L ${signed(b.shadow_pnl)} vs live ${signed(b.live_pnl)}`;
+  return (
+    <p className="mt-3 text-xs text-slate-400">
+      Skip-if-price-fell shadow ({Math.round(shadow.threshold * 100)}¢): {part(shadow.forward)}
+      <span className="text-slate-500"> · before prereg (not counted): {part(shadow.in_sample)}</span>
+    </p>
   );
 }
 
