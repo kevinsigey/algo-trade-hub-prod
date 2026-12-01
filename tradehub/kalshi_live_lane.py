@@ -1401,5 +1401,8 @@ def build_scoreboard(supa, now: datetime) -> dict:
           if i < 2000 or int(r.get("contracts_filled") or 0) > 0],
     }
     board["balance_at"] = (state.get("balance") or {}).get("at")
-    board["fell_shadow"] = fell_shadow(rows)
+    try:  # display only: a bad row never blanks the live scoreboard
+        board["fell_shadow"] = fell_shadow(rows)
+    except Exception:  # noqa: BLE001
+        board["fell_shadow"] = None
     return board
