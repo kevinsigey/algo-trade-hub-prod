@@ -381,7 +381,7 @@ export function ByIdeaCard({ rows, equity, liveIdeas, book }: {
   }, [closed]);
   const split = closed?.results_split;
   return (
-    <DashCard title="By idea" className="md:col-span-2" value={cards.length}
+    <DashCard title="By idea" className="md:col-span-2" value={cards.filter((c) => c.positions).length}
               sub={split ? <>Tested <span className={tone(split.tested.pnl)}>{signed(split.tested.pnl)}</span> · Disc. <span className={tone(split.discretionary.pnl)}>{signed(split.discretionary.pnl)}</span></> : undefined}
               detail={<ByIdeaTable cards={cards} rows={rows} realizedByIdea={realizedByIdea} closed={closed} />}
               detailTitle={`By idea · ${cards.filter((c) => c.positions).length} active · ${cards.filter((c) => !c.positions).length} closed`}>
