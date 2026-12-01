@@ -141,3 +141,29 @@ def test_edges_rank_by_chance_of_real_edge_and_widen_for_the_family():
     assert edge_stats.verdict(0.03, 0.10) == "promote"
     assert edge_stats.verdict(-0.10, 0.01) == "drop"
     assert edge_stats.verdict(-0.05, 0.08) == "inconclusive"
+
+
+def test_pooled_oil_card_doubles_trades_and_adds_no_family():
+    from datetime import datetime, timedelta, timezone
+    from tradehub.fifteen_board import attach_edges, model_row, pooled_oil
+
+    def trades(series, pnls):
+        t0 = datetime(2026, 11, 2, 15, tzinfo=timezone.utc)
+        return [{"target": f"{series}-{i}", "frozen_at": (t0 + timedelta(days=i % 10, minutes=i)).isoformat(),
+                 "cost": 0.5, "pnl": p} for i, p in enumerate(pnls)]
+
+    pool, cards = {}, []
+    for series in ("KXWTI15M", "KXBRENT15M"):
+        args = ("v4-side50-shadow", "side50", series, trades(series, [0.1, -0.05] * 20), {})
+        kw = {"fill_short": 1, "needed": 100, "extra_windows": None}
+        pool.setdefault(args[0], {})[series] = (args, kw)
+        cards.append({"series": series, "commodity": series, "models": [model_row(*args, **kw)]})
+    pool["gas-only"] = {"KXNATGAS15M": (("gas-only", "g", "KXNATGAS15M", [], {}),
+                                        {"fill_short": 0, "needed": 100})}
+    oil = pooled_oil(pool)
+    assert [m["version"] for m in oil["models"]] == ["v4-side50-shadow"]
+    [m] = oil["models"]
+    assert (m["trades"], m["fill_short"], m["progress"]["needed"]) == (80, 2, 200)
+    cards.append(oil)
+    attach_edges(cards)
+    assert m["edge"]["family"] == 2  # the two per-market rows; the pooled one adds none

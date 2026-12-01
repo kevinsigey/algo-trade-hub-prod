@@ -309,6 +309,20 @@ function EdgeLine({ e }: { e: NonNullable<BoardModel["edge"]> }) {
   );
 }
 
+/** A shadow whose band sits wholly under +2¢: it can't be worth trading. The live rule never folds. */
+const isDropped = (m: BoardModel) => m.version !== "live" && m.edge?.verdict === "drop";
+
+/** Dropped models fold into one line; they still count in the other models' family bar. */
+function DroppedModels({ models }: { models: BoardModel[] }) {
+  if (!models.length) return null;
+  return (
+    <details className="border-t border-slate-800/70 py-1 text-xs text-slate-400">
+      <summary className="cursor-pointer">Dropped · {models.length} (band under +2¢; still counted in the family)</summary>
+      {models.map((m) => <BoardModelRow key={m.version} m={m} />)}
+    </details>
+  );
+}
+
 /** The redesign board: one wide card per commodity, its models ranked
  * best to worst, cards ordered by their best proven model. */
 function FifteenBoard({ board }: { board: NonNullable<FifteenPayload["board"]> }) {
@@ -328,7 +342,8 @@ function FifteenBoard({ board }: { board: NonNullable<FifteenPayload["board"]> }
           <section key={card.series} aria-label={`${card.commodity} models`}
                    className="rounded-md border border-slate-800 px-3 py-2">
             <h4 className="text-sm font-semibold text-slate-100">{card.commodity}</h4>
-            {card.models.map((m) => <BoardModelRow key={m.version} m={m} />)}
+            {card.models.filter((m) => !isDropped(m)).map((m) => <BoardModelRow key={m.version} m={m} />)}
+            <DroppedModels models={card.models.filter(isDropped)} />
           </section>
         ))}
       </div>

@@ -126,18 +126,47 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
             "account": replay_account(ordered)}
 
 
+POOLED = ("KXWTI15M", "KXBRENT15M")
+
+
+def pooled_oil(pool: dict[str, dict[str, tuple]]) -> dict[str, Any]:
+    """One card scoring each model on WTI and Brent together: the same
+    rule on both oil markets, so twice the trades. Same-day trades share
+    one cluster across the two markets (they move together), so the
+    band stays honest. A display aid: verdicts stay per market."""
+    models = []
+    for version, per in pool.items():
+        if not all(s in per for s in POOLED):
+            continue
+        (a1, k1), (a2, k2) = per[POOLED[0]], per[POOLED[1]]
+        row = model_row(version, a1[1], "OIL", list(a1[3]) + list(a2[3]),
+                        {**a1[4], **a2[4]},
+                        fill_short=k1["fill_short"] + k2["fill_short"],
+                        needed=k1["needed"] + k2["needed"],
+                        extra_windows=(k1.get("extra_windows") or []) + (k2.get("extra_windows") or []))
+        if version == "live":
+            row["paired_low95"] = None
+            row["progress"]["legs"]["paired"] = row["progress"]["legs"]["low95"]
+        models.append(row)
+    return {"series": "OIL", "commodity": "Oil (WTI + Brent)", "pooled": True, "models": models}
+
+
 def attach_edges(cards: list[dict]) -> None:
     """In place: each model's anytime-valid band and verdict, widened for
-    the number of shadows on the board (the live rule is not a pick from
-    the family, so it keeps the plain alpha), plus the family-shrunk
+    the number of shadows on the per-market cards (the live rule is not a
+    pick from the family, so it keeps the plain alpha; the pooled oil card
+    adds no new models, so it doesn't grow the family), plus the family-shrunk
     edge and P(edge > 0) the board ranks by (edge_stats)."""
-    models = [m for card in cards for m in card["models"]]
-    family = sum(1 for m in models if m["version"] != "live")
-    scored = [m for m in models if m.get("_stats") and not m["too_few"]]
-    shrunk = edge_stats.shrink([(st[1], st[2] ** 0.5 / st[0])
-                                for st in (m["_stats"] for m in scored)])
-    by_id = {id(m): s for m, s in zip(scored, shrunk)}
-    for m in models:
+    per_market = [m for card in cards if not card.get("pooled") for m in card["models"]]
+    family = sum(1 for m in per_market if m["version"] != "live")
+    by_id: dict[int, tuple[float, float]] = {}
+    for pooled in (False, True):  # the pooled card reuses the same trades: shrink it apart
+        scored = [m for card in cards if bool(card.get("pooled")) == pooled
+                  for m in card["models"] if m.get("_stats") and not m["too_few"]]
+        shrunk = edge_stats.shrink([(st[1], st[2] ** 0.5 / st[0])
+                                    for st in (m["_stats"] for m in scored)])
+        by_id.update({id(m): s for m, s in zip(scored, shrunk)})
+    for m in (m for card in cards for m in card["models"]):
         st = m.pop("_stats", None)
         block = edge_stats.edge_block(st, 1 if m["version"] == "live" else family)
         if block is not None and id(m) in by_id:
@@ -342,12 +371,18 @@ def board(supa) -> dict[str, Any]:
         if cur is None or str(r["day"]) >= str(cur[0]):
             weights[r["series"]] = (r["day"], r["weight"])
 
+    pool: dict[str, dict[str, tuple]] = {}
+
+    def row(*args, **kw):
+        pool.setdefault(args[0], {})[args[2]] = (args, kw)
+        return model_row(*args, **kw)
+
     cards = []
     for series, commodity in COMMODITIES:
         live_by_target = {t["target"]: float(t["pnl"]) for t in live.get(series, [])}
         models = []
         live_short = _attach_sizes(live.get(series, []), fills)
-        models.append(model_row("live", "Live rule", series, live.get(series, []),
+        models.append(row("live", "Live rule", series, live.get(series, []),
                                 {}, fill_short=live_short, needed=300))
         # The live row pairs against itself by construction, so it has no
         # paired interval to show; its paired leg in the go-live bar is its
@@ -359,25 +394,25 @@ def board(supa) -> dict[str, Any]:
                 ("v3-volregime-shadow", "Vol-regime challenger", vol_trades, vol_out, 100)):
             trades = trades_map.get(series, [])
             short = _attach_sizes(trades, fills)
-            row = model_row(version, label, series, trades, live_by_target,
+            made = row(version, label, series, trades, live_by_target,
                             fill_short=short, needed=needed,
                             extra_windows=out_map.get(series, []))
             if version == "v2-blend-shadow" and series in weights:
-                row["weight"] = weights[series][1]
-            models.append(row)
+                made["weight"] = weights[series][1]
+            models.append(made)
         for version, per_series in candidates.items():
             if series not in per_series:
                 continue
             trades, sat_out, short = per_series[series]
             _attach_sizes(trades, fills)
-            models.append(model_row(version, version, series, trades, live_by_target,
+            models.append(row(version, version, series, trades, live_by_target,
                                     fill_short=short, needed=100, extra_windows=sat_out))
         for shadow, per_series in raw_shadows:
             if series not in per_series:
                 continue
             # Graded against the UNFILTERED raw rule, so that is its pairing.
             decided = [d for d in per_series[series] if d["pnl"] is not None]
-            models.append(model_row(
+            models.append(row(
                 shadow.version, shadow.label, series,
                 [d for d in decided if d["action"] == "buy"],
                 {d["target"]: d["pnl"] for d in decided},
@@ -386,7 +421,7 @@ def board(supa) -> dict[str, Any]:
         if series == "KXGOLD15M":
             trades = bin_trades.get(series, [])
             short = _attach_sizes(trades, fills)
-            models.append(model_row("v5-binance-gold-shadow", "Binance-tape gold", series,
+            models.append(row("v5-binance-gold-shadow", "Binance-tape gold", series,
                                     trades, live_by_target, fill_short=short, needed=100,
                                     extra_windows=bin_out.get(series, [])))
         cards.append({"series": series, "commodity": commodity, "models": models})
@@ -397,6 +432,7 @@ def board(supa) -> dict[str, Any]:
         scored = verdicts(supa, "fifteen")
     except Exception:  # noqa: BLE001 -- no verdicts reads as "recording"
         scored = {}
+    cards.append(pooled_oil(pool))
     attach_edges(cards)
     return {"commodities": sort_board(cards), "account_start": ACCOUNT_START,
             "verdicts": scored,

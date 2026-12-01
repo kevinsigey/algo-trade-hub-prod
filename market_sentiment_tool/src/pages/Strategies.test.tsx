@@ -226,6 +226,8 @@ describe("Strategies", () => {
           edge: { band_lo: -6.4, band_hi: 22.1, verdict: "inconclusive", family: 1, shrunk_cents: 3.1, p_edge: 0.81 },
           account: { start: 20, balance: 26.31, drawdown: 2.25, bust: false, curve: [20, 22.5, 26.31], trades_taken: 97 } }),
         boardModel("v4-edge20-shadow", "v4-edge20-shadow", "KXNATGAS15M", 8, 100, 4.21),
+        boardModel("v4-dead-shadow", "v4-dead-shadow", "KXNATGAS15M", 400, 100, -6, {
+          edge: { band_lo: -12, band_hi: 0.5, verdict: "drop", family: 20, shrunk_cents: -3, p_edge: 0.1 } }),
       ] } ] } } });
     render(<MemoryRouter><Strategies /></MemoryRouter>);
     const card = await screen.findByRole("region", { name: "By commodity" });
@@ -240,6 +242,8 @@ describe("Strategies", () => {
     expect(within(nat).getByText("real-edge chance 81%")).toBeInTheDocument();
     expect(within(nat).getByText(/^shrunk \+3\.1/)).toBeInTheDocument();
     expect(within(nat).getByText("inconclusive")).toBeInTheDocument();
+    expect(within(nat).getByText(/Dropped · 1/)).toBeInTheDocument();
+    expect(within(nat).getByText("v4-dead-shadow")).not.toBeVisible();
   });
 
   it("opens the retired & paused books: the gap tracker post-mortem and the sniper", async () => {
