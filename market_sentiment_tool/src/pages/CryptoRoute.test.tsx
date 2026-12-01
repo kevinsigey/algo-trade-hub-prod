@@ -76,6 +76,15 @@ describe("crypto route", () => {
     expect(await screen.findByText("Recording · 3/40")).toBeInTheDocument();
   });
 
+  it("shows no read, never Recording, when the trials read fails", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => String(url).includes("/api/strategies/trials")
+      ? Promise.reject(new Error("down"))
+      : Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(String(url).includes("/api/crypto/board") ? BOARD : {}) })));
+    await renderAt("/crypto");
+    expect(await screen.findByText("Weekend fade (SPY)")).toBeInTheDocument();
+    expect(await screen.findByText("No read yet")).toBeInTheDocument();
+  });
+
   it("redirects /shadow to the research desk", async () => {
     stubFetch();
     await renderAt("/shadow");

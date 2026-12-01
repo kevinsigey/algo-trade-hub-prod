@@ -91,3 +91,28 @@ def test_verdicts_are_terminal():
     assert wf.summary(killed60 + [0.5] * 30)["state"] == "killed"
     eligible = [0.1] * 39 + [0.2]
     assert wf.summary(eligible + [-5.0] * 30)["state"] == "eligible"
+
+
+def test_recorded_sessions_and_verdicts_are_frozen():
+    from tradehub.scripts.weekend_fade_run import freeze
+
+    old = {"session": "2026-12-07", "pnl_pct": {}, "skip": "missing_anchor"}
+    new_day = {"session": "2026-12-14", "pnl_pct": {"SPY": 0.3}, "skip": None}
+    backfilled = {"session": "2026-12-07", "pnl_pct": {"SPY": -1.0}, "skip": None}
+    prev = {"state": "recording", "forward": {"sessions": [old]}}
+    out = freeze({"sessions": [backfilled, new_day]}, prev)
+    assert out["spy"]["n"] == 1 and out["sessions"][0]["skip"] == "missing_anchor"
+    killed = freeze({"sessions": [new_day]}, {"state": "killed", "forward": {"sessions": []}})
+    assert killed["spy"]["state"] == "killed"
+
+
+def test_served_trial_runs_without_supabase(tmp_path, monkeypatch):
+    from tradehub import snapshots
+    from tradehub.api.routers import strategies
+
+    monkeypatch.setenv(snapshots.DIR_ENV, str(tmp_path))
+    snapshots.write_snapshot("weekend_fade", {"state": "recording",
+                             "forward": {"spy": {"n": 1, "mean_pct": 0.2}},
+                             "in_sample": {"spy": {"n": 89, "mean_pct": 0.1377}}})
+    rows = {t["id"]: t for t in strategies.strategies_trials(None)["trials"]}
+    assert rows["weekend-fade"]["status"] == "recording" and rows["oil-hourly-v7"]["status"] == "no_read"

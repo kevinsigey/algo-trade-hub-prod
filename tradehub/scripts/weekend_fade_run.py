@@ -20,19 +20,35 @@ from tradehub import weekend_fade as wf
 NAME = "weekend_fade"
 
 
+def freeze(built: dict, prev_payload: dict | None) -> dict:
+    """The forward record with history fixed (CodeRabbit on #654): a
+    session already recorded keeps its stored row -- data arriving later
+    (a backfilled anchor or bar) never moves it into or out of the gate's
+    prefix -- and a published verdict never changes."""
+    prev_forward = (prev_payload or {}).get("forward") or {}
+    kept = {r["session"]: r for r in prev_forward.get("sessions", [])}
+    rows = [kept.get(r["session"], r) for r in built["sessions"]]
+    forward = wf.record(rows)
+    prior = (prev_payload or {}).get("state")
+    if prior in ("eligible", "killed"):
+        forward["spy"]["state"] = prior
+    return forward
+
+
 def main(argv: list[str]) -> int:
     now = datetime.now(UTC)
     prereg_day = wf.PREREG_AT.astimezone(wf.ET).date()
-    forward = wf.build(now, start=prereg_day, end=now.date(),
-                       fetch_closes=wf.live_closes, fetch_bars=wf.live_bars)
     prev = snapshots.read_snapshot(NAME, max_age_seconds=10 * 365 * 86400, now=now)
+    built = wf.build(now, start=prereg_day, end=now.date(),
+                     fetch_closes=wf.live_closes, fetch_bars=wf.live_bars)
+    forward = freeze(built, (prev or {}).get("payload"))
     in_sample = (prev or {}).get("payload", {}).get("in_sample")
     if in_sample is None or "--in-sample" in argv:
         in_sample = wf.build(now, start=prereg_day - timedelta(days=730), end=prereg_day - timedelta(days=1),
                              fetch_closes=wf.live_closes, fetch_bars=wf.live_bars)
         for sym in wf.SYMBOLS:  # not counted: the gate never reads it
             in_sample[sym.lower()].pop("state", None)
-    state = forward[wf.PRIMARY.lower()]["state"]
+    state = forward["spy"]["state"]
     snapshots.write_snapshot(NAME, {"prereg_at": wf.PREREG_AT.isoformat(), "state": state,
                                     "forward": forward, "in_sample": in_sample}, now=now)
     if state != "recording":
