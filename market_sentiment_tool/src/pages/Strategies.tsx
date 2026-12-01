@@ -96,7 +96,11 @@ interface BoardModel { version: string; label: string; series: string; trades: n
                        progress: { n: number; needed: number;
                                    legs: { n: boolean; low95: boolean; paired: boolean } };
                        account: BoardAccount }
-interface BoardCard { series: string; commodity: string; models: BoardModel[] }
+interface BoardAccuracy { minute: number; windows: number; model_brier: number; market_brier: number;
+                          diff_lo: number; diff_hi: number; skill_pct: number | null; read: string }
+interface BoardCard { series: string; commodity: string; models: BoardModel[]; pooled?: boolean;
+                      /** Model vs Kalshi on every settled window (not just trades); absent on old payloads. */
+                      accuracy?: BoardAccuracy | null }
 
 const REASON_LABELS: [string, string][] = [
   ["no_edge", "no edge"], ["no_quote", "no quote"], ["no_prediction", "no prediction"],
@@ -342,6 +346,14 @@ function FifteenBoard({ board }: { board: NonNullable<FifteenPayload["board"]> }
           <section key={card.series} aria-label={`${card.commodity} models`}
                    className="rounded-md border border-slate-800 px-3 py-2">
             <h4 className="text-sm font-semibold text-slate-100">{card.commodity}</h4>
+            {card.accuracy && (
+              <p className="text-xs tabular-nums text-slate-400">
+                Every window (minute {card.accuracy.minute}, {card.accuracy.windows.toLocaleString()}): model vs Kalshi
+                {" "}{card.accuracy.skill_pct == null ? "—" : `${card.accuracy.skill_pct > 0 ? "+" : ""}${card.accuracy.skill_pct}%`} ·{" "}
+                <span className={card.accuracy.read === "model better" ? "text-emerald-300"
+                                 : card.accuracy.read === "Kalshi better" ? "text-rose-300" : ""}>{card.accuracy.read}</span>
+              </p>
+            )}
             {card.models.filter((m) => !isDropped(m)).map((m) => <BoardModelRow key={m.version} m={m} />)}
             <DroppedModels models={card.models.filter(isDropped)} />
           </section>

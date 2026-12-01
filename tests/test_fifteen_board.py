@@ -167,3 +167,20 @@ def test_pooled_oil_card_doubles_trades_and_adds_no_family():
     cards.append(oil)
     attach_edges(cards)
     assert m["edge"]["family"] == 2  # the two per-market rows; the pooled one adds none
+
+
+def test_window_accuracy_scores_every_window_against_the_market_mid():
+    from tradehub.fifteen_board import window_accuracy
+    rows = []
+    for i in range(200):
+        y = i % 2
+        rows.append({"offset_min": 5, "outcome": y, "prob_source": "tick",
+                     "prob_up": 0.8 if y else 0.2,          # sharp and right
+                     "yes_bid": 0.48, "yes_ask": 0.52,      # market says 50/50
+                     "close_time": f"2026-11-{14 + i % 10:02d}T15:00:00+00:00"})
+    rows.append({"offset_min": 4, "outcome": 1, "prob_up": 0.0, "yes_bid": 0.5, "yes_ask": 0.5,
+                 "close_time": "2026-11-14T15:00:00+00:00"})  # other minute: ignored
+    acc = window_accuracy(rows)
+    assert acc["windows"] == 200
+    assert (acc["model_brier"], acc["market_brier"]) == (0.04, 0.25)
+    assert acc["read"] == "model better" and acc["skill_pct"] == 84.0

@@ -126,6 +126,38 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
             "account": replay_account(ordered)}
 
 
+ACCURACY_MINUTE = 5  # the live gate's minute
+
+
+def window_accuracy(rows: list[dict], minute: int = ACCURACY_MINUTE) -> dict[str, Any] | None:
+    """Model vs Kalshi on EVERY settled window, not just the traded ones
+    (~96 a day against ~10 trades): Brier score of the model's prob_up
+    and of the market's mid at `minute`, and an anytime-valid band on
+    the per-window difference (model minus market; below 0 = the model
+    is more accurate), same-day windows clustered. Says whether the
+    probability itself beats the market, apart from execution."""
+    items = []
+    for r in rows:
+        if int(r.get("offset_min", -1)) != minute or r.get("outcome") is None:
+            continue
+        p, bid, ask = r.get("prob_up"), r.get("yes_bid"), r.get("yes_ask")
+        if p is None or bid is None or ask is None or r.get("prob_source") == "tape":
+            continue
+        y, q = int(r["outcome"]), (float(bid) + float(ask)) / 2
+        items.append((_et_day(r["close_time"]), (float(p) - y) ** 2, (q - y) ** 2))
+    stats = edge_stats.cluster_stats([(day, m - k) for day, m, k in items])
+    if stats is None:
+        return None
+    n, diff, v = stats
+    lo, hi = edge_stats.band(n, diff, v)
+    model = sum(m for _d, m, _k in items) / n
+    market = sum(k for _d, _m, k in items) / n
+    return {"minute": minute, "windows": n, "model_brier": round(model, 4),
+            "market_brier": round(market, 4), "diff_lo": round(lo, 4), "diff_hi": round(hi, 4),
+            "skill_pct": round((1 - model / market) * 100, 1) if market else None,
+            "read": ("model better" if hi < 0 else "Kalshi better" if lo > 0 else "no clear difference")}
+
+
 POOLED = ("KXWTI15M", "KXBRENT15M")
 
 
@@ -424,7 +456,8 @@ def board(supa) -> dict[str, Any]:
             models.append(row("v5-binance-gold-shadow", "Binance-tape gold", series,
                                     trades, live_by_target, fill_short=short, needed=100,
                                     extra_windows=bin_out.get(series, [])))
-        cards.append({"series": series, "commodity": commodity, "models": models})
+        cards.append({"series": series, "commodity": commodity, "models": models,
+                      "accuracy": window_accuracy([r for r in offsets if r["series"] == series])})
     # The scorer's verdicts (gate_switch alerts): the site reads promotion
     # state from here, never from one market's legs on this board.
     try:

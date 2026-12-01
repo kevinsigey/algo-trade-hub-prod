@@ -220,7 +220,10 @@ describe("Strategies", () => {
   it("opens the by-commodity board from its card: ranked models and simulated accounts", async () => {
     const base = BODIES["/api/oil/fifteen-rule"] as Record<string, unknown>;
     serve({ "/api/oil/fifteen-rule": { ...base, board: { account_start: 20, commodities: [
-      { series: "KXNATGAS15M", commodity: "Natural gas", models: [
+      { series: "KXNATGAS15M", commodity: "Natural gas",
+        accuracy: { minute: 5, windows: 851, model_brier: 0.1999, market_brier: 0.1955, diff_lo: 0.001, diff_hi: 0.008,
+                    skill_pct: -2.3, read: "Kalshi better" },
+        models: [
         boardModel("live", "Live rule", "KXNATGAS15M", 97, 300, 7.8, { fill_short: 1, low95: 1.5, paired_low95: -2,
           progress: { n: 97, needed: 300, legs: { n: false, low95: true, paired: true } },
           edge: { band_lo: -6.4, band_hi: 22.1, verdict: "inconclusive", family: 1, shrunk_cents: 3.1, p_edge: 0.81 },
@@ -243,6 +246,8 @@ describe("Strategies", () => {
     expect(within(nat).getByText(/^shrunk \+3\.1/)).toBeInTheDocument();
     expect(within(nat).getByText("inconclusive")).toBeInTheDocument();
     expect(within(nat).getByText(/Dropped · 1/)).toBeInTheDocument();
+    expect(within(nat).getByText(/Every window \(minute 5, 851\): model vs Kalshi -2\.3%/)).toBeInTheDocument();
+    expect(within(nat).getByText("Kalshi better")).toBeInTheDocument();
     expect(within(nat).getByText("v4-dead-shadow")).not.toBeVisible();
   });
 
