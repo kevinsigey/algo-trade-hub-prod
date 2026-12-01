@@ -74,6 +74,10 @@ class Dial:
     # candidate would have seen -- its own side, edge and pnl -- or None
     # when it cannot trade that row.
     transform: Callable[[dict], dict | None] | None = None
+    # Buy this many minutes after the decision (Dec 1 price-moves read):
+    # the trade is decided on its own minute, then priced at the ask
+    # `late_min` minutes on, after the taker fee. No later quote, no trade.
+    late_min: int = 0
 
 
 @dataclass(frozen=True)
@@ -141,6 +145,7 @@ CANDIDATES: dict[str, Candidate] = {
 GAS_BASIS_K = 0.40
 GAS_MOVE_GATE = 0.5
 GAS_PREREG_AT = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
+SIDE50_LATE_PREREG_AT = datetime(2026, 12, 2, 0, 0, tzinfo=UTC)
 _N = __import__("statistics").NormalDist()
 
 
@@ -200,6 +205,14 @@ CANDIDATES.update({
         default=None,
         per_series={NATGAS: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, transform=gas_move_gate_row)},
         prereg_at=GAS_PREREG_AT),
+    # side50 decided at minute 5, bought at the minute-6 ask (prereg
+    # docs/superpowers/specs/2026-12-01-side50-late-prereg.md): the one
+    # model whose edge survived a late entry in the Dec 1 read.
+    "v7-side50-late-shadow": Candidate(
+        default=None,
+        per_series={s: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, min_side_prob=0.50, late_min=1)
+                    for s in (WTI, BRENT)},
+        prereg_at=SIDE50_LATE_PREREG_AT),
 })
 
 
@@ -259,8 +272,24 @@ def candidate_trade(rows: list[dict], candidate: Candidate,
         if lo <= k <= hi and _settled_trade(row) \
                 and float(row["edge_net"]) >= dial.min_edge \
                 and _filters_ok(row, dial):
-            return row
+            return _late_row(rows, row, dial.late_min) if dial.late_min else row
     return None
+
+
+def _late_row(rows: list[dict], row: dict, late: int) -> dict | None:
+    """The decided row bought `late` minutes on: that minute's ask for
+    the same side (1 - yes_bid for a NO), fee-netted pnl at that cost."""
+    from tradehub import oil_fifteen_rule as rule
+    k = int(row["offset_min"]) + late
+    later = next((r for r in rows if int(r["offset_min"]) == k), None)
+    if later is None or later.get("yes_bid") is None or later.get("yes_ask") is None:
+        return None
+    bid, ask = float(later["yes_bid"]), float(later["yes_ask"])
+    cost = ask if row["side"] == "yes" else round(1 - bid, 4)
+    if not 0.02 < cost < 0.98:
+        return None
+    return {**row, "offset_min": k, "yes_bid": bid, "yes_ask": ask,
+            "side_cost": cost, "pnl": rule.pnl(row["side"], cost, int(row["outcome"]))}
 
 
 def live_trade(rows: list[dict]) -> dict | None:
