@@ -1,7 +1,8 @@
 """The Strategies redesign board (Kevin's spec via Claude, 2026-11-18):
 the fifteen-minute family grouped by commodity, every model scored on a
 commodity ranked on one wide card, with a simulated account under each
-model. Display only -- built from the per-contract records already kept
+model. Since 2026-12-01 models rank by P(edge > 0) after family
+shrinkage, with an anytime-valid band and verdict (edge_stats). Display only -- built from the per-contract records already kept
 (the journal-recomputed live record, the shadows' decision tables, the
 offset grid the candidates score from). No new trading, no writes.
 
@@ -28,6 +29,7 @@ from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from tradehub import edge_stats
 from tradehub.fifteen_volregime import clustered_low95
 
 _ET = ZoneInfo("America/New_York")
@@ -97,7 +99,8 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
     pnls = [float(t["pnl"]) for t in ordered]
     n = len(pnls)
     net = sum(pnls) / n if n else None
-    low95 = clustered_low95([(_et_day(t["frozen_at"]), float(t["pnl"])) for t in ordered]) if n else None
+    items = [(_et_day(t["frozen_at"]), float(t["pnl"])) for t in ordered]
+    low95 = clustered_low95(items) if n else None
     mine = {t["target"]: float(t["pnl"]) for t in ordered}
     sat_out = {w["target"] for w in (extra_windows or [])}
     targets = set(mine) | set(live_by_target) | sat_out
@@ -119,22 +122,48 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
             "paired_low95": _cents(paired_low95), "fill_short": fill_short,
             "progress": {"n": n, "needed": needed, "legs": legs},
             "too_few": n < TOO_FEW,
+            "_stats": edge_stats.cluster_stats(items) if n else None,
             "account": replay_account(ordered)}
+
+
+def attach_edges(cards: list[dict]) -> None:
+    """In place: each model's anytime-valid band and verdict, widened for
+    the number of shadows on the board (the live rule is not a pick from
+    the family, so it keeps the plain alpha), plus the family-shrunk
+    edge and P(edge > 0) the board ranks by (edge_stats)."""
+    models = [m for card in cards for m in card["models"]]
+    family = sum(1 for m in models if m["version"] != "live")
+    scored = [m for m in models if m.get("_stats") and not m["too_few"]]
+    shrunk = edge_stats.shrink([(st[1], st[2] ** 0.5 / st[0])
+                                for st in (m["_stats"] for m in scored)])
+    by_id = {id(m): s for m, s in zip(scored, shrunk)}
+    for m in models:
+        st = m.pop("_stats", None)
+        block = edge_stats.edge_block(st, 1 if m["version"] == "live" else family)
+        if block is not None and id(m) in by_id:
+            post, p_pos = by_id[id(m)]
+            block.update(shrunk_cents=round(post * 100, 2), p_edge=round(p_pos, 3))
+        m["edge"] = block
 
 
 def sort_board(cards: list[dict]) -> list[dict]:
     """Models best to worst within a card (under-10-trades last); cards
     by their best proven model, then by their best model overall."""
+    def p_edge(m: dict) -> float:
+        return (m.get("edge") or {}).get("p_edge", -1.0)
+
     def model_key(m: dict) -> tuple:
-        return (1 if m["too_few"] else 0,
+        # The chance the edge is real, not the raw mean: a lucky small
+        # sample no longer tops the card (research report, 2026-12-01).
+        return (1 if m["too_few"] else 0, -p_edge(m),
                 -(m["net_cents"] if m["net_cents"] is not None else -1e9))
 
-    def card_key(card: dict) -> float:
-        proven = [m["net_cents"] for m in card["models"]
-                  if not m["too_few"] and m["net_cents"] is not None]
-        any_net = [m["net_cents"] for m in card["models"] if m["net_cents"] is not None]
-        best = max(proven) if proven else (max(any_net) if any_net else None)
-        return -(best if best is not None else -1e9)
+    def card_key(card: dict) -> tuple:
+        proven = [m for m in card["models"] if not m["too_few"]]
+        nets = ([m["net_cents"] for m in proven if m["net_cents"] is not None]
+                or [m["net_cents"] for m in card["models"] if m["net_cents"] is not None])
+        return (-max((p_edge(m) for m in proven), default=-1.0),
+                -(max(nets) if nets else -1e9))
 
     for card in cards:
         card["models"] = sorted(card["models"], key=model_key)
@@ -368,6 +397,7 @@ def board(supa) -> dict[str, Any]:
         scored = verdicts(supa, "fifteen")
     except Exception:  # noqa: BLE001 -- no verdicts reads as "recording"
         scored = {}
+    attach_edges(cards)
     return {"commodities": sort_board(cards), "account_start": ACCOUNT_START,
             "verdicts": scored,
             "generated_at": datetime.now(timezone.utc).isoformat()}

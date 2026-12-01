@@ -223,6 +223,7 @@ describe("Strategies", () => {
       { series: "KXNATGAS15M", commodity: "Natural gas", models: [
         boardModel("live", "Live rule", "KXNATGAS15M", 97, 300, 7.8, { fill_short: 1, low95: 1.5, paired_low95: -2,
           progress: { n: 97, needed: 300, legs: { n: false, low95: true, paired: true } },
+          edge: { band_lo: -6.4, band_hi: 22.1, verdict: "inconclusive", family: 1, shrunk_cents: 3.1, p_edge: 0.81 },
           account: { start: 20, balance: 26.31, drawdown: 2.25, bust: false, curve: [20, 22.5, 26.31], trades_taken: 97 } }),
         boardModel("v4-edge20-shadow", "v4-edge20-shadow", "KXNATGAS15M", 8, 100, 4.21),
       ] } ] } } });
@@ -236,6 +237,9 @@ describe("Strategies", () => {
     expect(within(nat).getByText(/\$26\.31/)).toBeInTheDocument();
     expect(within(nat).getByText("too few trades")).toBeInTheDocument();
     expect(within(nat).getByText(/fill-short 1/)).toBeInTheDocument();
+    expect(within(nat).getByText("real-edge chance 81%")).toBeInTheDocument();
+    expect(within(nat).getByText(/^shrunk \+3\.1/)).toBeInTheDocument();
+    expect(within(nat).getByText("inconclusive")).toBeInTheDocument();
   });
 
   it("opens the retired & paused books: the gap tracker post-mortem and the sniper", async () => {

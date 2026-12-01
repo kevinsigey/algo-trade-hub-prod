@@ -110,3 +110,34 @@ def test_zero_cost_trade_is_never_counted_thin_and_does_not_crash():
     assert _too_thin(1, 0.0) is False and _too_thin(1, -0.1) is False
     assert _too_thin(1, 0.38) is True        # 1% of $500 at 38c is 13 contracts
     assert _too_thin(None, 0.38) is False    # unmeasured is not thin
+
+
+def test_edges_rank_by_chance_of_real_edge_and_widen_for_the_family():
+    from datetime import datetime, timedelta, timezone
+    from tradehub import edge_stats
+    from tradehub.fifteen_board import attach_edges, model_row
+
+    def trades(pnls, days):
+        t0 = datetime(2026, 11, 2, 15, tzinfo=timezone.utc)
+        return [{"target": f"t{i}", "frozen_at": (t0 + timedelta(days=i % days, minutes=i)).isoformat(),
+                 "cost": 0.5, "pnl": p} for i, p in enumerate(pnls)]
+
+    steady = model_row("steady", "Steady", "KXWTI15M", trades([0.06, -0.02] * 150, 30), {},
+                       fill_short=0, needed=100)
+    lucky = model_row("lucky", "Lucky", "KXWTI15M", trades([0.5, -0.4] * 6, 6), {},
+                      fill_short=0, needed=100)
+    live = model_row("live", "Live rule", "KXWTI15M", trades([0.06, -0.02] * 150, 30), {},
+                     fill_short=0, needed=300)
+    cards = [{"series": "KXWTI15M", "commodity": "WTI", "models": [lucky, steady, live]}]
+    attach_edges(cards)
+    assert all("_stats" not in m for m in cards[0]["models"])
+    assert steady["edge"]["family"] == 2 and live["edge"]["family"] == 1
+    # Same data, wider band for the shadow picked from a family of two.
+    assert steady["edge"]["band_lo"] < live["edge"]["band_lo"]
+    assert lucky["net_cents"] > steady["net_cents"]          # +5c raw beats +2c raw...
+    assert steady["edge"]["p_edge"] > lucky["edge"]["p_edge"]  # ...but not on the real-edge chance
+    out = sort_board(cards)[0]["models"]
+    assert [m["version"] for m in out][:2] in (["steady", "live"], ["live", "steady"])
+    assert edge_stats.verdict(0.03, 0.10) == "promote"
+    assert edge_stats.verdict(-0.10, 0.01) == "drop"
+    assert edge_stats.verdict(-0.05, 0.08) == "inconclusive"
