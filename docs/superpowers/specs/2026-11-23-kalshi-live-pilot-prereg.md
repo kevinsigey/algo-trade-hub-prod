@@ -132,3 +132,22 @@ filled_attempt.
 **Acceptance.** The first full day after deploy reports: sent→fill
 rate and mean latency_s against the ~55s / day-1 baseline, the
 re-cross count, and how many re-crosses filled.
+
+## 2026-12-01 shadow: skip-if-price-fell (#625)
+
+Shadow only. The order path, sizing, caps and `KALSHI_LIVE_ENABLED` do
+not change.
+
+**Rule.** A settled fill would have been skipped when
+`frozen_quote − live_ask ≥ 0.05` (live_ask is the ask the filled send
+crossed; a re-cross row stores its fresh ask there). Rows never sent or
+never filled are untouched. The rule only removes trades.
+5¢ is the primary threshold; 3¢ and 10¢ are reported as description only.
+
+**PREREG_AT = 2026-12-01 06:00 UTC** (`FELL_PREREG_AT`). Fills decided
+before it are in-sample and reported separately. In-sample reference at
+5¢: 9 of 19 fills flagged, P&L −$0.83, 1 win; the 10 kept lost $1.32.
+
+**Promotion.** After at least 50 forward settled fills, propose
+promotion to Kevin if the flagged fills' mean P&L is below 0 with the
+bootstrap upper 95% below 0. Never promoted automatically.

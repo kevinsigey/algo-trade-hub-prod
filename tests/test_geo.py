@@ -216,7 +216,9 @@ def test_region_view_latest_batch_with_baseline():
         {"region": "hormuz", "feed": "ais", "metric": "health", "value": None,
          "health": "unknown", "detail": {}, "taken_at": "2026-11-02T00:00:00+00:00"},
     ]
-    view = region_view(_Fake(rows), "hormuz")
+    # Pinned: the read only looks back HISTORY_DAYS, and these fixtures are dated.
+    from datetime import UTC, datetime
+    view = region_view(_Fake(rows), "hormuz", now=datetime(2026, 11, 3, tzinfo=UTC))
     assert view["feeds"] == {"ais": "unknown"}
     (metric,) = view["metrics"]
     assert metric["value"] == 14 and metric["baseline"] == 10 and metric["delta_pct"] == 40.0

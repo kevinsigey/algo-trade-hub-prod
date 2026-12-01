@@ -1127,3 +1127,39 @@ def test_trading_switch_off_then_on(db):
     summary = lane.run_once(db, portfolio, NOW)
     assert "halted" not in summary
     assert len(portfolio.placed) == 1
+
+
+def _fill(created, frozen, ask, pnl, status="settled", filled=1):
+    return {"created_at": created, "frozen_at": created, "status": status, "contracts_filled": filled,
+            "frozen_quote": frozen, "live_ask": ask, "pnl": pnl}
+
+
+def test_fell_shadow_flags_at_exactly_five_cents_not_below():
+    pre = "2026-11-25T15:00:00+00:00"
+    rows = [_fill(pre, 0.60, 0.55, -0.55), _fill(pre, 0.60, 0.551, -0.55),
+            _fill(pre, 0.60, 0.48, 0.52)]
+    s = lane.fell_shadow(rows)["in_sample"]
+    assert (s["flagged"], s["flagged_pnl"], s["flagged_wins"]) == (2, -0.03, 1)
+    assert s["live_pnl"] == -0.58 and s["shadow_pnl"] == -0.55
+    assert (s["flagged_3c"], s["flagged_10c"], s["flagged_pnl_10c"]) == (3, 1, 0.52)
+
+
+def test_fell_shadow_ignores_unsettled_and_unfilled_rows():
+    pre = "2026-11-25T15:00:00+00:00"
+    rows = [_fill(pre, 0.6, 0.4, -1, status="skipped_no_depth", filled=0),
+            _fill(pre, 0.6, 0.4, 0, status="unfilled", filled=0),
+            _fill(pre, 0.6, 0.4, 0, status="filled")]
+    assert lane.fell_shadow(rows)["in_sample"]["settled_fills"] == 0
+
+
+def test_fell_shadow_splits_at_prereg_and_reads_the_recross_ask():
+    at = lane.FELL_PREREG_AT
+    before = (at - timedelta(seconds=1)).isoformat()
+    # a re-cross row: live_ask is the fresh ask the second send crossed
+    rows = [_fill(before, 0.6, 0.5, -0.5), _fill(at.isoformat(), 0.6, 0.55, -0.55) | {"attempts": 2}]
+    s = lane.fell_shadow(rows)
+    assert s["in_sample"]["flagged"] == 1 and s["forward"]["flagged"] == 1
+    assert s["forward"]["settled_fills"] == 1 and s["prereg_at"].startswith("2026-12-01T06:00")
+    # frozen before prereg, row written after: in-sample
+    late = _fill(at.isoformat(), 0.6, 0.5, -0.5) | {"frozen_at": before}
+    assert lane.fell_shadow([late])["in_sample"]["flagged"] == 1

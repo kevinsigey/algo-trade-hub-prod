@@ -1249,6 +1249,47 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
 
 # -- the scoreboard ---------------------------------------------------------------
 
+# Skip-if-price-fell shadow (#625, prereg in
+# docs/superpowers/specs/2026-11-23-kalshi-live-pilot-prereg.md): a sent fill
+# the market priced at least this far below the frozen quote would have
+# been skipped. Display only: the order path never reads it.
+FELL_THRESHOLD = 0.05
+FELL_DESCRIPTIVE = (0.03, 0.10)
+FELL_PREREG_AT = datetime(2026, 12, 1, 6, 0, tzinfo=timezone.utc)
+
+
+def fell_shadow(rows: list[dict]) -> dict:
+    """The shadow's scoreboard over settled fills, split at prereg.
+    live_ask is the ask the filled send crossed (a re-cross row stores
+    its fresh ask there), so frozen - live_ask is the fall it saw."""
+    def fell(r: dict) -> float:
+        return float(r["frozen_quote"]) - float(r.get("live_ask") or r["frozen_quote"])
+
+    def block(part: list[dict]) -> dict:
+        live = sum(float(r.get("pnl") or 0) for r in part)
+        out = {"settled_fills": len(part), "live_pnl": round(live, 2)}
+        for t in (FELL_THRESHOLD, *FELL_DESCRIPTIVE):
+            hit = [r for r in part if fell(r) >= t - 1e-9]
+            pnl = sum(float(r.get("pnl") or 0) for r in hit)
+            key = "" if t == FELL_THRESHOLD else f"_{round(t * 100)}c"
+            out[f"flagged{key}"] = len(hit)
+            out[f"flagged_pnl{key}"] = round(pnl, 2)
+            if not key:
+                out["flagged_wins"] = sum(1 for r in hit if float(r.get("pnl") or 0) > 0)
+                out["shadow_pnl"] = round(live - pnl, 2)
+        return out
+
+    fills = [r for r in rows if r["status"] == "settled"
+             and int(r.get("contracts_filled") or 0) > 0
+             and r.get("frozen_quote") is not None]
+    forward, in_sample = [], []
+    for r in fills:  # split on the decision's freeze time, as the prereg says
+        (forward if _dt(r.get("frozen_at") or r["created_at"]) >= FELL_PREREG_AT
+         else in_sample).append(r)
+    return {"threshold": FELL_THRESHOLD, "prereg_at": _iso(FELL_PREREG_AT),
+            "forward": block(forward), "in_sample": block(in_sample)}
+
+
 def build_scoreboard(supa, now: datetime) -> dict:
     """The live lane's scoreboard block for the Kalshi page: balance
     and P&L, fill rate and mean slippage against the frozen paper
@@ -1362,4 +1403,8 @@ def build_scoreboard(supa, now: datetime) -> dict:
           if i < 2000 or int(r.get("contracts_filled") or 0) > 0],
     }
     board["balance_at"] = (state.get("balance") or {}).get("at")
+    try:  # display only: a bad row never blanks the live scoreboard
+        board["fell_shadow"] = fell_shadow(rows)
+    except Exception:  # noqa: BLE001
+        board["fell_shadow"] = None
     return board
