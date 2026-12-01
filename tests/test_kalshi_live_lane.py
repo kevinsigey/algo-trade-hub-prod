@@ -1130,7 +1130,7 @@ def test_trading_switch_off_then_on(db):
 
 
 def _fill(created, frozen, ask, pnl, status="settled", filled=1):
-    return {"created_at": created, "status": status, "contracts_filled": filled,
+    return {"created_at": created, "frozen_at": created, "status": status, "contracts_filled": filled,
             "frozen_quote": frozen, "live_ask": ask, "pnl": pnl}
 
 
@@ -1160,3 +1160,6 @@ def test_fell_shadow_splits_at_prereg_and_reads_the_recross_ask():
     s = lane.fell_shadow(rows)
     assert s["in_sample"]["flagged"] == 1 and s["forward"]["flagged"] == 1
     assert s["forward"]["settled_fills"] == 1 and s["prereg_at"].startswith("2026-12-01T06:00")
+    # frozen before prereg, row written after: in-sample
+    late = _fill(at.isoformat(), 0.6, 0.5, -0.5) | {"frozen_at": before}
+    assert lane.fell_shadow([late])["in_sample"]["flagged"] == 1

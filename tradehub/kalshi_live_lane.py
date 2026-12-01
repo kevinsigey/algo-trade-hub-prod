@@ -1282,10 +1282,12 @@ def fell_shadow(rows: list[dict]) -> dict:
     fills = [r for r in rows if r["status"] == "settled"
              and int(r.get("contracts_filled") or 0) > 0
              and r.get("frozen_quote") is not None]
-    forward = [r for r in fills if _dt(r["created_at"]) >= FELL_PREREG_AT]
+    forward, in_sample = [], []
+    for r in fills:  # split on the decision's freeze time, as the prereg says
+        (forward if _dt(r.get("frozen_at") or r["created_at"]) >= FELL_PREREG_AT
+         else in_sample).append(r)
     return {"threshold": FELL_THRESHOLD, "prereg_at": _iso(FELL_PREREG_AT),
-            "forward": block(forward),
-            "in_sample": block([r for r in fills if r not in forward])}
+            "forward": block(forward), "in_sample": block(in_sample)}
 
 
 def build_scoreboard(supa, now: datetime) -> dict:
