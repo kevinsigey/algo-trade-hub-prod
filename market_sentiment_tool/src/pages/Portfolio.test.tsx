@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter } from "react-router-dom";
 
 import Portfolio from "@/pages/Portfolio";
+import { ByIdeaCard } from "@/pages/portfolio/BookTab";
 import { concentration, curveRange } from "@/lib/paperPortfolio";
 import { checkHeadline, checkIssues } from "@/pages/portfolio/Header";
 import type { ActivityPayload, BooksPayload, PortfolioPayload, PositionRow } from "@/lib/paperPortfolio";
@@ -1180,6 +1181,24 @@ describe("Portfolio per-ticker aggregate (2026-11-12 review bugs)", () => {
     openCard("Positions");
     expect(region("By idea").getByText("2")).toBeInTheDocument();
     expect(openCard("By idea").getAllByRole("button", { name: /^Slices of/ })).toHaveLength(2);
+  });
+
+  it("collapses ideas holding nothing into one closed-ideas row", async () => {
+    const trade = (idea: string, pnl: number) => ({ symbol: "XLE", idea, pnl, sector: "Energy", qty: 1, entry_price: 1, exit_price: 1,
+      entered_at: "2026-11-08T15:00:00Z", exited_at: "2026-11-10T20:00:00Z", return_pct: 0, held_days: 2 });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      state: "live", as_of: null, trades: [trade("Old A", -100), trade("Old B", -50)],
+    }), { status: 200 })));
+    page(<ByIdeaCard rows={[slice("GLD", "Gold")]} equity={100000} book="main"
+                     liveIdeas={[{ id: 1, title: "Old A", size_pct: 5 }, { id: 2, title: "Old B", size_pct: 5 }]} />);
+    openCard("By idea");
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText("Gold")).toBeInTheDocument();
+    expect(dialog.queryByText("Old A")).toBeNull();
+    const summary = await dialog.findByRole("button", { name: /Closed ideas · 2 · realized −\$150/ });
+    fireEvent.click(summary);
+    expect(dialog.getByText("Old A")).toBeInTheDocument();
+    expect(dialog.getByText("Old B")).toBeInTheDocument();
   });
 });
 
