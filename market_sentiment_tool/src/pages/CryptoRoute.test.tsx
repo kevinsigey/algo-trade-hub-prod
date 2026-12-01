@@ -48,6 +48,7 @@ function stubFetch() {
     const body = String(url).includes("/api/crypto/board") ? BOARD
       : String(url).includes("/api/crypto/sniper-verdict") ? VERDICT
       : String(url).includes("/api/onchain") ? { chains: [] }
+      : String(url).includes("/api/strategies/trials") ? { trials: [{ id: "weekend-fade", status: "recording", n: 3 }] }
       : {};
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
   }));
@@ -66,6 +67,13 @@ describe("crypto route", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: /^Crypto$/, level: 1 })).toBeInTheDocument());
     expect(screen.getByText("Our hourly models vs Kalshi")).toBeInTheDocument();
     expect(screen.queryByText(/18,602/)).toBeNull();
+  });
+
+  it("lists the weekend fade in the Tested card with its served status", async () => {
+    stubFetch();
+    await renderAt("/crypto");
+    expect(await screen.findByText("Weekend fade (SPY)")).toBeInTheDocument();
+    expect(await screen.findByText("Recording · 3/40")).toBeInTheDocument();
   });
 
   it("redirects /shadow to the research desk", async () => {

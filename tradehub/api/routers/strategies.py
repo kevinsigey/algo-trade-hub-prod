@@ -86,6 +86,22 @@ def _valuation(supa, row):
     row["note"] = f"{a['graded_verdicts']} verdicts graded"
 
 
+def _weekend_fade(_supa, row):
+    """From the daily snapshot (#640); no table. Stale past 4 days reads as no read."""
+    from tradehub import snapshots
+
+    snap = snapshots.read_snapshot("weekend_fade", max_age_seconds=4 * 86400)
+    if snap is None:
+        raise LookupError("no fresh weekend_fade snapshot")
+    p = snap["payload"]
+    spy = p["forward"]["spy"]
+    row["n"], row["status"] = spy["n"], p["state"]
+    row["score"], row["score_label"] = spy["mean_pct"], "mean % / trade"
+    ins = (p.get("in_sample") or {}).get("spy") or {}
+    row["note"] = (f"In-sample (not counted): {ins.get('n')} SPY trades, "
+                   f"{ins.get('mean_pct')}% each after cost")
+
+
 TRIALS = [
     ("oil-hourly-v7", "Hourly oil v7 (realised-vol spread)",
      "Does a 1-minute realised-vol spread forecast WTI hourly better than v4?", 300, "settled pairs", _oil_v7),
@@ -97,6 +113,8 @@ TRIALS = [
      "Do price-level alerts call the next 5 days' move?", 20, "graded triggers", _watcher),
     ("valuation-debates", "Valuation debates",
      "Do the debate verdicts beat their peers over 20–60 days?", 40, "passing verdicts", _valuation),
+    ("weekend-fade", "Weekend fade",
+     "Do SPY/QQQ run against BTC's weekend move after the open?", 40, "forward trades", _weekend_fade),
 ]
 
 
