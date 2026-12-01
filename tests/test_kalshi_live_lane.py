@@ -112,6 +112,8 @@ def _seams(monkeypatch):
     monkeypatch.setattr(kalshi_demo, "_settle_prod_fills",
                         lambda supa, tracked, now, summary: None)
     monkeypatch.setattr(lane, "_utcnow", lambda: NOW)
+    from tradehub import kalshi_prod_book  # no test reaches the network
+    monkeypatch.setattr(kalshi_prod_book, "read_market", lambda ticker: None)
 
 
 def seed_open(db, decisions):
@@ -1163,3 +1165,62 @@ def test_fell_shadow_splits_at_prereg_and_reads_the_recross_ask():
     # frozen before prereg, row written after: in-sample
     late = _fill(at.isoformat(), 0.6, 0.5, -0.5) | {"frozen_at": before}
     assert lane.fell_shadow([late])["in_sample"]["flagged"] == 1
+
+
+# -- market-confirms paper shadow ---------------------------------------------
+
+def _book(monkeypatch, yes_ask):
+    from tradehub import kalshi_prod_book
+    monkeypatch.setattr(kalshi_prod_book, "read_market", lambda ticker: {
+        "yes_ask_dollars": f"{yes_ask:.4f}", "yes_bid_dollars": f"{yes_ask - 0.02:.4f}",
+        "no_ask_dollars": f"{1.02 - yes_ask:.4f}", "no_bid_dollars": f"{1 - yes_ask:.4f}"})
+
+
+def _confirm_rows(db):
+    return [r for r in db.db.get(lane.PROD_FILLS, [])
+            if r["gate_version"] == lane.CONFIRM_VERSION]
+
+
+def test_confirm_shadow_records_while_paused_and_places_nothing(db, monkeypatch):
+    _book(monkeypatch, 0.45)  # ask rose 5c above the 40c frozen quote
+    seed_open(db, [decision(frozen_at=(NOW - timedelta(seconds=20)).isoformat())])
+    lane.set_trading(db, False, NOW)
+    portfolio = FakeLivePortfolio()
+    summary = lane.run_once(db, portfolio, NOW)
+    assert summary["halted"] == "paused_by_kevin"
+    assert portfolio.placed == []
+    [row] = _confirm_rows(db)
+    assert (row["status"], row["would_price"], row["contracts"]) == ("would_fill", 0.45, 1)
+    lane.run_once(db, portfolio, NOW)  # one record per decision
+    assert len(_confirm_rows(db)) == 1
+
+
+def test_confirm_shadow_flat_or_lower_ask_is_not_confirmed(db, monkeypatch):
+    _book(monkeypatch, 0.40)
+    seed_open(db, [decision(frozen_at=(NOW - timedelta(seconds=20)).isoformat())])
+    lane.run_once(db, FakeLivePortfolio(), NOW)
+    [row] = _confirm_rows(db)
+    assert row["status"] == "not_confirmed" and row["contracts"] is None
+
+
+def test_confirm_shadow_skips_stale_decisions(db, monkeypatch):
+    _book(monkeypatch, 0.45)
+    seed_open(db, [decision(frozen_at=(NOW - timedelta(seconds=61)).isoformat())])
+    lane.run_once(db, FakeLivePortfolio(), NOW)
+    assert _confirm_rows(db) == []
+
+
+def test_confirm_shadow_verdict_is_terminal(db):
+    def rows(pnls):
+        return [{"series": WTI, "gate_version": lane.CONFIRM_VERSION,
+                 "status": "would_fill", "pnl": p,
+                 "window_close": (NOW + timedelta(minutes=15 * i)).isoformat()}
+                for i, p in enumerate(pnls)]
+    assert lane.confirm_shadow(rows([0.05] * 149))["verdict"] == "recording"
+    won = lane.confirm_shadow(rows([0.05, -0.02] * 75))
+    assert (won["settled"], won["verdict"]) == (150, "propose")
+    # Later losses do not reopen a verdict read on the first 150.
+    assert lane.confirm_shadow(rows([0.05, -0.02] * 75 + [-0.5] * 50))["verdict"] == "propose"
+    assert lane.confirm_shadow(rows([-0.05] * 150))["verdict"] == "kill"
+    board = lane.build_scoreboard(db, NOW)
+    assert board["confirm_shadow"]["observed"] == 0

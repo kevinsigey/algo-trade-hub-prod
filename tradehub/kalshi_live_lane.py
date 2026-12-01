@@ -483,6 +483,88 @@ def _observe_prod_live(supa, d: dict, base_row: dict, contracts: int,
         summary["errors"].append(f"prod observe {base_row['target']}: {exc}")
 
 
+# -- market-confirms paper shadow (#619 follow-up, prereg 2026-12-01) ---------
+# Kevin's Nov 30 question: buy only when the live ask has RISEN above the
+# frozen quote (the market moved our way), at that ask. In-sample on 349
+# RAW oil decisions: +3.6c/contract on the 224 that rose, low95 -1.4c --
+# found after the fact, so forward paper only. Never places an order.
+CONFIRM_VERSION = "confirm-shadow-v1"
+CONFIRM_MAX_LAG = timedelta(seconds=60)    # in-sample read the ask ~30s-1min after freeze
+CONFIRM_VERDICT_AT = 150                   # settled confirmed trades
+
+
+def observe_confirm_shadow(supa, now: datetime, prod_keys: set | None,
+                           summary: dict) -> None:
+    """One read of the public production book per fresh RAW decision,
+    recorded once under CONFIRM_VERSION: a 1-contract would_fill at the
+    side's ask when it sits above the frozen quote, not_confirmed
+    otherwise. Runs every pass, halted or not (it places nothing); the
+    shared _settle_prod_fills settles the would_fill rows. Fail-soft."""
+    if prod_keys is None:
+        return
+    try:
+        decisions = raw_open_decisions(supa, now)
+    except Exception as exc:  # noqa: BLE001
+        summary["errors"].append(f"confirm decisions: {exc}")
+        return
+    for d in decisions:
+        key = (d["series"], d["target"], CONFIRM_VERSION)
+        if (key in prod_keys or _dt(d["close_time"]) <= now + CANCEL_BUFFER
+                or now - _dt(d["frozen_at"]) > CONFIRM_MAX_LAG):
+            continue
+        try:
+            market = kalshi_prod_book.read_market(d["ticker"])
+            cross = market and _live_cross_raw(
+                _ProdBook(market), d["ticker"], d["side"], d.get("model_prob"))
+            if not cross:
+                continue  # an unread book is no observation
+            ask = cross[0]
+            confirmed = ask > float(d["cost"]) + 1e-9
+            supa.table(PROD_FILLS).insert({
+                "series": d["series"], "target": d["target"],
+                "gate_version": CONFIRM_VERSION, "ticker": d["ticker"],
+                "side": d["side"], "model_prob": d.get("model_prob"),
+                "frozen_quote": d["cost"], "would_price": ask,
+                "contracts": 1 if confirmed else None,
+                "status": "would_fill" if confirmed else "not_confirmed",
+                "window_close": d["close_time"],
+            }).execute()
+            prod_keys.add(key)
+            summary["confirm_recorded"] = summary.get("confirm_recorded", 0) + 1
+        except Exception as exc:  # noqa: BLE001 -- observation never breaks the pass
+            summary["errors"].append(f"confirm observe {d['target']}: {exc}")
+
+
+def confirm_shadow(rows: list[dict]) -> dict:
+    """Scoreboard for the market-confirms shadow. The verdict reads the
+    first CONFIRM_VERDICT_AT settled trades by window close, so it is
+    terminal: low95 above 0 -> propose to Kevin, otherwise kill."""
+    mine = [r for r in rows if r.get("gate_version") == CONFIRM_VERSION]
+    fills = [r for r in mine if r["status"] == "would_fill"]
+    settled = sorted((r for r in fills if r.get("pnl") is not None),
+                     key=lambda r: _dt(r["window_close"]))
+
+    def stats(part: list[dict]) -> tuple[float | None, float | None]:
+        items = [((r["series"], _dt(r["window_close"]).astimezone(ET)
+                   .date().isoformat()), float(r["pnl"]) * 100.0) for r in part]
+        if not items:
+            return None, None
+        return (round(sum(v for _, v in items) / len(items), 2),
+                round(clustered_low95(items), 2))
+
+    net, low = stats(settled)
+    verdict = "recording"
+    if len(settled) >= CONFIRM_VERDICT_AT:
+        _, vlow = stats(settled[:CONFIRM_VERDICT_AT])
+        verdict = "propose" if vlow is not None and vlow > 0 else "kill"
+    return {"version": CONFIRM_VERSION, "observed": len(mine),
+            "confirmed": len(fills), "settled": len(settled),
+            "wins": sum(1 for r in settled if float(r["pnl"]) > 0),
+            "pnl_usd": round(sum(float(r["pnl"]) for r in settled), 2),
+            "net_per_contract_cents": net, "low95_cents": low,
+            "verdict_at": CONFIRM_VERDICT_AT, "verdict": verdict}
+
+
 # -- reconcile / settle ---------------------------------------------------------
 
 def _fill_price_of(fill: dict, side: str) -> float | None:
@@ -926,6 +1008,8 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         summary["errors"].append(f"prod keys: {exc}")
         prod_keys = None
+
+    observe_confirm_shadow(supa, now, prod_keys, summary)
 
     halt = state.get("halt") or {}
     if halt.get("halted"):
@@ -1407,4 +1491,10 @@ def build_scoreboard(supa, now: datetime) -> dict:
         board["fell_shadow"] = fell_shadow(rows)
     except Exception:  # noqa: BLE001
         board["fell_shadow"] = None
+    try:
+        board["confirm_shadow"] = confirm_shadow(_select(
+            supa, PROD_FILLS, {"gate_version": CONFIRM_VERSION},
+            order="created_at", desc=True, limit=5000))
+    except Exception:  # noqa: BLE001
+        board["confirm_shadow"] = None
     return board
