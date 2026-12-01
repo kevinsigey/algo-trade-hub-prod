@@ -92,21 +92,37 @@ def trade(session: date, prev: date, closes: dict[int, float],
     return row
 
 
-def summary(pnls: list[float]) -> dict[str, Any]:
-    """n, mean, SE, one-sided 95% lower bound and the frozen gate state."""
+def _stats(pnls: list[float]) -> tuple[float | None, float | None, float | None]:
     n = len(pnls)
     mean = sum(pnls) / n if n else None
     se = statistics.stdev(pnls) / math.sqrt(n) if n >= 2 else None
     lower = mean - Z_ONE_SIDED * se if se is not None else None
-    eligible = n >= VERDICT_AT and mean > 0 and lower > 0
-    if eligible:
-        state = "eligible"
-    elif n >= KILL_AT or (n >= VERDICT_AT and mean <= 0):
-        state = "killed"
-    else:
-        state = "recording"
+    return mean, se, lower
+
+
+def gate_state(pnls: list[float]) -> str:
+    """The frozen verdict, read only at fixed checkpoints over the
+    chronological record: the first 40 trades (eligible, or killed when
+    the mean is <= 0), else the first 60 (eligible or killed). Those
+    prefixes never change once recorded, so a verdict is terminal."""
+    for at in (VERDICT_AT, KILL_AT):
+        if len(pnls) < at:
+            return "recording"
+        mean, _se, lower = _stats(pnls[:at])
+        if mean > 0 and lower > 0:
+            return "eligible"
+        if at == VERDICT_AT and mean <= 0:
+            return "killed"
+    return "killed"
+
+
+def summary(pnls: list[float]) -> dict[str, Any]:
+    """n, mean, SE and one-sided 95% lower bound over the whole record,
+    plus the frozen gate state (gate_state)."""
+    mean, se, lower = _stats(pnls)
     r = lambda v: None if v is None else round(v, 4)  # noqa: E731
-    return {"n": n, "mean_pct": r(mean), "se_pct": r(se), "lower95_pct": r(lower), "state": state}
+    return {"n": len(pnls), "mean_pct": r(mean), "se_pct": r(se), "lower95_pct": r(lower),
+            "state": gate_state(pnls)}
 
 
 def record(rows: list[dict]) -> dict[str, Any]:

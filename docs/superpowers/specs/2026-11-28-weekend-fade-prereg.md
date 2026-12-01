@@ -25,7 +25,8 @@ orders, no migration, no table, no change to any book.
   on count.
 - **At 40 forward SPY trades:** eligible when the mean > 0 and
   mean − 1.645·SE > 0. Killed when not eligible at 60 trades, or at 40 if
-  the mean is ≤ 0. A kill is terminal.
+  the mean is ≤ 0. A kill is terminal: the verdict is read only on the
+  first 40 trades, then the first 60, so later trades never change it.
 - Eligible notifies only (a gate_switch alert, family `weekend`).
   Promotion to a paper-book rule is Kevin's call under its own amendment.
 

@@ -82,3 +82,12 @@ def test_served_trial_reads_the_snapshot(tmp_path, monkeypatch):
     strategies._weekend_fade(None, row)
     assert (row["n"], row["status"], row["score"]) == (2, "recording", 0.1)
     assert "90 SPY trades" in row["note"]
+
+
+def test_verdicts_are_terminal():
+    killed40 = [-0.1, 0.05] * 20
+    assert wf.summary(killed40 + [5.0] * 10)["state"] == "killed"  # later luck never revives it
+    killed60 = [1.0, -0.9] * 30
+    assert wf.summary(killed60 + [0.5] * 30)["state"] == "killed"
+    eligible = [0.1] * 39 + [0.2]
+    assert wf.summary(eligible + [-5.0] * 30)["state"] == "eligible"
