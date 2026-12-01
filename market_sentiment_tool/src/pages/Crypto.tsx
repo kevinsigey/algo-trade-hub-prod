@@ -179,14 +179,16 @@ const WEEKEND_FADE_DETAIL = "After a weekend or holiday, trade SPY open-to-close
 const TRIAL_RESULT: Record<string, string> = { recording: "Recording", eligible: "Eligible", killed: "No edge", no_read: "No read yet" };
 
 function TestedCard() {
-  const [fade, setFade] = useState<{ status: string; n: number | null } | null>(null);
+  // undefined: loading; null: the read failed or the trial is missing.
+  const [fade, setFade] = useState<{ status: string; n: number | null } | null | undefined>(undefined);
   useEffect(() => {
     getJson<{ trials?: { id: string; status: string; n: number | null }[] }>("/api/strategies/trials")
-      .then((d) => setFade(d.trials?.find((t) => t.id === "weekend-fade") ?? null)).catch(() => undefined);
+      .then((d) => setFade(d.trials?.find((t) => t.id === "weekend-fade") ?? null)).catch(() => setFade(null));
   }, []);
   const rows = [...TESTED, {
     test: "Weekend fade (SPY)",
-    result: fade ? `${TRIAL_RESULT[fade.status] ?? fade.status}${fade.n != null ? ` · ${fade.n}/40` : ""}` : "Recording",
+    result: fade === undefined ? "…" : fade === null ? "No read yet"
+      : `${TRIAL_RESULT[fade.status] ?? fade.status}${fade.n != null ? ` · ${fade.n}/40` : ""}`,
     detail: WEEKEND_FADE_DETAIL,
   }];
   return (

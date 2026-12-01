@@ -123,7 +123,7 @@ def strategies_trials(supabase=Depends(get_supabase)) -> dict:
     out = []
     for id_, name, tests, needed, unit, fill in TRIALS:
         row = _row(id_, name, tests, needed, unit)
-        if supabase is not None:
+        if supabase is not None or fill is _weekend_fade:  # file-backed: no DB needed
             try:
                 fill(supabase, row)
             except Exception:  # noqa: BLE001 -- one bad store never hides the others
