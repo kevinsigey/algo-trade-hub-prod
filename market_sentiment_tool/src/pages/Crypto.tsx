@@ -172,12 +172,28 @@ const TESTED: { test: string; result: string; detail: string }[] = [
     detail: "Our hourly models trail Kalshi in every volatility regime (BTC −1 to −4%, ETH −9 to −22% skill; live strikes only, a small sample)." },
 ];
 
+// Weekend fade (#640): in-sample figures from the Nov 28 study (not counted), status from the served trial.
+const WEEKEND_FADE_DETAIL = "After a weekend or holiday, trade SPY open-to-close against BTC's move while stocks "
+  + "were closed (|move| > 0.5%). In-sample, 2 years: 89 trades, +0.15% each before cost, 56% wins (t 2.0). "
+  + "Recording forward from Dec 1, 2026; verdict at 40 trades.";
+const TRIAL_RESULT: Record<string, string> = { recording: "Recording", eligible: "Eligible", killed: "No edge", no_read: "No read yet" };
+
 function TestedCard() {
+  const [fade, setFade] = useState<{ status: string; n: number | null } | null>(null);
+  useEffect(() => {
+    getJson<{ trials?: { id: string; status: string; n: number | null }[] }>("/api/strategies/trials")
+      .then((d) => setFade(d.trials?.find((t) => t.id === "weekend-fade") ?? null)).catch(() => undefined);
+  }, []);
+  const rows = [...TESTED, {
+    test: "Weekend fade (SPY)",
+    result: fade ? `${TRIAL_RESULT[fade.status] ?? fade.status}${fade.n != null ? ` · ${fade.n}/40` : ""}` : "Recording",
+    detail: WEEKEND_FADE_DETAIL,
+  }];
   return (
-    <Panel title="Tested: no edge" meta={<span className="text-[11px] text-slate-500">Nov 28</span>}
+    <Panel title="Tested" meta={<span className="text-[11px] text-slate-500">Nov 28</span>}
            full={(
              <ul className="space-y-3 text-sm">
-               {TESTED.map((t) => (
+               {rows.map((t) => (
                  <li key={t.test}>
                    <div className="font-semibold text-white">{t.test} — <span className="text-slate-300">{t.result}</span></div>
                    <p className="mt-0.5 text-slate-400">{t.detail}</p>
@@ -186,7 +202,7 @@ function TestedCard() {
              </ul>
            )} fullTitle="What was tested, and what came back">
       <ul className="divide-y divide-slate-800/70 text-sm">
-        {TESTED.map((t) => (
+        {rows.map((t) => (
           <li key={t.test} title={t.detail} className="flex cursor-help items-baseline justify-between gap-2 py-1">
             <span className="min-w-0 truncate text-slate-200">{t.test}</span>
             <span className="shrink-0 text-xs text-slate-400">{t.result}</span>
