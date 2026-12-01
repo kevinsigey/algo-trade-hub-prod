@@ -1224,3 +1224,27 @@ def test_confirm_shadow_verdict_is_terminal(db):
     assert lane.confirm_shadow(rows([-0.05] * 150))["verdict"] == "kill"
     board = lane.build_scoreboard(db, NOW)
     assert board["confirm_shadow"]["observed"] == 0
+
+
+def test_confirm_shadow_single_day_keeps_counts():
+    row = {"series": WTI, "gate_version": lane.CONFIRM_VERSION, "status": "would_fill",
+           "pnl": 0.05, "window_close": NOW.isoformat()}
+    out = lane.confirm_shadow([row])
+    assert (out["settled"], out["net_per_contract_cents"], out["low95_cents"]) == (1, 5.0, None)
+
+
+def test_confirm_shadow_verdict_waits_for_the_first_150_to_settle():
+    rows = [{"series": WTI, "gate_version": lane.CONFIRM_VERSION, "status": "would_fill",
+             "pnl": 0.05 if i else None,  # the earliest window hasn't settled yet
+             "window_close": (NOW + timedelta(minutes=15 * i)).isoformat()} for i in range(160)]
+    assert lane.confirm_shadow(rows)["verdict"] == "recording"
+    rows[0]["pnl"] = 0.05
+    assert lane.confirm_shadow(rows)["verdict"] in ("propose", "kill")
+
+
+def test_confirm_shadow_skips_a_read_that_lands_past_60s(db, monkeypatch):
+    _book(monkeypatch, 0.45)
+    seed_open(db, [decision(frozen_at=(NOW - timedelta(seconds=55)).isoformat())])
+    monkeypatch.setattr(lane, "_utcnow", lambda: NOW + timedelta(seconds=10))
+    lane.run_once(db, FakeLivePortfolio(), NOW)
+    assert _confirm_rows(db) == []

@@ -192,13 +192,17 @@ def _select(supa, table: str, filters: dict, order: str | None = None,
     return query.limit(limit).execute().data or []
 
 
-def _select_all(supa, table: str, page: int = 1000) -> list[dict]:
+def _select_all(supa, table: str, page: int = 1000,
+                filters: dict | None = None) -> list[dict]:
     """Every row, newest id first, keyset-paged on id (a capped read
     would drop the oldest rows from totals and gate counts; an offset
     page would repeat or skip a row inserted between pages)."""
     out: list[dict] = []
     while True:
-        query = supa.table(table).select("*").order("id", desc=True)
+        query = supa.table(table).select("*")
+        for col, val in (filters or {}).items():
+            query = query.eq(col, val)
+        query = query.order("id", desc=True)
         if out:
             query = query.lt("id", out[-1]["id"])
         got = query.limit(page).execute().data or []
@@ -514,6 +518,8 @@ def observe_confirm_shadow(supa, now: datetime, prod_keys: set | None,
             continue
         try:
             market = kalshi_prod_book.read_market(d["ticker"])
+            if _utcnow() - _dt(d["frozen_at"]) > CONFIRM_MAX_LAG:
+                continue  # the read itself landed past the prereg's 60s
             cross = market and _live_cross_raw(
                 _ProdBook(market), d["ticker"], d["side"], d.get("model_prob"))
             if not cross:
@@ -536,27 +542,30 @@ def observe_confirm_shadow(supa, now: datetime, prod_keys: set | None,
 
 
 def confirm_shadow(rows: list[dict]) -> dict:
-    """Scoreboard for the market-confirms shadow. The verdict reads the
-    first CONFIRM_VERDICT_AT settled trades by window close, so it is
-    terminal: low95 above 0 -> propose to Kevin, otherwise kill."""
+    """Scoreboard for the market-confirms shadow. The verdict set is the
+    first CONFIRM_VERDICT_AT confirmed trades by window close, read only
+    once every one of them has settled, so a late-settling early window
+    can't reshuffle it: terminal. low95 above 0 -> propose, else kill."""
     mine = [r for r in rows if r.get("gate_version") == CONFIRM_VERSION]
-    fills = [r for r in mine if r["status"] == "would_fill"]
-    settled = sorted((r for r in fills if r.get("pnl") is not None),
-                     key=lambda r: _dt(r["window_close"]))
+    fills = sorted((r for r in mine if r["status"] == "would_fill"),
+                   key=lambda r: _dt(r["window_close"]))
+    settled = [r for r in fills if r.get("pnl") is not None]
 
     def stats(part: list[dict]) -> tuple[float | None, float | None]:
         items = [((r["series"], _dt(r["window_close"]).astimezone(ET)
                    .date().isoformat()), float(r["pnl"]) * 100.0) for r in part]
         if not items:
             return None, None
-        return (round(sum(v for _, v in items) / len(items), 2),
-                round(clustered_low95(items), 2))
+        return sum(v for _, v in items) / len(items), clustered_low95(items)
 
     net, low = stats(settled)
+    first = fills[:CONFIRM_VERDICT_AT]
     verdict = "recording"
-    if len(settled) >= CONFIRM_VERDICT_AT:
-        _, vlow = stats(settled[:CONFIRM_VERDICT_AT])
+    if len(first) == CONFIRM_VERDICT_AT and all(r.get("pnl") is not None for r in first):
+        _, vlow = stats(first)  # unrounded: a hair above 0 still passes
         verdict = "propose" if vlow is not None and vlow > 0 else "kill"
+    net = None if net is None else round(net, 2)
+    low = None if low is None else round(low, 2)
     return {"version": CONFIRM_VERSION, "observed": len(mine),
             "confirmed": len(fills), "settled": len(settled),
             "wins": sum(1 for r in settled if float(r["pnl"]) > 0),
@@ -1492,9 +1501,8 @@ def build_scoreboard(supa, now: datetime) -> dict:
     except Exception:  # noqa: BLE001
         board["fell_shadow"] = None
     try:
-        board["confirm_shadow"] = confirm_shadow(_select(
-            supa, PROD_FILLS, {"gate_version": CONFIRM_VERSION},
-            order="created_at", desc=True, limit=5000))
+        board["confirm_shadow"] = confirm_shadow(_select_all(
+            supa, PROD_FILLS, filters={"gate_version": CONFIRM_VERSION}))
     except Exception:  # noqa: BLE001
         board["confirm_shadow"] = None
     return board
