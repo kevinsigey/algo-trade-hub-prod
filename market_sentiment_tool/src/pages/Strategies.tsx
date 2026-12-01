@@ -490,6 +490,7 @@ const TRIAL_TESTS: Record<string, string> = {
   "v4-late-window-shadow": "Entering at minutes 11–13 instead of minute 5",
   "v4-per-commodity-shadow": "Each market at its own best minute and bar",
   "v4-side50-shadow": "Oil buys only on sides the model gives 50%+",
+  "v7-side50-late-shadow": "side50 oil, bought a minute late at the real ask",
   "v4-spread3-shadow": "Oil buys only when the quote is 3¢+ wide",
   "oil-trend-agree-v1": "Oil trades only when they agree with the last 15-minute move",
   "oil-big-gap-v1": "Oil buys only when the model's gap is 15+ points",
