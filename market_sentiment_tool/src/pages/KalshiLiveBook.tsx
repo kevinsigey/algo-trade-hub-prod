@@ -66,6 +66,7 @@ export function LivePilotCard({ pilot }: { pilot: KalshiLivePilot | KalshiLivePi
         {stat("Edge gate (150 settled)", `${gate.edge.state} · ${gate.edge.settled}/${gate.edge.bar}${gate.edge.stage3_unlocked ? " · stage 3 unlocked" : ""}`)}
       </dl>
       {pilot.fell_shadow && <FellShadowLine shadow={pilot.fell_shadow} />}
+      {pilot.confirm_shadow && <ConfirmShadowLine shadow={pilot.confirm_shadow} />}
     </div>
   );
 }
@@ -78,6 +79,17 @@ function FellShadowLine({ shadow }: { shadow: NonNullable<KalshiLivePilot["fell_
     <p className="mt-3 text-xs text-slate-400">
       Skip-if-price-fell shadow ({Math.round(shadow.threshold * 100)}¢): {part(shadow.forward)}
       <span className="text-slate-500"> · before prereg (not counted): {part(shadow.in_sample)}</span>
+    </p>
+  );
+}
+
+/** One line for the market-confirms paper shadow: buys only when the live ask rose above the frozen quote. */
+function ConfirmShadowLine({ shadow }: { shadow: NonNullable<KalshiLivePilot["confirm_shadow"]> }) {
+  const c = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(1)}¢`);
+  return (
+    <p className="mt-1 text-xs text-slate-400">
+      Market-confirms shadow (paper): {shadow.confirmed} of {shadow.observed} decisions confirmed · {shadow.settled}/{shadow.verdict_at} settled
+      {" "}· net {c(shadow.net_per_contract_cents)}/contract (low95 {c(shadow.low95_cents)}) · {shadow.verdict}
     </p>
   );
 }
