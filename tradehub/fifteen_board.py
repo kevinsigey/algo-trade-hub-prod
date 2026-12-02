@@ -123,6 +123,7 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
             "progress": {"n": n, "needed": needed, "legs": legs},
             "too_few": n < TOO_FEW,
             "_stats": edge_stats.cluster_stats(items) if n else None,
+            "_trades": {(t["target"], t.get("side")) for t in ordered},
             "account": replay_account(ordered)}
 
 
@@ -196,10 +197,12 @@ def attach_edges(cards: list[dict]) -> None:
         scored = [m for card in cards if bool(card.get("pooled")) == pooled
                   for m in card["models"] if m.get("_stats") and not m["too_few"]]
         shrunk = edge_stats.shrink([(st[1], st[2] ** 0.5 / st[0])
-                                    for st in (m["_stats"] for m in scored)])
+                                    for st in (m["_stats"] for m in scored)],
+                                   edge_stats.vote_weights([m["_trades"] for m in scored]))
         by_id.update({id(m): s for m, s in zip(scored, shrunk)})
     for m in (m for card in cards for m in card["models"]):
         st = m.pop("_stats", None)
+        m.pop("_trades", None)  # a set: must not reach the JSON response
         block = edge_stats.edge_block(st, 1 if m["version"] == "live" else family)
         if block is not None and id(m) in by_id:
             post, p_pos = by_id[id(m)]

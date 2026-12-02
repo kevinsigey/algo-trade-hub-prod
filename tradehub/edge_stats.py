@@ -82,20 +82,32 @@ def verdict(lo: float, hi: float) -> str:
     return "inconclusive"
 
 
-def shrink(estimates: list[tuple[float, float]]) -> list[tuple[float, float]]:
+def vote_weights(trade_sets: list[set]) -> list[float]:
+    """One vote per distinct set of trades, shared by the shadows that take
+    them: 1 / (sum of Jaccard overlaps with every shadow, itself included).
+    Exact copies split one vote; disjoint shadows keep one each."""
+    return [1 / (sum(len(a & b) / len(a | b) for b in trade_sets if a | b) or 1)
+            for a in trade_sets]
+
+
+def shrink(estimates: list[tuple[float, float]],
+           weights: list[float] | None = None) -> list[tuple[float, float]]:
     """Normal-normal empirical Bayes over (mean, se) pairs: returns
-    (shrunk mean, P(edge > 0)) for each, in order."""
+    (shrunk mean, P(edge > 0)) for each, in order. `weights` (vote_weights)
+    set each shadow's say in the group mean and spread."""
     if not estimates:
         return []
-    raw_mu = sum(m for m, _se in estimates) / len(estimates)
-    spread = (sum((m - raw_mu) ** 2 for m, _se in estimates) / max(len(estimates) - 1, 1)
-              - sum(se ** 2 for _m, se in estimates) / len(estimates))
+    w = weights or [1.0] * len(estimates)
+    total = sum(w)
+    raw_mu = sum(wi * m for wi, (m, _se) in zip(w, estimates)) / total
+    spread = (sum(wi * (m - raw_mu) ** 2 for wi, (m, _se) in zip(w, estimates)) / max(total - 1, 1)
+              - sum(wi * se ** 2 for wi, (_m, se) in zip(w, estimates)) / total)
     tau2 = max(TAU_FLOOR ** 2, spread)
-    u = [1 / (tau2 + se ** 2) for _m, se in estimates]
+    u = [wi / (tau2 + se ** 2) for wi, (_m, se) in zip(w, estimates)]
     mu = sum(ui * m for ui, (m, _se) in zip(u, estimates)) / sum(u)
-    # The group mean is itself uncertain. Shadows are mostly filters on the same
-    # trades, so averaging them is not independent evidence: take its variance
-    # as if their errors were fully correlated (a copy then adds no certainty).
+    # The group mean is itself uncertain, and shadows that share only some
+    # trades are still correlated: take its variance as if their errors were
+    # fully correlated, so averaging them adds no certainty.
     # ponytail: an upper bound; use the trade-level covariance if it's too timid.
     var_mu = (sum(ui * math.sqrt(tau2 + se ** 2)
                   for ui, (_m, se) in zip(u, estimates)) / sum(u)) ** 2

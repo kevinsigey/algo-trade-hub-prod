@@ -202,9 +202,36 @@ def test_no_band_before_min_days():
     assert edge_stats.cluster_stats(enough) is not None
 
 
-def test_copies_of_a_shadow_add_no_certainty():
-    from tradehub import edge_stats
-    alone = edge_stats.shrink([(0.06, 0.03)])[0]
-    copied = edge_stats.shrink([(0.06, 0.03)] * 9)[0]
-    assert copied == pytest.approx(alone)
+def test_copies_of_a_shadow_change_nothing():
+    from tradehub.edge_stats import shrink, vote_weights
+    good, bad, other = (0.06, 0.03), (-0.06, 0.03), (0.01, 0.05)
+    a, b, c = {1, 2, 3}, {4, 5}, {6, 7}
+    plain = shrink([good, bad, other], vote_weights([a, b, c]))
+    copied = shrink([good] * 9 + [bad, other], vote_weights([a] * 9 + [b, c]))
+    for before, after in ((plain[0], copied[0]), (plain[1], copied[9]), (plain[2], copied[10])):
+        assert after == pytest.approx(before)
+    alone = shrink([good])[0]
     assert alone[1] == pytest.approx(0.977, abs=0.001)  # the plain z=2 read
+    # Half-overlapping shadows share part of a vote.
+    assert vote_weights([{1, 2}, {2, 3}]) == pytest.approx([0.75, 0.75])
+
+
+def test_a_copied_model_does_not_move_the_board():
+    from datetime import datetime, timedelta, timezone
+    from tradehub.fifteen_board import attach_edges
+
+    def row(version, pnls, tag):
+        t0 = datetime(2026, 11, 2, 15, tzinfo=timezone.utc)
+        return model_row(version, version, "KXWTI15M",
+                         [{"target": f"{tag}{i}", "side": "yes", "cost": 0.5, "pnl": p,
+                           "frozen_at": (t0 + timedelta(days=i % 10, minutes=i)).isoformat()}
+                          for i, p in enumerate(pnls)], {}, fill_short=0, needed=100)
+
+    def weak_chance(copies):
+        models = [row("weak", [0.4, -0.45] * 40, "w")]
+        models += [row(f"strong{i}", [0.5, -0.3] * 40, "s") for i in range(copies)]
+        attach_edges([{"series": "KXWTI15M", "commodity": "WTI", "models": models}])
+        assert all("_trades" not in m for m in models)
+        return models[0]["edge"]["p_edge"]
+
+    assert weak_chance(8) == pytest.approx(weak_chance(1), abs=0.001)
