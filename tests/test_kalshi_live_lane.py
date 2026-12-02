@@ -1239,7 +1239,7 @@ def test_confirm_shadow_verdict_waits_for_the_first_150_to_settle():
              "window_close": (NOW + timedelta(minutes=15 * i)).isoformat()} for i in range(160)]
     assert lane.confirm_shadow(rows)["verdict"] == "recording"
     rows[0]["pnl"] = 0.05
-    assert lane.confirm_shadow(rows)["verdict"] in ("propose", "kill")
+    assert lane.confirm_shadow(rows)["verdict"] == "propose"
 
 
 def test_confirm_shadow_skips_a_read_that_lands_past_60s(db, monkeypatch):
