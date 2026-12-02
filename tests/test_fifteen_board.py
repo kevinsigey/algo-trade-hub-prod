@@ -7,6 +7,8 @@ model's trades, the paired deltas against the live rule, the progress
 legs, and the board's sorting (best first, under-10-trades models last).
 """
 
+import pytest
+
 from tradehub.fifteen_board import model_row, replay_account, sort_board
 
 
@@ -135,7 +137,7 @@ def test_edges_rank_by_chance_of_real_edge_and_widen_for_the_family():
     # Same data, wider band for the shadow picked from a family of two.
     assert steady["edge"]["band_lo"] < live["edge"]["band_lo"]
     assert lucky["net_cents"] > steady["net_cents"]          # +5c raw beats +2c raw...
-    assert steady["edge"]["p_edge"] > lucky["edge"]["p_edge"]  # ...but not on the real-edge chance
+    assert steady["edge"]["p_edge"] > lucky["edge"]["p_edge"]  # ...but not on the paper-edge chance
     out = sort_board(cards)[0]["models"]
     assert [m["version"] for m in out][:2] in (["steady", "live"], ["live", "steady"])
     assert edge_stats.verdict(0.03, 0.10) == "promote"
@@ -198,3 +200,11 @@ def test_no_band_before_min_days():
     assert edge_stats.cluster_stats(few) is None
     enough = few + [(99, 0.1)]
     assert edge_stats.cluster_stats(enough) is not None
+
+
+def test_copies_of_a_shadow_add_no_certainty():
+    from tradehub import edge_stats
+    alone = edge_stats.shrink([(0.06, 0.03)])[0]
+    copied = edge_stats.shrink([(0.06, 0.03)] * 9)[0]
+    assert copied == pytest.approx(alone)
+    assert alone[1] == pytest.approx(0.977, abs=0.001)  # the plain z=2 read

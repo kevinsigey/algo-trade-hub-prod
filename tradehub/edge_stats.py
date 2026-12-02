@@ -18,7 +18,9 @@ many shadows looks good by luck. Three fixes, display only:
    shadows on the board), so a lucky winner of many can't promote.
 3. Empirical-Bayes shrinkage across the family (Efron-Morris): each
    shadow's mean pulled toward the group by its noise, giving a
-   shrunk edge and P(edge > 0) to rank by.
+   shrunk edge and P(edge > 0) to rank by. Overlapping shadows count as
+   one piece of evidence, not many. It is at paper prices and not
+   corrected for picking the best row: the band is the verdict.
 
 Verdict: promote when the band's low end clears MIN_EDGE, drop when its
 high end is under MIN_EDGE (it can't be worth trading), else
@@ -91,7 +93,12 @@ def shrink(estimates: list[tuple[float, float]]) -> list[tuple[float, float]]:
     tau2 = max(TAU_FLOOR ** 2, spread)
     u = [1 / (tau2 + se ** 2) for _m, se in estimates]
     mu = sum(ui * m for ui, (m, _se) in zip(u, estimates)) / sum(u)
-    var_mu = 1 / sum(u)  # the group mean is itself uncertain
+    # The group mean is itself uncertain. Shadows are mostly filters on the same
+    # trades, so averaging them is not independent evidence: take its variance
+    # as if their errors were fully correlated (a copy then adds no certainty).
+    # ponytail: an upper bound; use the trade-level covariance if it's too timid.
+    var_mu = (sum(ui * math.sqrt(tau2 + se ** 2)
+                  for ui, (_m, se) in zip(u, estimates)) / sum(u)) ** 2
     out = []
     for m, se in estimates:
         k = tau2 / (tau2 + se ** 2)

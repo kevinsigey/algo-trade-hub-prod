@@ -300,12 +300,12 @@ const VERDICT_TONE: Record<string, string> = {
   inconclusive: "border-slate-700 text-slate-400",
 };
 
-/** The real-edge read (research report, Dec 1): the chance the edge is above zero after
+/** The paper-edge read (research report, Dec 1): the chance the edge is above zero after
  * shrinking toward the other models, and a band that stays honest under daily checking. */
 function EdgeLine({ e }: { e: NonNullable<BoardModel["edge"]> }) {
   return (
     <div className="mt-1 flex flex-wrap items-baseline gap-x-3 text-xs tabular-nums text-slate-400">
-      {e.p_edge != null && <span className="text-slate-200">real-edge chance {Math.round(e.p_edge * 100)}%</span>}
+      {e.p_edge != null && <span className="text-slate-200">paper-edge chance {Math.round(e.p_edge * 100)}%</span>}
       {e.shrunk_cents != null && <span>shrunk {signed(e.shrunk_cents)}¢</span>}
       <span>band {signed(e.band_lo)}…{signed(e.band_hi)}¢{e.family > 1 ? ` (×${e.family} models)` : ""}</span>
       <span className={`rounded border px-1 ${VERDICT_TONE[e.verdict] ?? VERDICT_TONE.inconclusive}`}>{e.verdict}</span>
@@ -334,8 +334,9 @@ function FifteenBoard({ board }: { board: NonNullable<FifteenPayload["board"]> }
   return (
     <div className="space-y-4">
       <p className="text-xs text-slate-400">
-        Every model scored on each market, ranked by its real-edge chance (its net shrunk toward the
-        other models' by how noisy it is); models under 10 trades sit last. The band is approximate (it
+        Every model scored on each market, ranked by its paper-edge chance (its net shrunk toward the
+        other models' by how noisy it is). That chance assumes paper prices and only ranks; the verdict comes
+        from the band. Models under 10 trades sit last. The band is approximate (it
         allows for checking daily but can be too narrow with only a few days) and is widened for the number of models; it promotes only above +2¢ and drops below it. The simulated account starts at $20 and stakes 10% of its balance a trade, capped at
         the depth on offer where the tape measured it; it stops when it cannot buy one contract.
         Fees on multi-contract trades are approximate. The board's paired check is display-only —
