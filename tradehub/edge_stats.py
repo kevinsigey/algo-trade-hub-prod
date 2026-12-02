@@ -18,7 +18,9 @@ many shadows looks good by luck. Three fixes, display only:
    shadows on the board), so a lucky winner of many can't promote.
 3. Empirical-Bayes shrinkage across the family (Efron-Morris): each
    shadow's mean pulled toward the group by its noise, giving a
-   shrunk edge and P(edge > 0) to rank by.
+   shrunk edge and P(edge > 0) to rank by. Overlapping shadows count as
+   one piece of evidence, not many. It is at paper prices and not
+   corrected for picking the best row: the band is the verdict.
 
 Verdict: promote when the band's low end clears MIN_EDGE, drop when its
 high end is under MIN_EDGE (it can't be worth trading), else
@@ -28,7 +30,7 @@ inconclusive. Units are dollars per contract.
 from __future__ import annotations
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any, Hashable
 
 ALPHA = 0.05
@@ -80,18 +82,39 @@ def verdict(lo: float, hi: float) -> str:
     return "inconclusive"
 
 
-def shrink(estimates: list[tuple[float, float]]) -> list[tuple[float, float]]:
+def vote_weights(trade_sets: list[set]) -> list[float]:
+    """Each distinct set of trades gets 1 / (sum of its Jaccard overlaps with
+    the distinct sets, itself included), split evenly among the shadows that
+    share it exactly, so a copy changes nothing for any shadow.
+    ponytail: near-copies (a trade or two apart) still count as distinct, so
+    they dilute a partly overlapping shadow a little; cluster them if it matters."""
+    copies = Counter(frozenset(s) for s in trade_sets)
+    vote = {a: 1 / (sum(len(a & b) / len(a | b) for b in copies if a | b) or 1) / c
+            for a, c in copies.items()}
+    return [vote[frozenset(s)] for s in trade_sets]
+
+
+def shrink(estimates: list[tuple[float, float]],
+           weights: list[float] | None = None) -> list[tuple[float, float]]:
     """Normal-normal empirical Bayes over (mean, se) pairs: returns
-    (shrunk mean, P(edge > 0)) for each, in order."""
+    (shrunk mean, P(edge > 0)) for each, in order. `weights` (vote_weights)
+    set each shadow's say in the group mean and spread."""
     if not estimates:
         return []
-    raw_mu = sum(m for m, _se in estimates) / len(estimates)
-    spread = (sum((m - raw_mu) ** 2 for m, _se in estimates) / max(len(estimates) - 1, 1)
-              - sum(se ** 2 for _m, se in estimates) / len(estimates))
+    w = weights or [1.0] * len(estimates)
+    total = sum(w)
+    raw_mu = sum(wi * m for wi, (m, _se) in zip(w, estimates)) / total
+    spread = (sum(wi * (m - raw_mu) ** 2 for wi, (m, _se) in zip(w, estimates)) / max(total - 1, 1)
+              - sum(wi * se ** 2 for wi, (_m, se) in zip(w, estimates)) / total)
     tau2 = max(TAU_FLOOR ** 2, spread)
-    u = [1 / (tau2 + se ** 2) for _m, se in estimates]
+    u = [wi / (tau2 + se ** 2) for wi, (_m, se) in zip(w, estimates)]
     mu = sum(ui * m for ui, (m, _se) in zip(u, estimates)) / sum(u)
-    var_mu = 1 / sum(u)  # the group mean is itself uncertain
+    # The group mean is itself uncertain, and shadows that share only some
+    # trades are still correlated: take its variance as if their errors were
+    # fully correlated, so averaging them adds no certainty.
+    # ponytail: an upper bound; use the trade-level covariance if it's too timid.
+    var_mu = (sum(ui * math.sqrt(tau2 + se ** 2)
+                  for ui, (_m, se) in zip(u, estimates)) / sum(u)) ** 2
     out = []
     for m, se in estimates:
         k = tau2 / (tau2 + se ** 2)

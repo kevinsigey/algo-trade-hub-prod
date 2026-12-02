@@ -242,7 +242,7 @@ describe("Strategies", () => {
     expect(within(nat).getByText(/\$26\.31/)).toBeInTheDocument();
     expect(within(nat).getByText("too few trades")).toBeInTheDocument();
     expect(within(nat).getByText(/fill-short 1/)).toBeInTheDocument();
-    expect(within(nat).getByText("real-edge chance 81%")).toBeInTheDocument();
+    expect(within(nat).getByText("paper-edge chance 81%")).toBeInTheDocument();
     expect(within(nat).getByText(/^shrunk \+3\.1/)).toBeInTheDocument();
     expect(within(nat).getByText("inconclusive")).toBeInTheDocument();
     expect(within(nat).getByText(/Dropped · 1/)).toBeInTheDocument();
