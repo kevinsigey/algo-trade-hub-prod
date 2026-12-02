@@ -335,8 +335,8 @@ function FifteenBoard({ board }: { board: NonNullable<FifteenPayload["board"]> }
     <div className="space-y-4">
       <p className="text-xs text-slate-400">
         Every model scored on each market, ranked by its real-edge chance (its net shrunk toward the
-        other models' by how noisy it is); models under 10 trades sit last. The band holds however often
-        you check and is widened for the number of models; it promotes only above +2¢ and drops below it. The simulated account starts at $20 and stakes 10% of its balance a trade, capped at
+        other models' by how noisy it is); models under 10 trades sit last. The band is approximate (it
+        allows for checking daily but can be too narrow with only a few days) and is widened for the number of models; it promotes only above +2¢ and drops below it. The simulated account starts at $20 and stakes 10% of its balance a trade, capped at
         the depth on offer where the tape measured it; it stops when it cannot buy one contract.
         Fees on multi-contract trades are approximate. The board's paired check is display-only —
         the promotion leg pairs on the offset-5 row.

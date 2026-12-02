@@ -5,13 +5,15 @@ Per-contract P&L has SD ~47c, so a fixed 150-trade check can't tell
 +3c from zero, the board is looked at daily (peeking), and the best of
 many shadows looks good by luck. Three fixes, display only:
 
-1. An anytime-valid confidence band (normal-mixture boundary, Howard et
+1. An (approximately) anytime-valid confidence band (normal-mixture boundary, Howard et
    al. 2021) on the per-contract mean, with the same day-clustered
    variance as clustered_low95, so same-day trades don't count as
    independent and looking every day doesn't inflate false passes.
-   ponytail: the variance is plugged in from the data (an asymptotic
-   confidence sequence, Waudby-Smith et al. 2024); a betting CS is
-   exact for bounded payoffs if this ever needs to be strict.
+   APPROXIMATE: the variance is plugged in from the data (an asymptotic
+   confidence sequence, Waudby-Smith et al. 2024), so with few days it
+   can be too narrow (e.g. two days of one correlated outcome each).
+   ponytail: a betting CS over day totals is exact for bounded payoffs
+   if this ever gates money.
 2. The band is widened for the family (Bonferroni: alpha / number of
    shadows on the board), so a lucky winner of many can't promote.
 3. Empirical-Bayes shrinkage across the family (Efron-Morris): each
@@ -33,19 +35,20 @@ ALPHA = 0.05
 MIN_EDGE = 0.02          # the smallest edge worth trading, $/contract
 PLAN_SD = 0.47           # per-contract SD the band is tuned for
 PLAN_N = 500             # trades at which the band is tightest
+MIN_DAYS = 5             # no band before this many days: a plug-in variance from 2-4 days is too unreliable
 TAU_FLOOR = 0.015        # prior spread floor (report: test 0.5/1.5/3c), so look-alike shadows don't all collapse to one mean
 
 
 def cluster_stats(items: list[tuple[Hashable, float]]) -> tuple[int, float, float] | None:
     """(n, mean, V) with V the cluster-robust variance of the SUM over
     k clusters (clustered_low95's estimator before it divides by n).
-    None under 2 clusters."""
+    None under MIN_DAYS clusters."""
     totals: dict[Hashable, list[float]] = defaultdict(lambda: [0.0, 0])
     for key, x in items:
         totals[key][0] += x
         totals[key][1] += 1
     k, n = len(totals), len(items)
-    if k < 2:
+    if k < MIN_DAYS:
         return None
     mean = sum(x for _k, x in items) / n
     v = k / (k - 1) * sum((t - mean * c) ** 2 for t, c in totals.values())
@@ -62,7 +65,7 @@ def _rho(alpha: float) -> float:
 
 
 def band(n: int, mean: float, v: float, alpha: float = ALPHA) -> tuple[float, float]:
-    """Two-sided anytime-valid band on the per-contract mean:
+    """Two-sided, approximately anytime-valid band on the per-contract mean:
     |S_n - n*mu| <= sqrt((V+rho) * log((V+rho) / (rho*alpha^2)))."""
     rho = _rho(alpha)
     half = math.sqrt((v + rho) * math.log((v + rho) / (rho * alpha ** 2))) / n
@@ -94,7 +97,9 @@ def shrink(estimates: list[tuple[float, float]]) -> list[tuple[float, float]]:
         k = tau2 / (tau2 + se ** 2)
         post = mu + k * (m - mu)
         sd = math.sqrt(k * se ** 2 + (1 - k) ** 2 * var_mu)
-        out.append((post, 0.5 * (1 + math.erf(post / (sd * math.sqrt(2))))))
+        p = (0.5 * (1 + math.erf(post / (sd * math.sqrt(2)))) if sd > 0
+             else 1.0 if post > 0 else 0.0 if post < 0 else 0.5)
+        out.append((post, p))
     return out
 
 

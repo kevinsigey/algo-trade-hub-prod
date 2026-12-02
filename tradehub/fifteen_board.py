@@ -2,7 +2,7 @@
 the fifteen-minute family grouped by commodity, every model scored on a
 commodity ranked on one wide card, with a simulated account under each
 model. Since 2026-12-01 models rank by P(edge > 0) after family
-shrinkage, with an anytime-valid band and verdict (edge_stats). Display only -- built from the per-contract records already kept
+shrinkage, with an approximate anytime band and verdict (edge_stats). Display only -- built from the per-contract records already kept
 (the journal-recomputed live record, the shadows' decision tables, the
 offset grid the candidates score from). No new trading, no writes.
 
@@ -132,7 +132,7 @@ ACCURACY_MINUTE = 5  # the live gate's minute
 def window_accuracy(rows: list[dict], minute: int = ACCURACY_MINUTE) -> dict[str, Any] | None:
     """Model vs Kalshi on EVERY settled window, not just the traded ones
     (~96 a day against ~10 trades): Brier score of the model's prob_up
-    and of the market's mid at `minute`, and an anytime-valid band on
+    and of the market's mid at `minute`, and an approximate anytime band on
     the per-window difference (model minus market; below 0 = the model
     is more accurate), same-day windows clustered. Says whether the
     probability itself beats the market, apart from execution."""
@@ -184,7 +184,7 @@ def pooled_oil(pool: dict[str, dict[str, tuple]]) -> dict[str, Any]:
 
 
 def attach_edges(cards: list[dict]) -> None:
-    """In place: each model's anytime-valid band and verdict, widened for
+    """In place: each model's approximate anytime band and verdict, widened for
     the number of shadows on the per-market cards (the live rule is not a
     pick from the family, so it keeps the plain alpha; the pooled oil card
     adds no new models, so it doesn't grow the family), plus the family-shrunk

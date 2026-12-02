@@ -184,3 +184,17 @@ def test_window_accuracy_scores_every_window_against_the_market_mid():
     assert acc["windows"] == 200
     assert (acc["model_brier"], acc["market_brier"]) == (0.04, 0.25)
     assert acc["read"] == "model better" and acc["skill_pct"] == 84.0
+
+
+def test_shrink_survives_zero_variance():
+    from tradehub import edge_stats
+    out = edge_stats.shrink([(-0.25, 0.0), (0.05, 0.0), (0.0, 0.0)])
+    assert [p for _m, p in out] == [0.0, 1.0, 0.5]
+
+
+def test_no_band_before_min_days():
+    from tradehub import edge_stats
+    few = [(d, 0.1) for d in range(edge_stats.MIN_DAYS - 1) for _ in range(40)]
+    assert edge_stats.cluster_stats(few) is None
+    enough = few + [(99, 0.1)]
+    assert edge_stats.cluster_stats(enough) is not None
