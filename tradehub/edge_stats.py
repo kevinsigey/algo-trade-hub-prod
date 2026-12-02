@@ -1,0 +1,121 @@
+"""Edge verdict math for many noisy shadows (research report
+"Measuring Kalshi shadow strategies", 2026-12-01).
+
+Per-contract P&L has SD ~47c, so a fixed 150-trade check can't tell
++3c from zero, the board is looked at daily (peeking), and the best of
+many shadows looks good by luck. Three fixes, display only:
+
+1. An (approximately) anytime-valid confidence band (normal-mixture boundary, Howard et
+   al. 2021) on the per-contract mean, with the same day-clustered
+   variance as clustered_low95, so same-day trades don't count as
+   independent and looking every day doesn't inflate false passes.
+   APPROXIMATE: the variance is plugged in from the data (an asymptotic
+   confidence sequence, Waudby-Smith et al. 2024), so with few days it
+   can be too narrow (e.g. two days of one correlated outcome each).
+   ponytail: a betting CS over day totals is exact for bounded payoffs
+   if this ever gates money.
+2. The band is widened for the family (Bonferroni: alpha / number of
+   shadows on the board), so a lucky winner of many can't promote.
+3. Empirical-Bayes shrinkage across the family (Efron-Morris): each
+   shadow's mean pulled toward the group by its noise, giving a
+   shrunk edge and P(edge > 0) to rank by.
+
+Verdict: promote when the band's low end clears MIN_EDGE, drop when its
+high end is under MIN_EDGE (it can't be worth trading), else
+inconclusive. Units are dollars per contract.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from typing import Any, Hashable
+
+ALPHA = 0.05
+MIN_EDGE = 0.02          # the smallest edge worth trading, $/contract
+PLAN_SD = 0.47           # per-contract SD the band is tuned for
+PLAN_N = 500             # trades at which the band is tightest
+MIN_DAYS = 5             # no band before this many days: a plug-in variance from 2-4 days is too unreliable
+TAU_FLOOR = 0.015        # prior spread floor (report: test 0.5/1.5/3c), so look-alike shadows don't all collapse to one mean
+
+
+def cluster_stats(items: list[tuple[Hashable, float]]) -> tuple[int, float, float] | None:
+    """(n, mean, V) with V the cluster-robust variance of the SUM over
+    k clusters (clustered_low95's estimator before it divides by n).
+    None under MIN_DAYS clusters."""
+    totals: dict[Hashable, list[float]] = defaultdict(lambda: [0.0, 0])
+    for key, x in items:
+        totals[key][0] += x
+        totals[key][1] += 1
+    k, n = len(totals), len(items)
+    if k < MIN_DAYS:
+        return None
+    mean = sum(x for _k, x in items) / n
+    v = k / (k - 1) * sum((t - mean * c) ** 2 for t, c in totals.values())
+    return n, mean, v
+
+
+def _rho(alpha: float) -> float:
+    """Mixture scale making the band tightest at PLAN_N trades: minimise
+    (1+r)*log((1+r)/(r*alpha^2)) over r = rho / V_plan (a fixed shape,
+    so a coarse log grid is plenty)."""
+    best = min((10 ** (i / 50 - 4) for i in range(301)),
+               key=lambda r: (1 + r) * math.log((1 + r) / (r * alpha ** 2)))
+    return best * PLAN_SD ** 2 * PLAN_N
+
+
+def band(n: int, mean: float, v: float, alpha: float = ALPHA) -> tuple[float, float]:
+    """Two-sided, approximately anytime-valid band on the per-contract mean:
+    |S_n - n*mu| <= sqrt((V+rho) * log((V+rho) / (rho*alpha^2)))."""
+    rho = _rho(alpha)
+    half = math.sqrt((v + rho) * math.log((v + rho) / (rho * alpha ** 2))) / n
+    return mean - half, mean + half
+
+
+def verdict(lo: float, hi: float) -> str:
+    if lo > MIN_EDGE:
+        return "promote"
+    if hi < MIN_EDGE:
+        return "drop"
+    return "inconclusive"
+
+
+def shrink(estimates: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Normal-normal empirical Bayes over (mean, se) pairs: returns
+    (shrunk mean, P(edge > 0)) for each, in order."""
+    if not estimates:
+        return []
+    raw_mu = sum(m for m, _se in estimates) / len(estimates)
+    spread = (sum((m - raw_mu) ** 2 for m, _se in estimates) / max(len(estimates) - 1, 1)
+              - sum(se ** 2 for _m, se in estimates) / len(estimates))
+    tau2 = max(TAU_FLOOR ** 2, spread)
+    u = [1 / (tau2 + se ** 2) for _m, se in estimates]
+    mu = sum(ui * m for ui, (m, _se) in zip(u, estimates)) / sum(u)
+    var_mu = 1 / sum(u)  # the group mean is itself uncertain
+    out = []
+    for m, se in estimates:
+        k = tau2 / (tau2 + se ** 2)
+        post = mu + k * (m - mu)
+        sd = math.sqrt(k * se ** 2 + (1 - k) ** 2 * var_mu)
+        p = (0.5 * (1 + math.erf(post / (sd * math.sqrt(2)))) if sd > 0
+             else 1.0 if post > 0 else 0.0 if post < 0 else 0.5)
+        out.append((post, p))
+    return out
+
+
+def edge_block(stats: tuple[int, float, float] | None, family: int) -> dict[str, Any] | None:
+    """The row's band and verdict at alpha / family (cents)."""
+    if stats is None:
+        return None
+    n, mean, v = stats
+    lo, hi = band(n, mean, v, ALPHA / max(family, 1))
+    return {"band_lo": round(lo * 100, 2), "band_hi": round(hi * 100, 2),
+            "verdict": verdict(lo, hi), "family": family}
+
+
+if __name__ == "__main__":
+    # The report's worked example: SD 47c, n=150 -> about +-11.7c.
+    n = 150
+    lo, hi = band(n, 0.0, n * 0.47 ** 2)
+    print(f"n=150 half-width {hi * 100:.1f}c; n=1000 {band(1000, 0, 1000 * .47 ** 2)[1] * 100:.1f}c")
+    print(shrink([(0.06, 0.038), (0.0, 0.038), (-0.02, 0.038), (0.01, 0.02)]))

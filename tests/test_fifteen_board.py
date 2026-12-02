@@ -110,3 +110,91 @@ def test_zero_cost_trade_is_never_counted_thin_and_does_not_crash():
     assert _too_thin(1, 0.0) is False and _too_thin(1, -0.1) is False
     assert _too_thin(1, 0.38) is True        # 1% of $500 at 38c is 13 contracts
     assert _too_thin(None, 0.38) is False    # unmeasured is not thin
+
+
+def test_edges_rank_by_chance_of_real_edge_and_widen_for_the_family():
+    from datetime import datetime, timedelta, timezone
+    from tradehub import edge_stats
+    from tradehub.fifteen_board import attach_edges, model_row
+
+    def trades(pnls, days):
+        t0 = datetime(2026, 11, 2, 15, tzinfo=timezone.utc)
+        return [{"target": f"t{i}", "frozen_at": (t0 + timedelta(days=i % days, minutes=i)).isoformat(),
+                 "cost": 0.5, "pnl": p} for i, p in enumerate(pnls)]
+
+    steady = model_row("steady", "Steady", "KXWTI15M", trades([0.06, -0.02] * 150, 30), {},
+                       fill_short=0, needed=100)
+    lucky = model_row("lucky", "Lucky", "KXWTI15M", trades([0.5, -0.4] * 6, 6), {},
+                      fill_short=0, needed=100)
+    live = model_row("live", "Live rule", "KXWTI15M", trades([0.06, -0.02] * 150, 30), {},
+                     fill_short=0, needed=300)
+    cards = [{"series": "KXWTI15M", "commodity": "WTI", "models": [lucky, steady, live]}]
+    attach_edges(cards)
+    assert all("_stats" not in m for m in cards[0]["models"])
+    assert steady["edge"]["family"] == 2 and live["edge"]["family"] == 1
+    # Same data, wider band for the shadow picked from a family of two.
+    assert steady["edge"]["band_lo"] < live["edge"]["band_lo"]
+    assert lucky["net_cents"] > steady["net_cents"]          # +5c raw beats +2c raw...
+    assert steady["edge"]["p_edge"] > lucky["edge"]["p_edge"]  # ...but not on the real-edge chance
+    out = sort_board(cards)[0]["models"]
+    assert [m["version"] for m in out][:2] in (["steady", "live"], ["live", "steady"])
+    assert edge_stats.verdict(0.03, 0.10) == "promote"
+    assert edge_stats.verdict(-0.10, 0.01) == "drop"
+    assert edge_stats.verdict(-0.05, 0.08) == "inconclusive"
+
+
+def test_pooled_oil_card_doubles_trades_and_adds_no_family():
+    from datetime import datetime, timedelta, timezone
+    from tradehub.fifteen_board import attach_edges, model_row, pooled_oil
+
+    def trades(series, pnls):
+        t0 = datetime(2026, 11, 2, 15, tzinfo=timezone.utc)
+        return [{"target": f"{series}-{i}", "frozen_at": (t0 + timedelta(days=i % 10, minutes=i)).isoformat(),
+                 "cost": 0.5, "pnl": p} for i, p in enumerate(pnls)]
+
+    pool, cards = {}, []
+    for series in ("KXWTI15M", "KXBRENT15M"):
+        args = ("v4-side50-shadow", "side50", series, trades(series, [0.1, -0.05] * 20), {})
+        kw = {"fill_short": 1, "needed": 100, "extra_windows": None}
+        pool.setdefault(args[0], {})[series] = (args, kw)
+        cards.append({"series": series, "commodity": series, "models": [model_row(*args, **kw)]})
+    pool["gas-only"] = {"KXNATGAS15M": (("gas-only", "g", "KXNATGAS15M", [], {}),
+                                        {"fill_short": 0, "needed": 100})}
+    oil = pooled_oil(pool)
+    assert [m["version"] for m in oil["models"]] == ["v4-side50-shadow"]
+    [m] = oil["models"]
+    assert (m["trades"], m["fill_short"], m["progress"]["needed"]) == (80, 2, 200)
+    cards.append(oil)
+    attach_edges(cards)
+    assert m["edge"]["family"] == 2  # the two per-market rows; the pooled one adds none
+
+
+def test_window_accuracy_scores_every_window_against_the_market_mid():
+    from tradehub.fifteen_board import window_accuracy
+    rows = []
+    for i in range(200):
+        y = i % 2
+        rows.append({"offset_min": 5, "outcome": y, "prob_source": "tick",
+                     "prob_up": 0.8 if y else 0.2,          # sharp and right
+                     "yes_bid": 0.48, "yes_ask": 0.52,      # market says 50/50
+                     "close_time": f"2026-11-{14 + i % 10:02d}T15:00:00+00:00"})
+    rows.append({"offset_min": 4, "outcome": 1, "prob_up": 0.0, "yes_bid": 0.5, "yes_ask": 0.5,
+                 "close_time": "2026-11-14T15:00:00+00:00"})  # other minute: ignored
+    acc = window_accuracy(rows)
+    assert acc["windows"] == 200
+    assert (acc["model_brier"], acc["market_brier"]) == (0.04, 0.25)
+    assert acc["read"] == "model better" and acc["skill_pct"] == 84.0
+
+
+def test_shrink_survives_zero_variance():
+    from tradehub import edge_stats
+    out = edge_stats.shrink([(-0.25, 0.0), (0.05, 0.0), (0.0, 0.0)])
+    assert [p for _m, p in out] == [0.0, 1.0, 0.5]
+
+
+def test_no_band_before_min_days():
+    from tradehub import edge_stats
+    few = [(d, 0.1) for d in range(edge_stats.MIN_DAYS - 1) for _ in range(40)]
+    assert edge_stats.cluster_stats(few) is None
+    enough = few + [(99, 0.1)]
+    assert edge_stats.cluster_stats(enough) is not None

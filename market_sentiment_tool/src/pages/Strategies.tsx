@@ -89,10 +89,18 @@ interface BoardAccount { start: number; balance: number; drawdown: number; bust:
 interface BoardModel { version: string; label: string; series: string; trades: number;
                        net_cents: number | null; low95: number | null; paired_low95: number | null;
                        fill_short: number; too_few: boolean; weight?: number;
+                       /** Anytime-valid band (cents), family-widened, with the verdict and the
+                        * shrunk edge / P(edge>0) the card ranks by; absent on old payloads. */
+                       edge?: { band_lo: number; band_hi: number; verdict: string; family: number;
+                                shrunk_cents?: number; p_edge?: number } | null;
                        progress: { n: number; needed: number;
                                    legs: { n: boolean; low95: boolean; paired: boolean } };
                        account: BoardAccount }
-interface BoardCard { series: string; commodity: string; models: BoardModel[] }
+interface BoardAccuracy { minute: number; windows: number; model_brier: number; market_brier: number;
+                          diff_lo: number; diff_hi: number; skill_pct: number | null; read: string }
+interface BoardCard { series: string; commodity: string; models: BoardModel[]; pooled?: boolean;
+                      /** Model vs Kalshi on every settled window (not just trades); absent on old payloads. */
+                      accuracy?: BoardAccuracy | null }
 
 const REASON_LABELS: [string, string][] = [
   ["no_edge", "no edge"], ["no_quote", "no quote"], ["no_prediction", "no prediction"],
@@ -265,6 +273,7 @@ function BoardModelRow({ m }: { m: BoardModel }) {
         <span className="text-slate-400">paired vs live {m.paired_low95 == null ? "—" : `${signed(m.paired_low95)}¢`}</span>
         <span className="text-slate-400">fill-short {m.fill_short}</span>
       </div>
+      {m.edge && <EdgeLine e={m.edge} />}
       <div className="mt-1 flex flex-wrap items-center gap-x-3 text-xs text-slate-400">
         <div className="h-1.5 w-36 rounded-full bg-slate-800" role="img"
              aria-label={`${m.progress.n} of ${m.progress.needed} trades toward the promotion bar`}>
@@ -286,6 +295,38 @@ function BoardModelRow({ m }: { m: BoardModel }) {
   );
 }
 
+const VERDICT_TONE: Record<string, string> = {
+  promote: "border-emerald-500/50 text-emerald-300", drop: "border-rose-500/50 text-rose-300",
+  inconclusive: "border-slate-700 text-slate-400",
+};
+
+/** The real-edge read (research report, Dec 1): the chance the edge is above zero after
+ * shrinking toward the other models, and a band that stays honest under daily checking. */
+function EdgeLine({ e }: { e: NonNullable<BoardModel["edge"]> }) {
+  return (
+    <div className="mt-1 flex flex-wrap items-baseline gap-x-3 text-xs tabular-nums text-slate-400">
+      {e.p_edge != null && <span className="text-slate-200">real-edge chance {Math.round(e.p_edge * 100)}%</span>}
+      {e.shrunk_cents != null && <span>shrunk {signed(e.shrunk_cents)}¢</span>}
+      <span>band {signed(e.band_lo)}…{signed(e.band_hi)}¢{e.family > 1 ? ` (×${e.family} models)` : ""}</span>
+      <span className={`rounded border px-1 ${VERDICT_TONE[e.verdict] ?? VERDICT_TONE.inconclusive}`}>{e.verdict}</span>
+    </div>
+  );
+}
+
+/** A shadow whose band sits wholly under +2¢: it can't be worth trading. The live rule never folds. */
+const isDropped = (m: BoardModel) => m.version !== "live" && m.edge?.verdict === "drop";
+
+/** Dropped models fold into one line; they still count in the other models' family bar. */
+function DroppedModels({ models }: { models: BoardModel[] }) {
+  if (!models.length) return null;
+  return (
+    <details className="border-t border-slate-800/70 py-1 text-xs text-slate-400">
+      <summary className="cursor-pointer">Dropped · {models.length} (band under +2¢; still counted in the family)</summary>
+      {models.map((m) => <BoardModelRow key={m.version} m={m} />)}
+    </details>
+  );
+}
+
 /** The redesign board: one wide card per commodity, its models ranked
  * best to worst, cards ordered by their best proven model. */
 function FifteenBoard({ board }: { board: NonNullable<FifteenPayload["board"]> }) {
@@ -293,8 +334,9 @@ function FifteenBoard({ board }: { board: NonNullable<FifteenPayload["board"]> }
   return (
     <div className="space-y-4">
       <p className="text-xs text-slate-400">
-        Every model scored on each market, ranked by fresh net cents a contract; models under 10 trades
-        sit last. The simulated account starts at $20 and stakes 10% of its balance a trade, capped at
+        Every model scored on each market, ranked by its real-edge chance (its net shrunk toward the
+        other models' by how noisy it is); models under 10 trades sit last. The band is approximate (it
+        allows for checking daily but can be too narrow with only a few days) and is widened for the number of models; it promotes only above +2¢ and drops below it. The simulated account starts at $20 and stakes 10% of its balance a trade, capped at
         the depth on offer where the tape measured it; it stops when it cannot buy one contract.
         Fees on multi-contract trades are approximate. The board's paired check is display-only —
         the promotion leg pairs on the offset-5 row.
@@ -304,7 +346,16 @@ function FifteenBoard({ board }: { board: NonNullable<FifteenPayload["board"]> }
           <section key={card.series} aria-label={`${card.commodity} models`}
                    className="rounded-md border border-slate-800 px-3 py-2">
             <h4 className="text-sm font-semibold text-slate-100">{card.commodity}</h4>
-            {card.models.map((m) => <BoardModelRow key={m.version} m={m} />)}
+            {card.accuracy && (
+              <p className="text-xs tabular-nums text-slate-400">
+                Every window (minute {card.accuracy.minute}, {card.accuracy.windows.toLocaleString()}): model vs Kalshi
+                {" "}{card.accuracy.skill_pct == null ? "—" : `${card.accuracy.skill_pct > 0 ? "+" : ""}${card.accuracy.skill_pct}%`} ·{" "}
+                <span className={card.accuracy.read === "model better" ? "text-emerald-300"
+                                 : card.accuracy.read === "Kalshi better" ? "text-rose-300" : ""}>{card.accuracy.read}</span>
+              </p>
+            )}
+            {card.models.filter((m) => !isDropped(m)).map((m) => <BoardModelRow key={m.version} m={m} />)}
+            <DroppedModels models={card.models.filter(isDropped)} />
           </section>
         ))}
       </div>

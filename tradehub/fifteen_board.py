@@ -1,7 +1,8 @@
 """The Strategies redesign board (Kevin's spec via Claude, 2026-11-18):
 the fifteen-minute family grouped by commodity, every model scored on a
 commodity ranked on one wide card, with a simulated account under each
-model. Display only -- built from the per-contract records already kept
+model. Since 2026-12-01 models rank by P(edge > 0) after family
+shrinkage, with an approximate anytime band and verdict (edge_stats). Display only -- built from the per-contract records already kept
 (the journal-recomputed live record, the shadows' decision tables, the
 offset grid the candidates score from). No new trading, no writes.
 
@@ -28,6 +29,7 @@ from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from tradehub import edge_stats
 from tradehub.fifteen_volregime import clustered_low95
 
 _ET = ZoneInfo("America/New_York")
@@ -97,7 +99,8 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
     pnls = [float(t["pnl"]) for t in ordered]
     n = len(pnls)
     net = sum(pnls) / n if n else None
-    low95 = clustered_low95([(_et_day(t["frozen_at"]), float(t["pnl"])) for t in ordered]) if n else None
+    items = [(_et_day(t["frozen_at"]), float(t["pnl"])) for t in ordered]
+    low95 = clustered_low95(items) if n else None
     mine = {t["target"]: float(t["pnl"]) for t in ordered}
     sat_out = {w["target"] for w in (extra_windows or [])}
     targets = set(mine) | set(live_by_target) | sat_out
@@ -119,22 +122,109 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
             "paired_low95": _cents(paired_low95), "fill_short": fill_short,
             "progress": {"n": n, "needed": needed, "legs": legs},
             "too_few": n < TOO_FEW,
+            "_stats": edge_stats.cluster_stats(items) if n else None,
             "account": replay_account(ordered)}
+
+
+ACCURACY_MINUTE = 5  # the live gate's minute
+
+
+def window_accuracy(rows: list[dict], minute: int = ACCURACY_MINUTE) -> dict[str, Any] | None:
+    """Model vs Kalshi on EVERY settled window, not just the traded ones
+    (~96 a day against ~10 trades): Brier score of the model's prob_up
+    and of the market's mid at `minute`, and an approximate anytime band on
+    the per-window difference (model minus market; below 0 = the model
+    is more accurate), same-day windows clustered. Says whether the
+    probability itself beats the market, apart from execution."""
+    items = []
+    for r in rows:
+        if int(r.get("offset_min", -1)) != minute or r.get("outcome") is None:
+            continue
+        p, bid, ask = r.get("prob_up"), r.get("yes_bid"), r.get("yes_ask")
+        if p is None or bid is None or ask is None or r.get("prob_source") == "tape":
+            continue
+        y, q = int(r["outcome"]), (float(bid) + float(ask)) / 2
+        items.append((_et_day(r["close_time"]), (float(p) - y) ** 2, (q - y) ** 2))
+    stats = edge_stats.cluster_stats([(day, m - k) for day, m, k in items])
+    if stats is None:
+        return None
+    n, diff, v = stats
+    lo, hi = edge_stats.band(n, diff, v)
+    model = sum(m for _d, m, _k in items) / n
+    market = sum(k for _d, _m, k in items) / n
+    return {"minute": minute, "windows": n, "model_brier": round(model, 4),
+            "market_brier": round(market, 4), "diff_lo": round(lo, 4), "diff_hi": round(hi, 4),
+            "skill_pct": round((1 - model / market) * 100, 1) if market else None,
+            "read": ("model better" if hi < 0 else "Kalshi better" if lo > 0 else "no clear difference")}
+
+
+POOLED = ("KXWTI15M", "KXBRENT15M")
+
+
+def pooled_oil(pool: dict[str, dict[str, tuple]]) -> dict[str, Any]:
+    """One card scoring each model on WTI and Brent together: the same
+    rule on both oil markets, so twice the trades. Same-day trades share
+    one cluster across the two markets (they move together), so the
+    band stays honest. A display aid: verdicts stay per market."""
+    models = []
+    for version, per in pool.items():
+        if not all(s in per for s in POOLED):
+            continue
+        (a1, k1), (a2, k2) = per[POOLED[0]], per[POOLED[1]]
+        row = model_row(version, a1[1], "OIL", list(a1[3]) + list(a2[3]),
+                        {**a1[4], **a2[4]},
+                        fill_short=k1["fill_short"] + k2["fill_short"],
+                        needed=k1["needed"] + k2["needed"],
+                        extra_windows=(k1.get("extra_windows") or []) + (k2.get("extra_windows") or []))
+        if version == "live":
+            row["paired_low95"] = None
+            row["progress"]["legs"]["paired"] = row["progress"]["legs"]["low95"]
+        models.append(row)
+    return {"series": "OIL", "commodity": "Oil (WTI + Brent)", "pooled": True, "models": models}
+
+
+def attach_edges(cards: list[dict]) -> None:
+    """In place: each model's approximate anytime band and verdict, widened for
+    the number of shadows on the per-market cards (the live rule is not a
+    pick from the family, so it keeps the plain alpha; the pooled oil card
+    adds no new models, so it doesn't grow the family), plus the family-shrunk
+    edge and P(edge > 0) the board ranks by (edge_stats)."""
+    per_market = [m for card in cards if not card.get("pooled") for m in card["models"]]
+    family = sum(1 for m in per_market if m["version"] != "live")
+    by_id: dict[int, tuple[float, float]] = {}
+    for pooled in (False, True):  # the pooled card reuses the same trades: shrink it apart
+        scored = [m for card in cards if bool(card.get("pooled")) == pooled
+                  for m in card["models"] if m.get("_stats") and not m["too_few"]]
+        shrunk = edge_stats.shrink([(st[1], st[2] ** 0.5 / st[0])
+                                    for st in (m["_stats"] for m in scored)])
+        by_id.update({id(m): s for m, s in zip(scored, shrunk)})
+    for m in (m for card in cards for m in card["models"]):
+        st = m.pop("_stats", None)
+        block = edge_stats.edge_block(st, 1 if m["version"] == "live" else family)
+        if block is not None and id(m) in by_id:
+            post, p_pos = by_id[id(m)]
+            block.update(shrunk_cents=round(post * 100, 2), p_edge=round(p_pos, 3))
+        m["edge"] = block
 
 
 def sort_board(cards: list[dict]) -> list[dict]:
     """Models best to worst within a card (under-10-trades last); cards
     by their best proven model, then by their best model overall."""
+    def p_edge(m: dict) -> float:
+        return (m.get("edge") or {}).get("p_edge", -1.0)
+
     def model_key(m: dict) -> tuple:
-        return (1 if m["too_few"] else 0,
+        # The chance the edge is real, not the raw mean: a lucky small
+        # sample no longer tops the card (research report, 2026-12-01).
+        return (1 if m["too_few"] else 0, -p_edge(m),
                 -(m["net_cents"] if m["net_cents"] is not None else -1e9))
 
-    def card_key(card: dict) -> float:
-        proven = [m["net_cents"] for m in card["models"]
-                  if not m["too_few"] and m["net_cents"] is not None]
-        any_net = [m["net_cents"] for m in card["models"] if m["net_cents"] is not None]
-        best = max(proven) if proven else (max(any_net) if any_net else None)
-        return -(best if best is not None else -1e9)
+    def card_key(card: dict) -> tuple:
+        proven = [m for m in card["models"] if not m["too_few"]]
+        nets = ([m["net_cents"] for m in proven if m["net_cents"] is not None]
+                or [m["net_cents"] for m in card["models"] if m["net_cents"] is not None])
+        return (-max((p_edge(m) for m in proven), default=-1.0),
+                -(max(nets) if nets else -1e9))
 
     for card in cards:
         card["models"] = sorted(card["models"], key=model_key)
@@ -313,12 +403,18 @@ def board(supa) -> dict[str, Any]:
         if cur is None or str(r["day"]) >= str(cur[0]):
             weights[r["series"]] = (r["day"], r["weight"])
 
+    pool: dict[str, dict[str, tuple]] = {}
+
+    def row(*args, **kw):
+        pool.setdefault(args[0], {})[args[2]] = (args, kw)
+        return model_row(*args, **kw)
+
     cards = []
     for series, commodity in COMMODITIES:
         live_by_target = {t["target"]: float(t["pnl"]) for t in live.get(series, [])}
         models = []
         live_short = _attach_sizes(live.get(series, []), fills)
-        models.append(model_row("live", "Live rule", series, live.get(series, []),
+        models.append(row("live", "Live rule", series, live.get(series, []),
                                 {}, fill_short=live_short, needed=300))
         # The live row pairs against itself by construction, so it has no
         # paired interval to show; its paired leg in the go-live bar is its
@@ -330,25 +426,25 @@ def board(supa) -> dict[str, Any]:
                 ("v3-volregime-shadow", "Vol-regime challenger", vol_trades, vol_out, 100)):
             trades = trades_map.get(series, [])
             short = _attach_sizes(trades, fills)
-            row = model_row(version, label, series, trades, live_by_target,
+            made = row(version, label, series, trades, live_by_target,
                             fill_short=short, needed=needed,
                             extra_windows=out_map.get(series, []))
             if version == "v2-blend-shadow" and series in weights:
-                row["weight"] = weights[series][1]
-            models.append(row)
+                made["weight"] = weights[series][1]
+            models.append(made)
         for version, per_series in candidates.items():
             if series not in per_series:
                 continue
             trades, sat_out, short = per_series[series]
             _attach_sizes(trades, fills)
-            models.append(model_row(version, version, series, trades, live_by_target,
+            models.append(row(version, version, series, trades, live_by_target,
                                     fill_short=short, needed=100, extra_windows=sat_out))
         for shadow, per_series in raw_shadows:
             if series not in per_series:
                 continue
             # Graded against the UNFILTERED raw rule, so that is its pairing.
             decided = [d for d in per_series[series] if d["pnl"] is not None]
-            models.append(model_row(
+            models.append(row(
                 shadow.version, shadow.label, series,
                 [d for d in decided if d["action"] == "buy"],
                 {d["target"]: d["pnl"] for d in decided},
@@ -357,10 +453,11 @@ def board(supa) -> dict[str, Any]:
         if series == "KXGOLD15M":
             trades = bin_trades.get(series, [])
             short = _attach_sizes(trades, fills)
-            models.append(model_row("v5-binance-gold-shadow", "Binance-tape gold", series,
+            models.append(row("v5-binance-gold-shadow", "Binance-tape gold", series,
                                     trades, live_by_target, fill_short=short, needed=100,
                                     extra_windows=bin_out.get(series, [])))
-        cards.append({"series": series, "commodity": commodity, "models": models})
+        cards.append({"series": series, "commodity": commodity, "models": models,
+                      "accuracy": window_accuracy([r for r in offsets if r["series"] == series])})
     # The scorer's verdicts (gate_switch alerts): the site reads promotion
     # state from here, never from one market's legs on this board.
     try:
@@ -368,6 +465,8 @@ def board(supa) -> dict[str, Any]:
         scored = verdicts(supa, "fifteen")
     except Exception:  # noqa: BLE001 -- no verdicts reads as "recording"
         scored = {}
+    cards.append(pooled_oil(pool))
+    attach_edges(cards)
     return {"commodities": sort_board(cards), "account_start": ACCOUNT_START,
             "verdicts": scored,
             "generated_at": datetime.now(timezone.utc).isoformat()}
