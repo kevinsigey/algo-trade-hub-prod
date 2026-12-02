@@ -59,24 +59,26 @@ def main():
                             ask = r2["yes_ask"] if side == "yes" else 1 - r2["yes_bid"]
                             if 0.02 < ask < 0.98:
                                 acc[(model, g)][f"late{lag}"].append((day, (pay - ask - fee_of(ask)) * 100))
-                    acc[(model, g)]["drift_settle"].append((day, (pay - m0) * 100 if m0 is not None else 0))
+                    if m0 is not None:
+                        acc[(model, g)]["drift_settle"].append((day, (pay - m0) * 100))
                     continue
                 m = side_mid(mins.get(e + h), side)
-                if m is None or m0 is None: continue
+                if m is None: continue
                 acc[(model, g)][h].append((day, (m - cost) * 100))
-                acc[(model, g)][f"drift{h}"].append((day, (m - m0) * 100))
+                if m0 is not None:
+                    acc[(model, g)][f"drift{h}"].append((day, (m - m0) * 100))
 
     def fmt(items):
         st = cluster_stats(items)
-        if not st: return "      —      "
+        if not st: return "      —           "
         n, mean, v = st
-        return f"{mean:+6.1f}±{1.96*math.sqrt(v)/n:4.1f}"
+        return f"{mean:+6.1f}±{1.96*math.sqrt(v)/n:4.1f} n{n:<4}"
 
-    print(f"{'model':28} {'grp':6} {'n':>4} | at entry ask, fee:   settle  | buy 1 min late (ask, fee)  2 min late | markout +1m")
+    print(f"{'model':28} {'grp':6} {'n_set':>5} | at entry ask, fee:   settle  | buy 1 min late (ask, fee)  2 min late | markout +1m")
     for (model, g), d in sorted(acc.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         n = len(d["settle"])
         if n < 20: continue
-        print(f"{model[:28]:28} {g:6} {n:4} | {fmt(d['settle'])} | {fmt(d['late1'])} {fmt(d['late2'])} | {fmt(d[1])}")
+        print(f"{model[:28]:28} {g:6} {n:5} | {fmt(d['settle'])} | {fmt(d['late1'])} {fmt(d['late2'])} | {fmt(d[1])}")
 
 
 if __name__ == "__main__":
