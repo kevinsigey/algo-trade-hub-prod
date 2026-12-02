@@ -13,7 +13,7 @@ Kevin approved moving the newer paper tests from fixed trade counts to the board
 | Skip-if-price-fell (#625) | at 50 fills, flagged mean P&L < 0 with upper 95% < 0 | the band on what skipping saves per contract (minus the flagged fill's P&L), against 0 rather than +2c | 1 |
 | `v7-side50-late-shadow` | already the band; the scorer still applied the 60-day / 300-trade stop | the scorer now follows its prereg | 47 (the board's family on Dec 2, frozen) |
 
-**Not moved: weekend fade (#640).** It makes about 45 trades a year, measured in percent. A band would need about 280 trades (6 years) to confirm its in-sample +0.134%. Its verdict is already read only at 40 and 60 trades, so daily looking does not bias it. It keeps its own rule.
+**Not moved: weekend fade (#640), confirmed by Kevin on Dec 2.** It makes about 45 trades a year, measured in percent. A band would need about 280 trades (6 years) to confirm its in-sample +0.134%. Its verdict is already read only at 40 and 60 trades, so daily looking does not bias it. It keeps its own rule.
 
 **Seen before this change.** Market-confirms had 13 settled trades (-2.6c, 6 wins); late side50 had 11 (-3.4c); gas move-gate had 12 (+12.2c) and gas basis 15 (+10.8c), neither with a verdict; skip-if-price-fell had none, because live trading is paused and it only records live fills. Rules, entry times and preregistration times are unchanged, and no test had reached its old verdict.
 
