@@ -93,6 +93,7 @@ interface BoardModel { version: string; label: string; series: string; trades: n
                         * shrunk edge / P(edge>0) the card ranks by; absent on old payloads. */
                        edge?: { band_lo: number; band_hi: number; verdict: string; family: number;
                                 shrunk_cents?: number; p_edge?: number } | null;
+                       band_rule?: boolean;
                        progress: { n: number; needed: number;
                                    legs: { n: boolean; low95: boolean; paired: boolean } };
                        account: BoardAccount }
@@ -276,13 +277,17 @@ function BoardModelRow({ m }: { m: BoardModel }) {
       {m.edge && <EdgeLine e={m.edge} />}
       <div className="mt-1 flex flex-wrap items-center gap-x-3 text-xs text-slate-400">
         <div className="h-1.5 w-36 rounded-full bg-slate-800" role="img"
-             aria-label={`${m.progress.n} of ${m.progress.needed} trades toward the promotion bar`}>
+             aria-label={m.band_rule
+               ? `${m.progress.n} of about ${m.progress.needed} trades to confirm a 10¢ edge`
+               : `${m.progress.n} of ${m.progress.needed} trades toward the promotion bar`}>
           <div className="h-full rounded-full bg-sky-400/70" style={{ width: `${pct}%` }} />
         </div>
         <span>{m.progress.n}/{m.progress.needed}</span>
-        {leg(m.progress.legs.n, "trades")}
-        {leg(m.progress.legs.low95, "low95")}
-        {leg(m.progress.legs.paired, "paired (display only)")}
+        {m.band_rule ? <span>the band decides; a true +10¢ edge takes about {m.progress.needed} trades</span> : <>
+          {leg(m.progress.legs.n, "trades")}
+          {leg(m.progress.legs.low95, "low95")}
+          {leg(m.progress.legs.paired, "paired (display only)")}
+        </>}
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-x-4 text-xs tabular-nums text-slate-400">
         <span>Simulated account: <span className={toneOf(m.account.balance - m.account.start)}>{usdPlain(m.account.balance)}</span>

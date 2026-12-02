@@ -1210,18 +1210,23 @@ def test_confirm_shadow_skips_stale_decisions(db, monkeypatch):
     assert _confirm_rows(db) == []
 
 
-def test_confirm_shadow_verdict_is_terminal(db):
-    def rows(pnls):
-        return [{"series": WTI, "gate_version": lane.CONFIRM_VERSION,
-                 "status": "would_fill", "pnl": p,
-                 "window_close": (NOW + timedelta(minutes=15 * i)).isoformat()}
-                for i, p in enumerate(pnls)]
-    assert lane.confirm_shadow(rows([0.05] * 149))["verdict"] == "recording"
-    won = lane.confirm_shadow(rows([0.05, -0.02] * 75))
-    assert (won["settled"], won["verdict"]) == (150, "propose")
-    # Later losses do not reopen a verdict read on the first 150.
-    assert lane.confirm_shadow(rows([0.05, -0.02] * 75 + [-0.5] * 50))["verdict"] == "propose"
-    assert lane.confirm_shadow(rows([-0.05] * 150))["verdict"] == "kill"
+def _confirm_fills(pnls, per_day=40):
+    return [{"series": WTI, "gate_version": lane.CONFIRM_VERSION,
+             "status": "would_fill", "pnl": p,
+             "window_close": (NOW + timedelta(days=i // per_day, minutes=i % per_day)).isoformat()}
+            for i, p in enumerate(pnls)]
+
+
+def test_confirm_shadow_band_verdict_is_terminal(db):
+    assert lane.confirm_shadow(_confirm_fills([0.15] * 160))["verdict"] == "recording"  # 4 days: no band yet
+    won = [0.35, -0.05] * 160  # +15c a contract over 8 days
+    out = lane.confirm_shadow(_confirm_fills(won))
+    assert out["verdict"] == "propose" and out["band_lo_cents"] > 2
+    # Later losses do not reopen it, though the current band falls.
+    later = lane.confirm_shadow(_confirm_fills(won + [-0.5] * 400))
+    assert (later["verdict"], later["verdict_trades"]) == ("propose", out["verdict_trades"])
+    assert later["band_lo_cents"] < 2
+    assert lane.confirm_shadow(_confirm_fills([-0.35, 0.05] * 160))["verdict"] == "kill"
     board = lane.build_scoreboard(db, NOW)
     assert board["confirm_shadow"]["observed"] == 0
 
@@ -1230,16 +1235,25 @@ def test_confirm_shadow_single_day_keeps_counts():
     row = {"series": WTI, "gate_version": lane.CONFIRM_VERSION, "status": "would_fill",
            "pnl": 0.05, "window_close": NOW.isoformat()}
     out = lane.confirm_shadow([row])
-    assert (out["settled"], out["net_per_contract_cents"], out["low95_cents"]) == (1, 5.0, None)
+    assert (out["settled"], out["net_per_contract_cents"], out["band_lo_cents"]) == (1, 5.0, None)
 
 
-def test_confirm_shadow_verdict_waits_for_the_first_150_to_settle():
-    rows = [{"series": WTI, "gate_version": lane.CONFIRM_VERSION, "status": "would_fill",
-             "pnl": 0.05 if i else None,  # the earliest window hasn't settled yet
-             "window_close": (NOW + timedelta(minutes=15 * i)).isoformat()} for i in range(160)]
+def test_confirm_shadow_verdict_waits_for_an_unsettled_early_fill():
+    rows = _confirm_fills([0.35, -0.05] * 160)
+    rows[0]["pnl"] = None
     assert lane.confirm_shadow(rows)["verdict"] == "recording"
-    rows[0]["pnl"] = 0.05
+    rows[0]["pnl"] = 0.35
     assert lane.confirm_shadow(rows)["verdict"] == "propose"
+
+
+def test_fell_shadow_band_proposes_when_flagged_fills_lose():
+    def rows(pnl):
+        return [_fill((lane.FELL_PREREG_AT + timedelta(days=i // 40, minutes=i % 40)).isoformat(),
+                      0.60, 0.50, pnl) for i in range(320)]
+    losing = lane.fell_shadow(rows(-0.2))
+    assert losing["verdict"] == "propose" and losing["saved_lo_cents"] > 0
+    assert lane.fell_shadow(rows(0.2))["verdict"] == "kill"
+    assert lane.fell_shadow([])["verdict"] == "recording"
 
 
 def test_confirm_shadow_skips_a_read_that_lands_past_60s(db, monkeypatch):

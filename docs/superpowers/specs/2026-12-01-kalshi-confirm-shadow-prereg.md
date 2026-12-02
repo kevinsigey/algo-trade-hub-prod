@@ -13,3 +13,5 @@
 **Verdict (terminal):** on the first 150 settled confirmed trades by window close — day-clustered low95 (series × ET day) > 0 → propose a live amendment to Kevin; otherwise kill. Shown on the Kalshi live Performance view.
 
 **Not decided here:** any live-money change. That needs Kevin.
+
+**Amended 2026-12-02** ([band verdicts](2026-12-02-band-verdicts-amendment.md)): the 150-trade verdict is replaced by the band.

@@ -48,7 +48,8 @@ def _announce(client, result: dict) -> None:
     elif result["killed"]:
         write_gate_alert(
             client, family=FAMILY, version=version, event="killed",
-            title=f"{version} killed by its stopping rule",
+            title=(f"{version} dropped: its band is under +2c" if result.get("band")
+                   else f"{version} killed by its stopping rule"),
             body=(f"{result['trades']} fresh trades over {result['days_run']} "
                   f"days without clearing the promotion bar (net "
                   f"{result['net_per_contract']} per contract, low95 "

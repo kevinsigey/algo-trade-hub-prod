@@ -74,12 +74,37 @@ def band(n: int, mean: float, v: float, alpha: float = ALPHA) -> tuple[float, fl
     return mean - half, mean + half
 
 
-def verdict(lo: float, hi: float) -> str:
-    if lo > MIN_EDGE:
+def verdict(lo: float, hi: float, min_edge: float = MIN_EDGE) -> str:
+    if lo > min_edge:
         return "promote"
-    if hi < MIN_EDGE:
+    if hi < min_edge:
         return "drop"
     return "inconclusive"
+
+
+def first_verdict(items: list[tuple[str, float]], family: int = 1,
+                  min_edge: float = MIN_EDGE) -> tuple[str, int | None]:
+    """The terminal band verdict over (ISO day, $/contract) trades: the band
+    is read once at the end of each day, and the first day it clears decides,
+    so later trades never reopen it. The newest day is still open and is not
+    read. Returns (verdict, trades at that point), or ("inconclusive", None)."""
+    for day in sorted({d for d, _x in items})[:-1]:
+        stats = cluster_stats([(d, x) for d, x in items if d <= day])
+        if stats is None:
+            continue
+        got = verdict(*band(*stats, ALPHA / max(family, 1)), min_edge)
+        if got != "inconclusive":
+            return got, stats[0]
+    return "inconclusive", None
+
+
+def trades_to_read(edge: float = 0.10, family: int = 1) -> int:
+    """Planning number, not a bar: trades at which a true `edge` clears
+    MIN_EDGE, at PLAN_SD per contract."""
+    n = 10
+    while band(n, edge, n * PLAN_SD ** 2, ALPHA / max(family, 1))[0] <= MIN_EDGE:
+        n += 10
+    return n
 
 
 def vote_weights(trade_sets: list[set]) -> list[float]:

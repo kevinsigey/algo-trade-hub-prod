@@ -88,6 +88,10 @@ class Candidate:
     # its own preregistration -- the rows it was selected on never
     # score it. The founding four keep the family's PREREG_AT.
     prereg_at: datetime = PREREG_AT
+    # Set: the anytime band (edge_stats.first_verdict), widened for this many
+    # tests, is the whole verdict, in place of criterion_met and the 60-day /
+    # 300-trade stop (docs/superpowers/specs/2026-12-02-band-verdicts-amendment.md).
+    band_family: int | None = None
 
     def dial_for(self, series: str) -> Dial | None:
         return self.per_series.get(series, self.default)
@@ -145,7 +149,9 @@ CANDIDATES: dict[str, Candidate] = {
 GAS_BASIS_K = 0.40
 GAS_MOVE_GATE = 0.5
 GAS_PREREG_AT = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
+GAS_BAND_FAMILY = 2             # the prereg's own family: these two candidates
 SIDE50_LATE_PREREG_AT = datetime(2026, 12, 2, 0, 0, tzinfo=UTC)
+SIDE50_LATE_BAND_FAMILY = 47    # its prereg used the board's family; frozen at Dec 2's count
 _N = __import__("statistics").NormalDist()
 
 
@@ -200,11 +206,11 @@ CANDIDATES.update({
     "v6-gas-basis-shadow": Candidate(
         default=None,
         per_series={NATGAS: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, transform=gas_basis_row)},
-        prereg_at=GAS_PREREG_AT),
+        prereg_at=GAS_PREREG_AT, band_family=GAS_BAND_FAMILY),
     "v6-gas-move-gate-shadow": Candidate(
         default=None,
         per_series={NATGAS: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, transform=gas_move_gate_row)},
-        prereg_at=GAS_PREREG_AT),
+        prereg_at=GAS_PREREG_AT, band_family=GAS_BAND_FAMILY),
     # side50 decided at minute 5, bought at the minute-6 ask (prereg
     # docs/superpowers/specs/2026-12-01-side50-late-prereg.md): the one
     # model whose edge survived a late entry in the Dec 1 read.
@@ -212,7 +218,7 @@ CANDIDATES.update({
         default=None,
         per_series={s: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, min_side_prob=0.50, late_min=1)
                     for s in (WTI, BRENT)},
-        prereg_at=SIDE50_LATE_PREREG_AT),
+        prereg_at=SIDE50_LATE_PREREG_AT, band_family=SIDE50_LATE_BAND_FAMILY),
 })
 
 
@@ -370,6 +376,13 @@ def evaluate(rows: list[dict], version: str, *, now: datetime,
     eligible = criterion_met(n, low95, paired_low95)
     days_run = (now - candidate.prereg_at).days
     killed = not eligible and (days_run >= STOP_DAYS or n >= STOP_TRADES)
+    band = None
+    if candidate.band_family is not None:
+        from tradehub import edge_stats
+        got, at = edge_stats.first_verdict([(day, x) for (_s, day), x in trades],
+                                           candidate.band_family)
+        eligible, killed = got == "promote", got == "drop"
+        band = {"verdict": got, "trades_at": at, "family": candidate.band_family}
     return {
         "version": version,
         "windows": considered,
@@ -385,6 +398,7 @@ def evaluate(rows: list[dict], version: str, *, now: datetime,
             for s, ts in sorted(by_series.items())},
         "fill_unknown": fill_unknown,
         "fill_short": fill_short,
+        "band": band,
         "eligible": eligible,
         "killed": killed,
         "days_run": max(days_run, 0),

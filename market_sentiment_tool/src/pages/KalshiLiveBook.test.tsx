@@ -97,11 +97,18 @@ describe("Kalshi live book", () => {
     expect(screen.getByText(/before prereg \(not counted\): would skip 1 of 19 fills/)).toBeInTheDocument();
   });
 
+  it("the skip-if-price-fell line says why it is empty while live trading is off", async () => {
+    const none = { settled_fills: 0, flagged: 0, flagged_pnl: 0, flagged_wins: 0, live_pnl: 0, shadow_pnl: 0 };
+    show({ ...PILOT, fell_shadow: { threshold: 0.05, prereg_at: "2026-12-01T06:00:00Z", forward: none, in_sample: none } });
+    fireEvent.click(await screen.findByRole("button", { name: "Open Performance" }));
+    expect(screen.getByText(/no live fills since it started; it only records while live trading is on/)).toBeInTheDocument();
+  });
+
   it("the Performance full view shows the market-confirms shadow line", async () => {
     show({ ...PILOT, confirm_shadow: { observed: 30, confirmed: 18, settled: 12, wins: 8, pnl_usd: 0.4,
-                                       net_per_contract_cents: 3.3, low95_cents: -1.2, verdict_at: 150, verdict: "recording" } });
+                                       net_per_contract_cents: 3.3, band_lo_cents: -9.1, band_hi_cents: 15.7, verdict: "recording" } });
     fireEvent.click(await screen.findByRole("button", { name: "Open Performance" }));
-    expect(screen.getByText(/Market-confirms shadow \(paper\): 18 of 30 decisions confirmed · 12\/150 settled · net \+3\.3¢\/contract \(low95 -1\.2¢\) · recording/)).toBeInTheDocument();
+    expect(screen.getByText(/Market-confirms shadow \(paper\): 18 of 30 decisions confirmed · 12 settled · net \+3\.3¢\/contract · band -9\.1¢…\+15\.7¢ · recording/)).toBeInTheDocument();
   });
 
   it("admin_only payload shows the sign-in line", async () => {
