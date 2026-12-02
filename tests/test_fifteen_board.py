@@ -212,6 +212,11 @@ def test_copies_of_a_shadow_change_nothing():
         assert after == pytest.approx(before)
     alone = shrink([good])[0]
     assert alone[1] == pytest.approx(0.977, abs=0.001)  # the plain z=2 read
+    # Nor does copying a shadow that only partly overlaps another.
+    p, q = {1, 2}, {2, 3}
+    one = shrink([good, bad], vote_weights([p, q]))
+    nine = shrink([good] * 9 + [bad], vote_weights([p] * 9 + [q]))
+    assert nine[0] == pytest.approx(one[0]) and nine[9] == pytest.approx(one[1])
     # Half-overlapping shadows share part of a vote.
     assert vote_weights([{1, 2}, {2, 3}]) == pytest.approx([0.75, 0.75])
 

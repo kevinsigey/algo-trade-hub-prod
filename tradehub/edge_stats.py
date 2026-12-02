@@ -30,7 +30,7 @@ inconclusive. Units are dollars per contract.
 from __future__ import annotations
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any, Hashable
 
 ALPHA = 0.05
@@ -83,11 +83,15 @@ def verdict(lo: float, hi: float) -> str:
 
 
 def vote_weights(trade_sets: list[set]) -> list[float]:
-    """One vote per distinct set of trades, shared by the shadows that take
-    them: 1 / (sum of Jaccard overlaps with every shadow, itself included).
-    Exact copies split one vote; disjoint shadows keep one each."""
-    return [1 / (sum(len(a & b) / len(a | b) for b in trade_sets if a | b) or 1)
-            for a in trade_sets]
+    """Each distinct set of trades gets 1 / (sum of its Jaccard overlaps with
+    the distinct sets, itself included), split evenly among the shadows that
+    share it exactly, so a copy changes nothing for any shadow.
+    ponytail: near-copies (a trade or two apart) still count as distinct, so
+    they dilute a partly overlapping shadow a little; cluster them if it matters."""
+    copies = Counter(frozenset(s) for s in trade_sets)
+    vote = {a: 1 / (sum(len(a & b) / len(a | b) for b in copies if a | b) or 1) / c
+            for a, c in copies.items()}
+    return [vote[frozenset(s)] for s in trade_sets]
 
 
 def shrink(estimates: list[tuple[float, float]],
