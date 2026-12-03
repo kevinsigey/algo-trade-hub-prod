@@ -4,6 +4,7 @@ last good payload when a rebuild fails instead of 500ing the visitor."""
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -93,6 +94,28 @@ def test_fifteen_rule_cold_failure_serves_the_fail_soft_record_uncached(fifteen_
     second = main.oil_fifteen_rule(supabase=fake)
     assert second["unavailable"] is True
     assert fifteen_builds["record"] == 4
+
+
+def test_a_restart_serves_the_saved_build_at_once_then_the_new_one(fifteen_builds, monkeypatch, tmp_path):
+    from tradehub import snapshots
+    from tradehub.api.routers import oil
+
+    monkeypatch.setenv(snapshots.DIR_ENV, str(tmp_path))
+    assert main.oil_fifteen_rule(supabase=object())["record_build"] == 1  # saved on the way out
+
+    cache, fake, gate = SwrCache(120), object(), threading.Event()
+    monkeypatch.setattr(main, "_FIFTEEN_RULE_CACHE", cache)
+    monkeypatch.setattr("tradehub.fifteen_board.board", lambda _s: gate.wait(5) and {"board": True})
+    oil._seed_fifteen_rule(fake)
+    assert main.oil_fifteen_rule(supabase=fake)["record_build"] == 1  # the new build is still running
+    gate.set()
+    wait_for(lambda: main.oil_fifteen_rule(supabase=fake)["record_build"] == 2)
+
+    # A broken or failed save changes nothing: the cache just starts cold.
+    snapshots.snapshot_path(oil._FIFTEEN_RULE_SNAPSHOT).write_text("{")
+    monkeypatch.setattr(main, "_FIFTEEN_RULE_CACHE", SwrCache(120))
+    oil._seed_fifteen_rule(fake)
+    assert main.oil_fifteen_rule(supabase=fake)["record_build"] == 3
 
 
 @pytest.fixture()

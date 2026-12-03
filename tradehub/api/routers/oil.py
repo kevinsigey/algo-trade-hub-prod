@@ -10,7 +10,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.encoders import jsonable_encoder
 
+from tradehub import snapshots
 from tradehub.api.dependencies import get_supabase
 from tradehub.api.swr import SwrCache
 
@@ -60,6 +62,27 @@ _FIFTEEN_RULE_CACHE = SwrCache(120)
 # One uncached fallback build at a time: a burst of them ran the container out
 # of memory (2026-12-03).
 _FIFTEEN_RULE_FALLBACK = threading.Lock()
+# The last good build, kept on disk: a cold build takes over a minute and the page
+# gives up after 25 s, so every restart read "unavailable" (2026-12-03).
+_FIFTEEN_RULE_SNAPSHOT = "fifteen_rule"
+_FIFTEEN_RULE_SNAPSHOT_MAX_AGE = 86400
+
+
+def _build_fifteen_rule(supabase) -> dict:
+    """The cache's builder: the strict payload, saved for the next restart."""
+    payload = _fifteen_rule_payload(supabase, strict=True)
+    try:
+        snapshots.write_snapshot(_FIFTEEN_RULE_SNAPSHOT, jsonable_encoder(payload))
+    except Exception:  # noqa: BLE001 -- the saved copy is a convenience
+        log.warning("fifteen-rule: snapshot not saved", exc_info=True)
+    return payload
+
+
+def _seed_fifteen_rule(supabase) -> None:
+    """At boot: serve the last good build while the first new one runs."""
+    saved = snapshots.read_snapshot(_FIFTEEN_RULE_SNAPSHOT, max_age_seconds=_FIFTEEN_RULE_SNAPSHOT_MAX_AGE)
+    if saved and isinstance(saved.get("payload"), dict):
+        _api._FIFTEEN_RULE_CACHE.seed(saved["payload"], client=supabase)
 
 
 @router.get("/api/oil/fifteen-rule", tags=["Oil"])
@@ -68,7 +91,7 @@ def oil_fifteen_rule(supabase=Depends(get_supabase)) -> dict:
     Public and fail-soft: an unreadable journal reads as an empty record, never a 500."""
     try:
         return _api._FIFTEEN_RULE_CACHE.get(
-            lambda: _fifteen_rule_payload(supabase, strict=True), client=supabase)
+            lambda: _build_fifteen_rule(supabase), client=supabase)
     except Exception:  # noqa: BLE001
         # A cold build failed and the cache holds no last-good payload:
         # serve the fail-soft empty record uncached, exactly as this

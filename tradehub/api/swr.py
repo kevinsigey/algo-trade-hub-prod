@@ -85,6 +85,14 @@ class SwrCache:
             self._value, self._at, self._has, self._client = value, self._clock(), True, client
             return value
 
+    def seed(self, value: T, *, client: object) -> None:
+        """Start a cold cache from a saved payload, already stale: visitors get
+        it at once and the first hit starts the rebuild."""
+        with self._lock:
+            if not self._has:
+                self._value, self._at = value, self._clock() - self._ttl
+                self._has, self._client = True, client
+
     def _rebuild(self, builder: Callable[[], T], client: object, generation: int) -> None:
         try:
             value = builder()
