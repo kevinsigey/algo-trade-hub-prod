@@ -15,6 +15,14 @@ class SPAStaticFiles(StaticFiles):
     API paths never fall back: an unknown /api/... stays a 404.
     """
 
+    def file_response(self, full_path, *args, **kwargs):
+        """The page itself is re-checked on every visit (a 304 when unchanged). With no header,
+        browsers kept an old build for hours after a deploy. The hashed assets can stay cached."""
+        response = super().file_response(full_path, *args, **kwargs)
+        if str(full_path).endswith(".html"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     async def get_response(self, path: str, scope):
         try:
             response = await super().get_response(path, scope)
