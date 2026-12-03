@@ -532,6 +532,9 @@ function RecordLine({ text, tone }: { text: string | null; tone?: string }) {
 
 /** What we learned, newest first. Append a row here when a finding lands. */
 const LEARNED: { date: string; text: string }[] = [
+  { date: "2026-12-03", text: "Kalshi oil prices move before Hyperliquid's quote reaches us, so there is no lag to trade. A stop-loss would sell close to its price, but it isn't shown to make money: −2.4¢ a contract against holding across all windows, +2.6¢ (−3 to +8) on the oil rule's own picks." },
+  { date: "2026-12-02", text: "Newer tests are judged by their band, not a fixed trade count. A true 10¢ edge takes about 330 trades to confirm alone, and about 610 among 47 models." },
+  { date: "2026-12-01", text: "On every settled window, no 15-minute model is clearly better or worse than Kalshi's own price. Paper profits also assume prices that move within the minute, so side50 oil is now tested a minute late at the real ask." },
   { date: "2026-11-24", text: "Natural gas paused on the live pilot: the gas model reads the Hyperliquid perp while Kalshi settles on Pyth. Since Nov 10, 22 gas trades lost while the perp said they won, and 1 went the other way." },
   { date: "2026-11-24", text: "Oil trades that agreed with the last 15-minute move did better on held-out data (+10.8¢ vs +0.4¢ a contract). Now on trial as oil-trend-agree-v1." },
   { date: "2026-11-20", text: "The v2-oil shadow was killed." },
@@ -559,6 +562,8 @@ const TRIAL_TESTS: Record<string, string> = {
 type TrialStatus = "recording" | "eligible" | "killed" | "no_read";
 interface TrialRow { id: string; name: string; tests: string; n: number | null; needed: number; unit: string;
                      net: string | null; netTone?: string; low95: string | null; status: TrialStatus; note?: string | null;
+                     /** 15-minute shadows: the best market's paper-edge chance (0-1; null = too new to rank) and its band. */
+                     chance?: number | null; band?: string | null;
                      /** 15-minute shadows: the version's model on each commodity card, and its lead market's simulated account. */
                      models?: { commodity: string; m: BoardModel }[]; curve?: number[] }
 interface ServedTrial { id: string; name: string; tests: string; n: number | null; needed: number; unit: string;
@@ -569,8 +574,9 @@ const STATUS_TONE: Record<TrialStatus, string> = {
   killed: "border-rose-500/50 text-rose-300", no_read: "border-slate-700 text-slate-500",
 };
 
-/** The board's per-market models folded to one row per shadow version: trades pooled,
- * progress and low95 from the market closest to its bar (the bar is per market). */
+/** The board's per-market models folded to one row per shadow version. Every figure on the row is
+ * one market's: the one with the best paper-edge chance, else the one closest to its bar. Where the
+ * pooled oil card has the version, WTI and Brent are already inside it and don't compete again. */
 function boardTrials(board: FifteenPayload["board"]): TrialRow[] {
   const byVersion = new Map<string, { commodity: string; m: BoardModel }[]>();
   for (const card of board?.commodities ?? []) {
@@ -580,16 +586,18 @@ function boardTrials(board: FifteenPayload["board"]): TrialRow[] {
     }
   }
   return [...byVersion.entries()].map(([version, models]) => {
-    const ms = models.map((x) => x.m);
-    const lead = [...ms].sort((a, b) => b.progress.n / b.progress.needed - a.progress.n / a.progress.needed)[0];
-    const trades = ms.reduce((a, m) => a + m.trades, 0);
-    const priced = ms.filter((m) => m.net_cents != null && m.trades > 0);
-    const pn = priced.reduce((a, m) => a + m.trades, 0);
-    const net = pn > 0 ? priced.reduce((a, m) => a + (m.net_cents ?? 0) * m.trades, 0) / pn : null;
+    const pooled = models.some((x) => x.m.series === "OIL");
+    const markets = models.filter((x) => !(pooled && (x.m.series === "KXWTI15M" || x.m.series === "KXBRENT15M")));
+    const { m: lead, commodity } = [...markets].sort((a, b) =>
+      (b.m.edge?.p_edge ?? -1) - (a.m.edge?.p_edge ?? -1)
+      || b.m.progress.n / b.m.progress.needed - a.m.progress.n / a.m.progress.needed)[0];
+    const net = lead.trades > 0 ? lead.net_cents : null;
     return {
       id: version, name: lead.label === version ? version : `${lead.label} · ${version}`,
       tests: TRIAL_TESTS[version] ?? "15-minute shadow", n: lead.progress.n, needed: lead.progress.needed,
-      unit: ms.length > 1 ? `trades (best market; ${trades} across ${ms.length})` : "trades",
+      unit: `trades · ${commodity}${markets.length > 1 ? `, best of ${markets.length} markets` : ""}`,
+      chance: lead.edge?.p_edge ?? null,
+      band: lead.edge ? `${signed(lead.edge.band_lo)}…${signed(lead.edge.band_hi)}¢` : null,
       net: net == null ? null : `${signed(net)}¢`, netTone: toneOf(net),
       low95: lead.low95 == null ? null : `${signed(lead.low95)}¢`,
       // Promotion state is the scorer's own verdict (pooled across markets, kills terminal),
@@ -622,6 +630,10 @@ function usePhone(): boolean {
 }
 
 const trialProgress = (r: TrialRow) => (r.n == null ? -1 : r.n / Math.max(r.needed, 1));
+const STATUS_RANK: Record<TrialStatus, number> = { eligible: 0, recording: 1, no_read: 1, killed: 2 };
+/** Eligible first, then by paper-edge chance, then progress; killed shadows always last. */
+const trialOrder = (a: TrialRow, b: TrialRow) =>
+  STATUS_RANK[a.status] - STATUS_RANK[b.status] || (b.chance ?? -1) - (a.chance ?? -1) || trialProgress(b) - trialProgress(a);
 
 /** One shadow: the row (name, status, progress, net, low95) opens its full record in a box. */
 function TrialItem({ r }: { r: TrialRow }) {
@@ -635,14 +647,15 @@ function TrialItem({ r }: { r: TrialRow }) {
       </span>
       <span className="text-slate-300">{r.n == null ? "—" : r.n} / {r.needed} <span className="hidden sm:inline">{r.unit}</span></span>
       {r.net && <span className={r.netTone ?? "text-slate-300"}>{r.net}</span>}
-      {r.low95 && <span>low95 {r.low95}</span>}
+      {r.chance != null && <span className="text-slate-200">paper-edge chance {Math.round(r.chance * 100)}%</span>}
+      {r.band ? <span>band {r.band}</span> : r.low95 && <span>low95 {r.low95}</span>}
       {r.note && <span className="text-slate-500">{r.note}</span>}
     </>
   );
   return (
     <li>
       <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
-              className="block w-full px-3 py-1.5 text-left sm:px-4 sm:py-2 hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400">
+              className="block w-full px-3 py-1.5 text-left sm:px-4 sm:py-1 hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400">
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-slate-400">
           <span className="text-sm font-semibold text-white">{r.name}</span>
           <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${STATUS_TONE[r.status]}`}>
@@ -683,11 +696,12 @@ function TrialList({ rows, label = "Shadows on trial" }: { rows: TrialRow[]; lab
   );
 }
 
-/** On trial: the PEEK shadows closest to their bar on the page; every one behind Show all. */
+/** On trial: the PEEK best-ranked shadows on the page, a line naming the ones too new to rank, and every one behind Show all. */
 function OnTrial({ rows }: { rows: TrialRow[] }) {
   const [all, setAll] = useState(false);
   const peek = usePhone() ? 3 : PEEK;
-  const ranked = [...rows].sort((a, b) => trialProgress(b) - trialProgress(a));
+  const ranked = [...rows].sort(trialOrder);
+  const fresh = ranked.slice(peek).filter((r) => r.status === "recording" && r.models && r.chance == null && (r.n ?? 0) > 0);
   return (
     <section aria-label="On trial" className="min-w-0 lg:col-span-2">
       <div className="mb-2 flex items-baseline justify-between gap-2">
@@ -698,6 +712,13 @@ function OnTrial({ rows }: { rows: TrialRow[] }) {
         )}
       </div>
       <TrialList rows={ranked.slice(0, peek)} />
+      {fresh.length > 0 && (
+        <button type="button" onClick={() => setAll(true)} aria-haspopup="dialog"
+                title="Trades so far and net per contract; ranked once there are enough days to read"
+                className="mt-1 block w-full text-left text-xs tabular-nums text-slate-400 hover:text-slate-200 sm:truncate">
+          Too new to rank: {fresh.map((r) => `${r.id.replace(/-shadow$/, "")} (${r.n}${r.net ? `, ${r.net}` : ""})`).join(" · ")}
+        </button>
+      )}
       {all && (
         <FullView title="On trial — every shadow" onClose={() => setAll(false)}>
           <TrialList rows={ranked} label="All shadows on trial" />
@@ -1443,20 +1464,20 @@ export default function Strategies() {
         </div>
       </section>
 
-      <div className="mt-3 grid gap-2 sm:mt-5 sm:gap-3 lg:grid-cols-3">
+      <div className="mt-3 grid gap-2 sm:gap-3 lg:grid-cols-3">
         <OnTrial rows={trials} />
         <div className="grid min-w-0 grid-cols-2 content-start gap-2 sm:gap-3 lg:mt-7 lg:grid-cols-1">
           {board?.commodities?.length ? (
             <DashCard title="By commodity" className="sm:col-span-2 lg:col-span-1"
                       sub={<span className="sm:hidden">{board.commodities.length} markets</span>}
                       meta={`${board.commodities.reduce((a, c) => a + c.models.length, 0)} models`}
-                      hint="Every 15-minute model on each market, ranked, a simulated account under each"
+                      hint="Each market's best model still running: net per contract and paper-edge chance. Open for every model."
                       detailTitle="15-minute models by commodity"
                       detail={<section aria-label="15-minute models by commodity"><FifteenBoard board={board} /></section>}>
               <div className="hidden sm:block"><PeekRows rows={board.commodities.slice(0, PEEK).map((c) => {
-                const top = c.models[0];
+                const top = c.models.find((m) => board.verdicts?.[m.version] !== "killed" && !isDropped(m));
                 return { key: c.series, label: c.commodity, aside: top ? (top.label === top.version ? top.version : top.label) : undefined,
-                         value: top?.net_cents == null ? "—" : `${signed(top.net_cents)}¢`, valueClass: toneOf(top?.net_cents) };
+                         value: top?.net_cents == null ? "—" : `${signed(top.net_cents)}¢${top.edge?.p_edge == null ? "" : ` · ${Math.round(top.edge.p_edge * 100)}%`}`, valueClass: toneOf(top?.net_cents) };
               })} /></div>
             </DashCard>
           ) : null}

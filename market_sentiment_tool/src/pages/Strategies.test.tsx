@@ -350,6 +350,32 @@ describe("Strategies", () => {
     expect(within(view).getAllByText(/Simulated account/)).toHaveLength(2);
   });
 
+  it("ranks running shadows by paper-edge chance, killed last, and names the ones too new to rank", async () => {
+    const base = BODIES["/api/oil/fifteen-rule"] as Record<string, unknown>;
+    const edge = (p_edge: number) => ({ edge: { band_lo: -3.2, band_hi: 26, verdict: "inconclusive", family: 47, shrunk_cents: 5, p_edge } });
+    const oil = (v: string, n: number, net: number, extra = {}) => boardModel(v, v, "OIL", n, 100, net, extra);
+    serve({ "/api/oil/fifteen-rule": { ...base, board: { account_start: 20, verdicts: { "v4-dead": "killed" }, commodities: [
+      { series: "OIL", commodity: "Oil (WTI + Brent)", pooled: true, models: [
+        oil("v4-dead", 700, 2, edge(0.99)), oil("s1", 140, 11.4, edge(0.97)), oil("s2", 95, 8.8, edge(0.95)),
+        oil("s3", 61, 6, edge(0.93)), oil("s4", 50, 5, edge(0.92)), oil("s5", 40, 4, edge(0.91)), oil("new", 15, -8.4)] },
+      { series: "KXWTI15M", commodity: "WTI", models: [boardModel("s1", "s1", "KXWTI15M", 72, 100, 30, edge(0.99))] }] } } });
+    render(<MemoryRouter><Strategies /></MemoryRouter>);
+    const list = await screen.findByRole("list", { name: "Shadows on trial" });
+    const s1 = (await within(list).findByText("s1")).closest("li")!;
+    expect(list.firstElementChild).toBe(s1);
+    // The pooled oil record, not WTI's: its trades are already inside it.
+    expect(within(s1).getByText("+11.4¢")).toBeInTheDocument();
+    expect(within(s1).getByText("paper-edge chance 97%")).toBeInTheDocument();
+    expect(within(s1).getByText("band −3.2…+26.0¢")).toBeInTheDocument();
+    expect(within(list).queryByText("v4-dead")).toBeNull();
+    const card = screen.getByRole("region", { name: "By commodity" });
+    expect(within(card).queryByText("v4-dead")).toBeNull();
+    expect(within(card).getByText("+11.4¢ · 97%")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Too new to rank: new (15, −8.4¢)" }));
+    const full = screen.getByRole("list", { name: "All shadows on trial" });
+    expect(within(full.lastElementChild as HTMLElement).getByText("v4-dead")).toBeInTheDocument();
+  });
+
   it("shows three trial rows on a phone, still with Show all", async () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("max-width"), addEventListener: () => {}, removeEventListener: () => {} }));
     const base = BODIES["/api/oil/fifteen-rule"] as Record<string, unknown>;
