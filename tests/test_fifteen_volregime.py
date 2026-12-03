@@ -179,7 +179,7 @@ def test_paired_against_the_blend_on_the_same_windows():
 
 def test_evaluation_records_the_bar_but_never_promotes(monkeypatch):
     supa = FakeSupa()
-    monkeypatch.setattr(blend, "criterion_met", lambda *_a: True)
+    monkeypatch.setattr(blend, "band_of", lambda _t: {"verdict": "promote", "trades_at": 400, "family": 47})
     ev = vr.evaluate_daily(supa, NOW)
     assert ev["criterion_met"] and not ev["blend_promoted"] and not ev["eligible"]
     assert vr.evaluate_daily(supa, NOW + timedelta(hours=1)) == {"skipped": "already_evaluated_today"}

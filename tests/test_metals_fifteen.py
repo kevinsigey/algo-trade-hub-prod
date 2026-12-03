@@ -121,7 +121,7 @@ def _patch_record(monkeypatch, rows, settlements, tables=None):
     monkeypatch.setattr(metals.store, "fetch_forecasts", lambda supa, f, v: rows.get((f, v), []))
     monkeypatch.setattr(metals.store, "fetch_settlements", lambda supa, targets: settlements)
     monkeypatch.setattr(metals.store, "select_all",
-                        lambda supa, table, build, order: (tables or {}).get(table, []))
+                        lambda supa, table, build, order, columns="*": (tables or {}).get(table, []))
 
 
 def test_record_counts_only_forward_rows_and_reports_gated_beside_raw(monkeypatch):
@@ -164,7 +164,7 @@ def test_the_oil_record_never_counts_metals_decisions(monkeypatch):
     ], "fifteen_window_offsets": []}
     monkeypatch.setattr(oil_rule.store, "fetch_forecasts", lambda supa, f, v: [])
     monkeypatch.setattr(oil_rule.store, "select_all",
-                        lambda supa, table, build, order: tables.get(table, []))
+                        lambda supa, table, build, order, columns="*": tables.get(table, []))
     out = oil_rule.record(FakeSupa())
     assert out["decisions"] == {"recorded": 1, "buy": 0, "skip": 1, "by_reason": {"halt": 1}}
 
@@ -180,7 +180,7 @@ def test_the_route_carries_the_metals_block_beside_the_oil_record(monkeypatch):
          "frozen_at": "2026-11-10T15:05:00+00:00"}]}
     monkeypatch.setattr(metals.store, "fetch_forecasts", lambda supa, f, v: rows.get((f, v), []))
     monkeypatch.setattr(metals.store, "fetch_settlements", lambda supa, targets: {"g1": 1})
-    monkeypatch.setattr(metals.store, "select_all", lambda supa, table, build, order: [])
+    monkeypatch.setattr(metals.store, "select_all", lambda supa, table, build, order, columns="*": [])
     main.app.dependency_overrides[get_supabase] = lambda: None
     try:
         body = TestClient(main.app).get("/api/oil/fifteen-rule").json()

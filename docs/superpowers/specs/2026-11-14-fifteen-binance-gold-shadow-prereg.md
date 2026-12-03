@@ -1,5 +1,7 @@
 # Preregistration — the Binance-tape gold shadow (v5-binance-gold-shadow)
 
+> **Verdict rule changed 2026-12-03** (approved by Kevin): the anytime band decides, not the trade-count bar and stops below. See [the amendment](2026-12-03-band-for-every-fifteen-test-amendment.md).
+
 Frozen 2026-11-14 (Kevin's ruling 2026-11-13 on the tape question, after the
 tape-fit study of 2026-11-14, issue #524 comment 6884902749). Frozen BEFORE
 the first row: only windows opening at or after PREREG_AT count toward

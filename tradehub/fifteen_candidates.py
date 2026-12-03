@@ -32,6 +32,7 @@ from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from tradehub.edge_stats import BAND_FROM, BOARD_FAMILY, band_read
 from tradehub.engines.fifteen_min import WINDOW_MINUTES
 from tradehub.fifteen_volregime import clustered_low95
 
@@ -92,6 +93,8 @@ class Candidate:
     # tests, is the whole verdict, in place of criterion_met and the 60-day /
     # 300-trade stop (docs/superpowers/specs/2026-12-02-band-verdicts-amendment.md).
     band_family: int | None = None
+    # The first day whose close the band is read on ("": every day).
+    band_from: str = ""
 
     def dial_for(self, series: str) -> Dial | None:
         return self.per_series.get(series, self.default)
@@ -103,7 +106,8 @@ _LATE = Dial((11, 13), 0.10, fill_checked=True)
 CANDIDATES: dict[str, Candidate] = {
     # The live gate's minute at a 20c bar, every series.
     "v4-edge20-shadow": Candidate(
-        default=Dial((LIVE_MINUTE, LIVE_MINUTE), 0.20), per_series={}),
+        default=Dial((LIVE_MINUTE, LIVE_MINUTE), 0.20), per_series={},
+        band_family=BOARD_FAMILY, band_from=BAND_FROM),
     # The live gate's minute and bar with gold excluded (gold lost at
     # every timing on the forward record).
     "v4-no-gold-shadow": Candidate(
@@ -132,12 +136,14 @@ CANDIDATES: dict[str, Candidate] = {
         default=None,
         per_series={WTI: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, min_side_prob=0.50),
                     BRENT: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, min_side_prob=0.50)},
-        prereg_at=datetime(2026, 11, 19, 6, tzinfo=UTC)),
+        prereg_at=datetime(2026, 11, 19, 6, tzinfo=UTC),
+        band_family=BOARD_FAMILY, band_from=BAND_FROM),
     "v4-spread3-shadow": Candidate(
         default=None,
         per_series={WTI: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, min_spread=0.03),
                     BRENT: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, min_spread=0.03)},
-        prereg_at=datetime(2026, 11, 19, 6, tzinfo=UTC)),
+        prereg_at=datetime(2026, 11, 19, 6, tzinfo=UTC),
+        band_family=BOARD_FAMILY, band_from=BAND_FROM),
 }
 
 
@@ -151,7 +157,6 @@ GAS_MOVE_GATE = 0.5
 GAS_PREREG_AT = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
 GAS_BAND_FAMILY = 2             # the prereg's own family: these two candidates
 SIDE50_LATE_PREREG_AT = datetime(2026, 12, 2, 0, 0, tzinfo=UTC)
-SIDE50_LATE_BAND_FAMILY = 47    # its prereg used the board's family; frozen at Dec 2's count
 _N = __import__("statistics").NormalDist()
 
 
@@ -218,7 +223,7 @@ CANDIDATES.update({
         default=None,
         per_series={s: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, min_side_prob=0.50, late_min=1)
                     for s in (WTI, BRENT)},
-        prereg_at=SIDE50_LATE_PREREG_AT, band_family=SIDE50_LATE_BAND_FAMILY),
+        prereg_at=SIDE50_LATE_PREREG_AT, band_family=BOARD_FAMILY),
 })
 
 
@@ -378,11 +383,9 @@ def evaluate(rows: list[dict], version: str, *, now: datetime,
     killed = not eligible and (days_run >= STOP_DAYS or n >= STOP_TRADES)
     band = None
     if candidate.band_family is not None:
-        from tradehub import edge_stats
-        got, at = edge_stats.first_verdict([(day, x) for (_s, day), x in trades],
-                                           candidate.band_family)
-        eligible, killed = got == "promote", got == "drop"
-        band = {"verdict": got, "trades_at": at, "family": candidate.band_family}
+        band = band_read([(day, x) for (_s, day), x in trades],
+                         candidate.band_family, candidate.band_from)
+        eligible, killed = band["verdict"] == "promote", band["verdict"] == "drop"
     return {
         "version": version,
         "windows": considered,
@@ -415,7 +418,6 @@ def evaluate(rows: list[dict], version: str, *, now: datetime,
 # path). Recomputed read-only from frozen journal rows, like the live
 # record. One RawShadow per prereg; RAW_SHADOWS registers them.
 
-RAW_MIN_TRADES = 150
 RAW_SERIES = {WTI: ("oil_wti_15m", "wti-15m-v2"),
               BRENT: ("oil_brent_15m", "brent-15m-v2")}
 
@@ -462,7 +464,7 @@ BIG_GAP = RawShadow("oil-big-gap-v1", "Big-gap v1 (vs raw rule)",
                     lambda d: gap_skip_reason(d["side"], d["p"], d["cost"]))
 RAW_SHADOWS = (TREND, BIG_GAP)
 TREND_VERSION, TREND_PREREG_AT = TREND.version, TREND.prereg_at
-TREND_MIN_TRADES, TREND_SERIES = RAW_MIN_TRADES, RAW_SERIES
+TREND_SERIES = RAW_SERIES
 
 
 def fee_ceil(cost: float) -> float:
@@ -520,8 +522,9 @@ def raw_decisions(shadow: RawShadow, rows: list[dict], settled: dict[str, int], 
 
 
 def raw_evaluate(shadow: RawShadow, decisions: list[dict], *, now: datetime) -> dict[str, Any]:
-    """The frozen grade over settled decisions: kept trades' day-
-    clustered low95, and the paired gain per window against the
+    """The grade over settled decisions: the anytime band on the kept trades
+    decides (2026-12-03 amendment). Reported beside it, not required: their
+    day-clustered low95, and the paired gain per window against the
     UNFILTERED raw rule (kept: 0; dropped: minus the raw trade's pnl)."""
     settled = [d for d in decisions if d["pnl"] is not None]
     kept = [(_et_day(d), d["pnl"]) for d in settled if d["action"] == "buy"]
@@ -529,6 +532,7 @@ def raw_evaluate(shadow: RawShadow, decisions: list[dict], *, now: datetime) -> 
     n = len(kept)
     low95 = clustered_low95(kept) if n else None
     paired = clustered_low95(deltas) if deltas else None
+    band = band_read(kept, BOARD_FAMILY, BAND_FROM)
     skips: dict[str, int] = {}
     for d in decisions:
         if d["reason"]:
@@ -542,9 +546,9 @@ def raw_evaluate(shadow: RawShadow, decisions: list[dict], *, now: datetime) -> 
             "paired_windows": len(deltas),
             "paired_low95": round(paired, 4) if paired is not None else None,
             "skips": skips,
-            "eligible": (n >= RAW_MIN_TRADES and low95 is not None and low95 > 0
-                         and paired is not None and paired > 0),
-            "killed": False,  # no stopping rule: it stays shadow until it passes
+            "band": band,
+            "eligible": band["verdict"] == "promote",
+            "killed": band["verdict"] == "drop",
             "days_run": max((now - shadow.prereg_at).days, 0) if shadow.prereg_at else 0}
 
 

@@ -4,7 +4,8 @@ docs/superpowers/specs/2026-11-14-fifteen-v4-shadow-family-prereg.md).
 
     python -m tradehub.scripts.fifteen_candidates_score
 
-Read-only against fifteen_window_offsets and fifteen_min_ticks. The
+Read-only against fifteen_window_offsets, fifteen_min_ticks, the journal
+and the blend, vol-regime and Binance gold decision tables. The
 only writes are gate_switch alerts in the watcher_alerts outbox when a
 candidate first becomes promotion-eligible or is killed -- the writer
 deduplicates on (version, event), so running this daily is the
@@ -20,6 +21,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
+from tradehub import fifteen_binance, fifteen_blend, fifteen_volregime
 from tradehub import fifteen_candidates as fc
 from tradehub.core.supabase_client import get_client
 from tradehub.fifteen_tracking import _tick_buckets, fetch_ticks
@@ -119,11 +121,31 @@ def main(argv: list[str] | None = None) -> int:
         if not (result["band"] and version in announced["eligible"]):
             _announce(client, result)
         report["candidates"].append(result)
-    # Raw-rule oil shadows: graded against the unfiltered raw rule, no kill.
+    # The raw-rule oil shadows, then the shadows that keep their own decision
+    # tables. Same band, same terminal verdict.
     for shadow in fc.RAW_SHADOWS:
+        if shadow.version in announced["killed"]:
+            report["candidates"].append(
+                {"version": shadow.version, "killed": True, "scored": False})
+            continue
         result = fc.raw_evaluate(
             shadow, [d for ds in fc.raw_read(shadow, client).values() for d in ds], now=now)
-        _announce(client, result)
+        if shadow.version not in announced["eligible"]:
+            _announce(client, result)
+        report["candidates"].append(result)
+    for module, baseline in ((fifteen_blend, "the live gate"), (fifteen_volregime, "the blend"),
+                             (fifteen_binance, "the live gate")):
+        version = module.SHADOW_VERSION
+        if version in announced["killed"]:
+            report["candidates"].append({"version": version, "killed": True, "scored": False})
+            continue
+        ev = module._evaluate(client)
+        result = {**ev, "version": version, "baseline": baseline, "prereg_at": module.PREREG_AT,
+                  "eligible": ev["band"]["verdict"] == "promote",
+                  "killed": ev["band"]["verdict"] == "drop",
+                  "days_run": max((now - datetime.fromisoformat(module.PREREG_AT)).days, 0)}
+        if version not in announced["eligible"]:
+            _announce(client, result)
         report["candidates"].append(result)
     print(json.dumps(report, indent=1))
     return 0

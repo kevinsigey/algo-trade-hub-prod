@@ -241,14 +241,6 @@ def test_halt_parity_with_the_live_rule(monkeypatch):
 
 # -- promotion -----------------------------------------------------------------
 
-def test_criterion_needs_all_three_legs():
-    assert blend.criterion_met(100, 0.01, 0.01)
-    assert not blend.criterion_met(99, 0.01, 0.01)
-    assert not blend.criterion_met(100, 0.0, 0.01)
-    assert not blend.criterion_met(100, 0.01, None)
-    assert not blend.criterion_met(100, None, 0.01)
-
-
 def _seed_promotable(supa, n=110):
     """n fresh settled blend wins, each paired against a live skip."""
     blend_rows, live_rows = [], []
@@ -266,42 +258,35 @@ def _seed_promotable(supa, n=110):
     supa.tables[rule.DECISIONS_TABLE] = live_rows
 
 
-def test_promotion_flips_state_and_revert_restores_it():
-    supa = FakeSupa()
-    _seed_promotable(supa)
-    out = blend.evaluate_promotion(supa, NOW)
-    assert out["promoted"] and out["trades"] == 110 and out["criterion_met"]
-    assert blend.current_state(supa) == "v2-blend"
-    assert blend.promoted_at(supa) == NOW.isoformat()
-    # A second evaluation never double-promotes.
-    assert not blend.evaluate_promotion(supa, NOW)["promoted"]
-    back = blend.revert_promotion(supa, NOW, reason="check")
-    assert back["reverted"] and blend.current_state(supa) == "v1"
+def _seed_band(supa, pnl, n=400):
+    """n settled buys, 40 a day from Dec 3, the first day the band is read."""
+    start = datetime(2026, 12, 3, 13, tzinfo=UTC)
+    supa.tables[blend.DECISIONS_TABLE] = [
+        {"series": "KXNATGAS15M", "target": f"kalshi:D{i}", "action": "buy", "pnl": pnl, "outcome": 1,
+         "window_open": (start + timedelta(days=i // 40, minutes=15 * (i % 40))).isoformat()}
+        for i in range(n)]
 
 
-def test_a_reversal_holds_until_new_evidence_earns_the_flip_again():
+def test_a_band_pass_is_recorded_but_never_flips_the_gate():
+    supa = FakeSupa()
+    _seed_band(supa, 0.40)
+    out = blend.evaluate_daily(supa, NOW)
+    assert out["criterion_met"] and out["band"]["verdict"] == "promote" and out["promoted"] is False
+    assert blend.current_state(supa) == "v1" and not supa.tables.get(blend.PROMOTIONS_TABLE)
+    _seed_band(supa, -0.40)
+    assert blend._evaluate(supa)["band"]["verdict"] == "drop"
+
+
+def test_a_reversal_starts_a_new_segment():
     supa = FakeSupa()
     _seed_promotable(supa)
-    blend.evaluate_promotion(supa, NOW)
-    blend.revert_promotion(supa, NOW + timedelta(hours=1), reason="operator")
-    # The same settled segment cannot undo the reversal on the next pass.
-    out = blend.evaluate_promotion(supa, NOW + timedelta(hours=2))
-    assert out["promoted"] is False and out["trades"] == 0
-    assert blend.current_state(supa) == "v1"
-    # Windows opened after the reversal are a new segment: they can earn it.
-    for i in range(110):
-        target = f"kalshi:R{i}"
-        supa.tables[blend.DECISIONS_TABLE].append(
-            {"series": "KXNATGAS15M", "target": target,
-             "window_open": "2026-11-12T18:00:00+00:00",
-             "gate_version": "v2-blend-shadow", "action": "buy",
-             "pnl": 0.40, "outcome": 1})
-        supa.tables[rule.DECISIONS_TABLE].append(
-            {"series": "KXNATGAS15M", "target": target,
-             "window_open": "2026-11-12T18:00:00+00:00",
-             "gate_version": "v1", "action": "skip", "pnl": None, "outcome": 1})
-    out = blend.evaluate_promotion(supa, NOW + timedelta(hours=3))
-    assert out["promoted"] and blend.current_state(supa) == "v2-blend"
+    supa.tables[blend.PROMOTIONS_TABLE] = [
+        {"id": 1, "created_at": NOW.isoformat(), "kind": "promotion",
+         "from_version": "v1", "to_version": "v2-blend", "evidence": {}}]
+    assert blend.current_state(supa) == "v2-blend" and blend.promoted_at(supa) == NOW.isoformat()
+    assert blend._evaluate(supa)["trades"] == 110
+    assert blend.revert_promotion(supa, NOW + timedelta(hours=1), reason="operator")["reverted"]
+    assert blend.current_state(supa) == "v1" and blend._evaluate(supa)["trades"] == 0
 
 
 def test_an_unpersistable_weight_writes_no_decision(monkeypatch):
@@ -375,7 +360,7 @@ def test_promoted_blend_stamps_live_decisions_until_reverted(monkeypatch):
     assert rows[TARGET]["gate_version"] == "v1"
 
 
-def test_summary_reports_weights_and_the_frozen_criterion():
+def test_summary_reports_weights_and_the_band():
     supa = FakeSupa()
     _seed_promotable(supa, n=5)
     supa.tables[blend.WEIGHTS_TABLE] = [
@@ -383,6 +368,6 @@ def test_summary_reports_weights_and_the_frozen_criterion():
          "raw_slope": 0.42, "n_contested": 37, "computed_at": NOW.isoformat()}]
     out = blend.summary(supa)
     assert out["gate_version"] == "v2-blend-shadow"
-    assert out["promotion"]["criterion"]["min_trades"] == 100
+    assert out["promotion"]["criterion"] == {"verdict": "inconclusive", "trades_at": None, "family": 47}
     assert out["promotion"]["state"] == "v1" and out["fresh"]["trades"] == 5
     assert out["weights"]["KXNATGAS15M"]["weight"] == 0.42

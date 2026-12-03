@@ -156,14 +156,14 @@ def test_pooled_oil_card_doubles_trades_and_adds_no_family():
 
     pool, cards = {}, []
     for series in ("KXWTI15M", "KXBRENT15M"):
-        args = ("v4-side50-shadow", "side50", series, trades(series, [0.1, -0.05] * 20), {})
+        args = ("v4-no-gold-shadow", "no gold", series, trades(series, [0.1, -0.05] * 20), {})
         kw = {"fill_short": 1, "needed": 100, "extra_windows": None}
         pool.setdefault(args[0], {})[series] = (args, kw)
         cards.append({"series": series, "commodity": series, "models": [model_row(*args, **kw)]})
     pool["gas-only"] = {"KXNATGAS15M": (("gas-only", "g", "KXNATGAS15M", [], {}),
                                         {"fill_short": 0, "needed": 100})}
     oil = pooled_oil(pool)
-    assert [m["version"] for m in oil["models"]] == ["v4-side50-shadow"]
+    assert [m["version"] for m in oil["models"]] == ["v4-no-gold-shadow"]
     [m] = oil["models"]
     assert (m["trades"], m["fill_short"], m["progress"]["needed"]) == (80, 2, 200)
     cards.append(oil)
@@ -240,3 +240,37 @@ def test_a_copied_model_does_not_move_the_board():
         return models[0]["edge"]["p_edge"]
 
     assert weak_chance(8) == pytest.approx(weak_chance(1), abs=0.001)
+
+
+def test_every_running_test_is_on_the_band_and_the_killed_ones_are_not():
+    from tradehub.fifteen_board import band_family, needed_per_market
+    for v in ("v4-edge20-shadow", "v4-side50-shadow", "v4-spread3-shadow", "oil-trend-agree-v1", "oil-big-gap-v1",
+              "v2-blend-shadow", "v3-volregime-shadow", "v5-binance-gold-shadow", "v7-side50-late-shadow"):
+        assert band_family(v) == 47, v
+    assert band_family("live") == 1 and band_family("v6-gas-basis-shadow") == 2
+    for v in ("v4-no-gold-shadow", "v4-late-window-shadow", "v4-per-commodity-shadow"):
+        assert band_family(v) is None
+    assert 300 <= needed_per_market("live", 1) <= 360
+    assert 580 <= 2 * needed_per_market("oil-big-gap-v1", 2) <= 640
+
+
+def test_the_main_rule_carries_its_own_lasting_verdict_per_market():
+    from datetime import datetime, timedelta, timezone
+    from tradehub.fifteen_board import model_row
+
+    def trades(pnls, start):
+        return [{"target": f"t{start.day}-{i}", "cost": 0.5, "pnl": p,
+                 "frozen_at": (start + timedelta(days=i // 50, minutes=15 * (i % 50))).isoformat()}
+                for i, p in enumerate(pnls)]
+
+    def row(ts, version="live"):
+        return model_row(version, version, "KXCOPPER15M", ts, {}, fill_short=0, needed=100)
+
+    dec = datetime(2026, 12, 3, 12, tzinfo=timezone.utc)
+    bad, good = trades([-0.2] * 400, dec), trades([0.3] * 400, dec + timedelta(days=10))
+    assert row(bad)["verdict"] == "drop"
+    assert row(bad + good)["verdict"] == "drop"   # later winners never reopen it
+    # A day it would have cleared before the rule existed decides nothing.
+    nov = datetime(2026, 11, 10, 12, tzinfo=timezone.utc)
+    assert row(trades([-0.2] * 400, nov))["verdict"] == "inconclusive"
+    assert "verdict" not in row(bad, "v4-edge20-shadow")
