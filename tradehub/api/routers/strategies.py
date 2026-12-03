@@ -102,6 +102,27 @@ def _weekend_fade(_supa, row):
                    f"{ins.get('mean_pct')}% each after cost")
 
 
+def _oil_stop_loss(_supa, row):
+    """From the daily snapshot (#647); no table. `needed` is a planning number:
+    the band decides. Stale past 4 days reads as no read."""
+    from tradehub import snapshots
+
+    snap = snapshots.read_snapshot("oil_stop_loss", max_age_seconds=4 * 86400)
+    if snap is None:
+        raise LookupError("no fresh oil_stop_loss snapshot")
+    s = snap["payload"]["summary"]
+    by = s["by_status"]
+    row["n"], row["status"] = s["n"], s["state"]
+    row["score"], row["score_label"] = s["diff_cents"], "¢ a trade vs holding"
+    band = ("band after 5 days" if s["band_lo_cents"] is None
+            else f"band {s['band_lo_cents']:+.1f} to {s['band_hi_cents']:+.1f}¢")
+    row["note"] = (f"{by.get('stopped', 0)} stopped, {band}; not counted: "
+                   f"{by.get('no_stop', 0)} bought at 35¢ or less, "
+                   f"{by.get('gap', 0) + by.get('unsettled', 0)} unmeasurable")
+
+
+FILE_BACKED = (_weekend_fade, _oil_stop_loss)  # served without a DB
+
 TRIALS = [
     ("oil-hourly-v7", "Hourly oil v7 (realised-vol spread)",
      "Does a 1-minute realised-vol spread forecast WTI hourly better than v4?", 300, "settled pairs", _oil_v7),
@@ -115,6 +136,9 @@ TRIALS = [
      "Do the debate verdicts beat their peers over 20–60 days?", 40, "passing verdicts", _valuation),
     ("weekend-fade", "Weekend fade",
      "Do SPY/QQQ run against BTC's weekend move after the open?", 40, "forward trades", _weekend_fade),
+    ("oil-stop-loss", "Oil stop-loss at 35¢",
+     "Does selling a 15-minute oil trade once its bid hits 35¢ beat holding it to the close?",
+     350, "scored trades", _oil_stop_loss),
 ]
 
 
@@ -123,7 +147,7 @@ def strategies_trials(supabase=Depends(get_supabase)) -> dict:
     out = []
     for id_, name, tests, needed, unit, fill in TRIALS:
         row = _row(id_, name, tests, needed, unit)
-        if supabase is not None or fill is _weekend_fade:  # file-backed: no DB needed
+        if supabase is not None or fill in FILE_BACKED:
             try:
                 fill(supabase, row)
             except Exception:  # noqa: BLE001 -- one bad store never hides the others
