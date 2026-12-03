@@ -34,7 +34,10 @@ COPY tradehub/ ./tradehub/
 COPY shared/ ./shared/
 COPY market_sentiment_tool/backend/ ./market_sentiment_tool/backend/
 COPY --from=frontend-build /app/market_sentiment_tool/dist ./market_sentiment_tool/dist
+# MALLOC_ARENA_MAX: glibc otherwise keeps freed memory in up to 8 arenas per core,
+# and the threaded API shares one small memory limit with every job (OOM 2026-12-03).
 ENV PYTHONPATH=/app \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    MALLOC_ARENA_MAX=2
 EXPOSE 8000
 CMD ["sh", "-c", "uvicorn tradehub.api.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
