@@ -64,13 +64,13 @@ def fetch_targets(supa, family: str, since: datetime, until: datetime) -> list[d
         ("cutoff_at",))
 
 
-def fetch_ticks(supa, series: str, close_times: list[str]) -> list[dict]:
+def fetch_ticks(supa, series: str, close_times: list[str], columns: str = "*") -> list[dict]:
     """The per-minute tape's rows for one Kalshi series at the given window closes."""
     out = []
     for chunk in store._chunks(sorted(set(close_times))):
         out += store.select_all(
             supa, TICKS_TABLE,
-            lambda q, c=chunk: q.eq("series", series).in_("close_time", c), ("close_time",))
+            lambda q, c=chunk: q.eq("series", series).in_("close_time", c), ("close_time",), columns)
     return out
 
 

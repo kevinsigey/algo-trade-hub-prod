@@ -21,12 +21,14 @@ PAGE = 1000  # PostgREST returns at most 1000 rows per request, so reads page ex
 IN_CHUNK = 200  # keep `in.(...)` filters well under URL length limits
 
 
-def select_all(supa, table: str, build: Callable[[Any], Any], order: tuple[str, ...]) -> list[dict[str, Any]]:
-    """Read every matching row through ordered `.range()` pages (see api/main.py `_fetch_all`)."""
+def select_all(supa, table: str, build: Callable[[Any], Any], order: tuple[str, ...],
+               columns: str = "*") -> list[dict[str, Any]]:
+    """Read every matching row through ordered `.range()` pages (see api/main.py `_fetch_all`).
+    `columns` narrows a big read: whole rows of the 15-minute tables ran the site out of memory."""
     rows: list[dict[str, Any]] = []
     lo = 0
     while True:
-        query = build(supa.table(table).select("*"))
+        query = build(supa.table(table).select(columns))
         for col in order:  # postgrest-py's order() takes ONE column per call
             query = query.order(col)
         chunk = query.range(lo, lo + PAGE - 1).execute().data or []

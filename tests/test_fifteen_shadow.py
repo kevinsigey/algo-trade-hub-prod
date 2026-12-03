@@ -276,7 +276,7 @@ def test_decisions_summary_never_counts_shadow_rows(monkeypatch):
     shadow_rows = [{"action": "buy", "reason": None} for _ in range(7)]
     decision_rows = [{"action": "buy", "reason": None}, {"action": "skip", "reason": "halt"}]
 
-    def select_all(supa, table, build, order):
+    def select_all(supa, table, build, order, columns="*"):
         return shadow_rows if table == shadow.SHADOW_TABLE else decision_rows
 
     monkeypatch.setattr(rule.store, "select_all", select_all)

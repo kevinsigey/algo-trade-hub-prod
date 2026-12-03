@@ -247,10 +247,18 @@ def _read(supa, table: str, build=None) -> list[dict]:
     return blend_read(supa, table, build)
 
 
-def _fills(supa, rows: list[dict]) -> dict:
+def _fill_minutes() -> set[int]:
+    """Every minute a candidate can buy at."""
+    from tradehub.fifteen_candidates import CANDIDATES
+    dials = [d for c in CANDIDATES.values() for d in (c.default, *c.per_series.values()) if d]
+    return {k for d in dials for k in range(d.minutes[0], d.minutes[1] + d.late_min + 1)}
+
+
+def _fills(supa, rows: list[dict], minutes: set[int]) -> dict:
     """Ask sizes from the minute tape, keyed (series, close_time,
     offset_min) -> {"yes": size|None, "no": size|None} -- the
-    candidates scorer's own bucketing (fifteen_candidates_score._fills)."""
+    candidates scorer's own bucketing (fifteen_candidates_score._fills),
+    kept only for the `minutes` something trades at."""
     from tradehub.fifteen_tracking import _tick_buckets, fetch_ticks
     closes: dict[str, set[str]] = {}
     for row in rows:
@@ -258,12 +266,14 @@ def _fills(supa, rows: list[dict]) -> dict:
     fills: dict = {}
     for series, close_times in sorted(closes.items()):
         by_close: dict[str, list[dict]] = {}
-        for tick in fetch_ticks(supa, series, sorted(close_times)):
+        for tick in fetch_ticks(supa, series, sorted(close_times),
+                                "close_time,elapsed_min,yes_ask_size,no_ask_size"):
             by_close.setdefault(str(tick["close_time"]), []).append(tick)
         for close_time, ticks in by_close.items():
             for k, tick in _tick_buckets(ticks).items():
-                fills[(series, close_time, k)] = {"yes": tick.get("yes_ask_size"),
-                                                  "no": tick.get("no_ask_size")}
+                if k in minutes:
+                    fills[(series, close_time, k)] = {"yes": tick.get("yes_ask_size"),
+                                                      "no": tick.get("no_ask_size")}
     return fills
 
 
@@ -388,7 +398,9 @@ def board(supa) -> dict[str, Any]:
     offsets = journal_store.select_all(
         supa, "fifteen_window_offsets",
         lambda q: q.gte("close_time", "2026-11-14T00:00:00+00:00"),
-        ("close_time", "series", "target", "offset_min"))
+        ("close_time", "series", "target", "offset_min"),
+        "series,target,close_time,offset_min,prob_up,prob_source,yes_bid,yes_ask,"
+        "side,side_cost,edge_net,outcome,pnl")
     # close_time by (series, target) for the live trades' tape lookups.
     close_by_target = {}
     for row in offsets:
@@ -400,8 +412,9 @@ def board(supa) -> dict[str, Any]:
     blend_trades, blend_out = _decisions_trades(supa, fifteen_blend)
     vol_trades, vol_out = _decisions_trades(supa, fifteen_volregime)
     bin_trades, bin_out = _decisions_trades(supa, fifteen_binance)
-    fills = _fills(supa, offsets + [t for trades in (blend_trades, vol_trades, bin_trades)
-                                    for ts in trades.values() for t in ts])
+    traded = [t for trades in (blend_trades, vol_trades, bin_trades)
+              for ts in trades.values() for t in ts]
+    fills = _fills(supa, offsets + traded, _fill_minutes() | {int(t["offset"]) for t in traded})
     candidates = _candidate_trades(supa, offsets, fills)
     from tradehub import fifteen_candidates as fc
     raw_shadows = [(sh, fc.raw_read(sh, supa)) for sh in fc.RAW_SHADOWS]

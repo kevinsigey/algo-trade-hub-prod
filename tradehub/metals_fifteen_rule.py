@@ -71,11 +71,11 @@ def _session_split(trades: list[dict]) -> dict[str, Any]:
             "closed": _family._stats([t for t in forward if not futures_open(t["frozen_at"])])}
 
 
-def _read_rows(supa, table: str) -> list[dict]:
+def _read_rows(supa, table: str, columns: str = "*") -> list[dict]:
     """This family's rows of a shared tracking table (the tables are keyed by
     series; the oil family's rows in them are not this record's business)."""
     try:
-        rows = store.select_all(supa, table, lambda q: q, ("id",))
+        rows = store.select_all(supa, table, lambda q: q, ("id",), columns)
     except Exception:  # noqa: BLE001
         return []
     return [r for r in rows if r.get("series") in KALSHI_SERIES]
@@ -98,7 +98,8 @@ def _decisions_summary(supa) -> dict[str, Any]:
 def _offsets_summary(supa) -> dict[str, Any]:
     """The entry-time dataset for the metals windows only, in the family's shape."""
     groups: dict[int, list[dict]] = {}
-    for r in _read_rows(supa, OFFSETS_TABLE):
+    for r in _read_rows(supa, OFFSETS_TABLE,
+                        "series,offset_min,target,edge_net,pnl,move_to_settle_bps,move_to_60m_bps"):
         groups.setdefault(int(r["offset_min"]), []).append(r)
 
     def mean(xs: list[float], digits: int) -> float | None:
