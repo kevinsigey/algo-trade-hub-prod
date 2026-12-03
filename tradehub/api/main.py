@@ -91,8 +91,8 @@ def _warm_swr_caches() -> None:
         supabase = get_supabase()
         if supabase is None:
             return
-        _FIFTEEN_RULE_CACHE.get(lambda: _fifteen_rule_payload(supabase, strict=True),
-                                client=supabase)
+        _seed_fifteen_rule(supabase)
+        _FIFTEEN_RULE_CACHE.get(lambda: _build_fifteen_rule(supabase), client=supabase)
         from tradehub.gaps.report import desk
 
         _GAP_DESK_CACHE.get(lambda: desk(supabase, datetime.now(timezone.utc)),
@@ -201,7 +201,7 @@ for _r in (system.router, portfolio.router, workshop.router, ideas.router,
 # moved, so main re-exports them from their routers.
 from tradehub.api.routers.workshop import _fred_start, _latest_saved_map, _play_check  # noqa: E402,F401
 from tradehub.api.routers.ideas import _IDEAS_CACHE, _IDEAS_REBUILD, _build_ideas, _bust_ideas_cache, _today  # noqa: E402,F401
-from tradehub.api.routers.oil import _FIFTEEN_RULE_CACHE, _fifteen_rule_payload, oil_fifteen_rule  # noqa: E402,F401
+from tradehub.api.routers.oil import _FIFTEEN_RULE_CACHE, _build_fifteen_rule, _seed_fifteen_rule, oil_fifteen_rule  # noqa: E402,F401
 from tradehub.api.routers.desks import _GAP_DESK_CACHE  # noqa: E402,F401
 from tradehub.api.routers.journal import get_scoreboard, get_shadow_performance  # noqa: E402,F401
 from tradehub.api.routers.ideas import _ideas_fingerprint, _rebuild_ideas_in_background  # noqa: E402,F401
