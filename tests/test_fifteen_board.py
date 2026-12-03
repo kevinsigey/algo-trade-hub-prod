@@ -240,3 +240,20 @@ def test_a_copied_model_does_not_move_the_board():
         return models[0]["edge"]["p_edge"]
 
     assert weak_chance(8) == pytest.approx(weak_chance(1), abs=0.001)
+
+
+def test_fills_reads_four_columns_and_keeps_only_the_minutes_something_trades_at(monkeypatch):
+    # Whole rows of every minute ran the site's container out of memory (2026-12-03).
+    from tradehub import fifteen_tracking
+    from tradehub.fifteen_board import _fill_minutes, _fills
+    asked = []
+
+    def ticks(_supa, _series, closes, columns="*"):
+        asked.append(columns)
+        return [{"close_time": closes[0], "elapsed_min": k, "yes_ask_size": k * 10, "no_ask_size": k} for k in range(16)]
+
+    monkeypatch.setattr(fifteen_tracking, "fetch_ticks", ticks)
+    got = _fills(None, [{"series": "KXWTI15M", "close_time": "c1"}], {5, 12})
+    assert got == {("KXWTI15M", "c1", 5): {"yes": 50, "no": 5}, ("KXWTI15M", "c1", 12): {"yes": 120, "no": 12}}
+    assert asked == ["close_time,elapsed_min,yes_ask_size,no_ask_size"]
+    assert {5, 6, 11, 12, 13} == _fill_minutes()

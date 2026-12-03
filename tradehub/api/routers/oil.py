@@ -5,6 +5,7 @@ the app in main.py includes this router, so every path is unchanged.
 
 import logging
 import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -56,6 +57,9 @@ def oil_itm_record(supabase=Depends(get_supabase)) -> dict:
 # visitors get the last build instantly, one background rebuild refreshes
 # it, and only a cold cache ever waits (once, shared under the lock).
 _FIFTEEN_RULE_CACHE = SwrCache(120)
+# One uncached fallback build at a time: a burst of them ran the container out
+# of memory (2026-12-03).
+_FIFTEEN_RULE_FALLBACK = threading.Lock()
 
 
 @router.get("/api/oil/fifteen-rule", tags=["Oil"])
@@ -69,7 +73,8 @@ def oil_fifteen_rule(supabase=Depends(get_supabase)) -> dict:
         # A cold build failed and the cache holds no last-good payload:
         # serve the fail-soft empty record uncached, exactly as this
         # endpoint behaved before the cache existed.
-        return _fifteen_rule_payload(supabase)
+        with _FIFTEEN_RULE_FALLBACK:
+            return _fifteen_rule_payload(supabase)
 
 
 def _fifteen_rule_payload(supabase, *, strict: bool = False) -> dict:

@@ -215,11 +215,11 @@ def _session_split(trades: list[dict]) -> dict[str, Any]:
             "closed": _stats([t for t in forward if not futures_open(t["frozen_at"])])}
 
 
-def _read_rows(supa, table: str) -> list[dict]:
+def _read_rows(supa, table: str, columns: str = "*") -> list[dict]:
     """This family's rows of a tracking table, or [] while the table is not there yet (code reaches
     production before its migration does; an absent table reads as an empty record, never an error)."""
     try:
-        rows = store.select_all(supa, table, lambda q: q, ("id",))
+        rows = store.select_all(supa, table, lambda q: q, ("id",), columns)
     except Exception:  # noqa: BLE001
         return []
     return [r for r in rows if r.get("series") not in METALS_KALSHI_SERIES]
@@ -243,7 +243,8 @@ def _offsets_summary(supa) -> dict[str, Any]:
     """The entry-time dataset in one view: per minute offset, how many windows were priced there,
     the mean net edge on offer, and what entering at that minute would have made."""
     groups: dict[int, list[dict]] = {}
-    for r in _read_rows(supa, OFFSETS_TABLE):
+    for r in _read_rows(supa, OFFSETS_TABLE,
+                        "series,offset_min,target,edge_net,pnl,move_to_settle_bps,move_to_60m_bps"):
         groups.setdefault(int(r["offset_min"]), []).append(r)
 
     def mean(xs: list[float], digits: int) -> float | None:
