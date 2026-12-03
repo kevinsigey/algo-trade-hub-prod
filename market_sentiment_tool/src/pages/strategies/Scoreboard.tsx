@@ -57,13 +57,22 @@ const marketName = (c: string) => (c.startsWith("Oil (") ? "Oil" : c);
 type Status = "Testing" | "Propose" | "Dropped";
 const STATUS_TONE: Record<Status, string> = {
   Testing: "border-sky-500/50 text-sky-300", Propose: "border-emerald-500/50 text-emerald-300",
-  Dropped: "border-slate-700 text-slate-500",
+  Dropped: "border-slate-700 text-slate-400",
 };
 const STATUS_WHY: Record<Status, string> = {
   Testing: "Its band still crosses +2¢, so it keeps recording.",
   Propose: "Its whole band cleared +2¢. It waits for Kevin's decision; nothing switches on by itself.",
   Dropped: "Judged not worth trading. The record stays here.",
 };
+/** The main rule is already running, so its verdict reads differently from a test's. */
+const MAIN_WHY: Record<Status, string> = {
+  Testing: STATUS_WHY.Testing,
+  Propose: "Its whole band cleared +2¢ in this market. Nothing changes by itself.",
+  Dropped: "Its whole band fell under +2¢ in this market. Nothing stops by itself; Kevin decides.",
+};
+const whyOf = (r: Row) =>
+  r.status === "Testing" && r.tooNew ? "Too new for a band (under 10 trades or 5 days), so it keeps recording."
+    : (r.lead.version === "live" ? MAIN_WHY : STATUS_WHY)[r.status];
 const StatusChip = ({ status }: { status: Status }) => (
   <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${STATUS_TONE[status]}`}>{status}</span>
 );
@@ -152,7 +161,7 @@ function ScoreRow({ r }: { r: Row }) {
               className={`${COLS} w-full px-3 py-1 text-left text-xs tabular-nums text-slate-300 hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 sm:px-4`}>
         <span className="sm:truncate">
           <span className="text-sm font-medium text-white">{r.name}</span>
-          {r.where && <span className="hidden text-slate-500 sm:inline"> · {r.where}</span>}
+          {r.where && <span className="block text-[11px] text-slate-400 sm:inline sm:text-xs"><span className="hidden sm:inline"> · </span>{r.where}</span>}
         </span>
         <span className="hidden text-right sm:block">{m.trades}</span>
         <span className={`text-right ${toneOf(m.net_cents) ?? "text-slate-400"}`}>{net}</span>
@@ -163,7 +172,7 @@ function ScoreRow({ r }: { r: Row }) {
       {open && (
         <FullView title={full} onClose={() => setOpen(false)}>
           <p className="text-sm text-slate-300">{r.what}.</p>
-          <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-400"><StatusChip status={r.status} /> {STATUS_WHY[r.status]}</p>
+          <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-400"><StatusChip status={r.status} /> {whyOf(r)}</p>
           {m.version !== "live" && r.models.length > 1 && (
             <p className="mt-2 text-xs text-slate-500">The row shows {r.where}. The verdict reads all its markets together.</p>
           )}

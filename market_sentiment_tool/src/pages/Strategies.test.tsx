@@ -322,6 +322,14 @@ describe("Strategies", () => {
     expect(screen.queryByRole("list", { name: "Variations on trial" })).toBeNull();
   });
 
+  it("never says the running main rule has stopped when its verdict is a drop", async () => {
+    page({ account_start: 20, commodities: [
+      { series: "KXGOLD15M", commodity: "Gold", models: [boardModel("live", "Live rule", "KXGOLD15M", 300, 300, -4, { ...edge(0.1), verdict: "drop" })] }] });
+    fireEvent.click(await screen.findByRole("button", { name: /^Main rule · Gold: .*, Dropped$/ }));
+    const view = screen.getByRole("dialog", { name: "Main rule · Gold" });
+    expect(within(view).getByText(/Nothing stops by itself; Kevin decides\./)).toBeInTheDocument();
+  });
+
   it("shows WTI and Brent as their own rows when there is no pooled oil card", async () => {
     const live = (series: string) => boardModel("live", "Live rule", series, 40, 300, 5, edge(series === "KXWTI15M" ? 0.9 : 0.8));
     page({ account_start: 20, commodities: [wti([live("KXWTI15M")]),
