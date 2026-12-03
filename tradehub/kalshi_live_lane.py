@@ -32,6 +32,7 @@ Hard rules, all enforced here or in the client guard:
 
 from __future__ import annotations
 
+import itertools
 import math
 import os
 from datetime import datetime, timedelta, timezone
@@ -494,7 +495,6 @@ def _observe_prod_live(supa, d: dict, base_row: dict, contracts: int,
 # found after the fact, so forward paper only. Never places an order.
 CONFIRM_VERSION = "confirm-shadow-v1"
 CONFIRM_MAX_LAG = timedelta(seconds=60)    # in-sample read the ask ~30s-1min after freeze
-CONFIRM_VERDICT_AT = 150                   # settled confirmed trades
 
 
 def observe_confirm_shadow(supa, now: datetime, prod_keys: set | None,
@@ -541,37 +541,40 @@ def observe_confirm_shadow(supa, now: datetime, prod_keys: set | None,
             summary["errors"].append(f"confirm observe {d['target']}: {exc}")
 
 
+def _band_cents(items: list[tuple[str, float]]) -> tuple[float | None, float | None]:
+    """The anytime band on (ET day, $/contract) items, in cents; None until
+    edge_stats.MIN_DAYS days."""
+    from tradehub import edge_stats
+    block = edge_stats.edge_block(edge_stats.cluster_stats(items), 1)
+    return (block["band_lo"], block["band_hi"]) if block else (None, None)
+
+
 def confirm_shadow(rows: list[dict]) -> dict:
-    """Scoreboard for the market-confirms shadow. The verdict set is the
-    first CONFIRM_VERDICT_AT confirmed trades by window close, read only
-    once every one of them has settled, so a late-settling early window
-    can't reshuffle it: terminal. low95 above 0 -> propose, else kill."""
+    """Scoreboard for the market-confirms shadow. The verdict is the first
+    end-of-day band to clear (edge_stats.first_verdict): terminal. It reads
+    fills by window close up to the first unsettled one, so a late-settling
+    early window can't reshuffle it. Band above +2c -> propose, under -> kill."""
+    from tradehub import edge_stats
     mine = [r for r in rows if r.get("gate_version") == CONFIRM_VERSION]
     fills = sorted((r for r in mine if r["status"] == "would_fill"),
                    key=lambda r: _dt(r["window_close"]))
     settled = [r for r in fills if r.get("pnl") is not None]
 
-    def stats(part: list[dict]) -> tuple[float | None, float | None]:
-        items = [((r["series"], _dt(r["window_close"]).astimezone(ET)
-                   .date().isoformat()), float(r["pnl"]) * 100.0) for r in part]
-        if not items:
-            return None, None
-        return sum(v for _, v in items) / len(items), clustered_low95(items)
+    def items(part: list[dict]) -> list[tuple[str, float]]:
+        return [(_dt(r["window_close"]).astimezone(ET).date().isoformat(), float(r["pnl"]))
+                for r in part]
 
-    net, low = stats(settled)
-    first = fills[:CONFIRM_VERDICT_AT]
-    verdict = "recording"
-    if len(first) == CONFIRM_VERDICT_AT and all(r.get("pnl") is not None for r in first):
-        _, vlow = stats(first)  # unrounded: a hair above 0 still passes
-        verdict = "propose" if vlow is not None and vlow > 0 else "kill"
-    net = None if net is None else round(net, 2)
-    low = None if low is None else round(low, 2)
+    ready = list(itertools.takewhile(lambda r: r.get("pnl") is not None, fills))
+    got, at = edge_stats.first_verdict(items(ready))
+    lo, hi = _band_cents(items(settled))
+    net = sum(x for _d, x in items(settled)) / len(settled) * 100 if settled else None
     return {"version": CONFIRM_VERSION, "observed": len(mine),
             "confirmed": len(fills), "settled": len(settled),
             "wins": sum(1 for r in settled if float(r["pnl"]) > 0),
             "pnl_usd": round(sum(float(r["pnl"]) for r in settled), 2),
-            "net_per_contract_cents": net, "low95_cents": low,
-            "verdict_at": CONFIRM_VERDICT_AT, "verdict": verdict}
+            "net_per_contract_cents": None if net is None else round(net, 2),
+            "band_lo_cents": lo, "band_hi_cents": hi, "verdict_trades": at,
+            "verdict": {"promote": "propose", "drop": "kill"}.get(got, "recording")}
 
 
 # -- reconcile / settle ---------------------------------------------------------
@@ -1379,8 +1382,18 @@ def fell_shadow(rows: list[dict]) -> dict:
     for r in fills:  # split on the decision's freeze time, as the prereg says
         (forward if _dt(r.get("frozen_at") or r["created_at"]) >= FELL_PREREG_AT
          else in_sample).append(r)
+    # What skipping the flagged fills would have saved, per contract: a band
+    # above zero means they lose, so skipping helps; under zero, it hurts.
+    from tradehub import edge_stats
+    saved = [(_dt(r.get("frozen_at") or r["created_at"]).astimezone(ET).date().isoformat(),
+              -float(r.get("pnl") or 0) / int(r["contracts_filled"]))
+             for r in forward if fell(r) >= FELL_THRESHOLD - 1e-9]
+    got, _at = edge_stats.first_verdict(saved, min_edge=0.0)
+    lo, hi = _band_cents(saved)
     return {"threshold": FELL_THRESHOLD, "prereg_at": _iso(FELL_PREREG_AT),
-            "forward": block(forward), "in_sample": block(in_sample)}
+            "forward": block(forward), "in_sample": block(in_sample),
+            "saved_lo_cents": lo, "saved_hi_cents": hi,
+            "verdict": {"promote": "propose", "drop": "kill"}.get(got, "recording")}
 
 
 def build_scoreboard(supa, now: datetime) -> dict:

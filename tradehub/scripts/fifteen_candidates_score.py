@@ -48,7 +48,8 @@ def _announce(client, result: dict) -> None:
     elif result["killed"]:
         write_gate_alert(
             client, family=FAMILY, version=version, event="killed",
-            title=f"{version} killed by its stopping rule",
+            title=(f"{version} dropped: its band is under +2c" if result.get("band")
+                   else f"{version} killed by its stopping rule"),
             body=(f"{result['trades']} fresh trades over {result['days_run']} "
                   f"days without clearing the promotion bar (net "
                   f"{result['net_per_contract']} per contract, low95 "
@@ -57,20 +58,21 @@ def _announce(client, result: dict) -> None:
             evidence=result)
 
 
-def _already_killed(client) -> set[str]:
-    """Versions whose killed alert already exists. The kill is
+def _announced(client) -> dict[str, set[str]]:
+    """Versions whose killed / eligible alert already exists. A kill is
     terminal (preregistration): those candidates are not scored again
-    and no later 'eligible' alert may fire for them."""
+    and no later 'eligible' alert may fire for them. A band candidate's
+    'eligible' is terminal too: see main()."""
     rows = store.select_all(
         client, ALERTS_TABLE,
         lambda q: q.eq("kind", "gate_switch").eq("family", FAMILY),
         ("id",))
-    killed = set()
+    out: dict[str, set[str]] = {"killed": set(), "eligible": set()}
     for row in rows:
         ev = row.get("evidence") or {}
-        if ev.get("event") == "killed" and ev.get("version"):
-            killed.add(ev["version"])
-    return killed
+        if ev.get("event") in out and ev.get("version"):
+            out[ev["event"]].add(ev["version"])
+    return out
 
 
 def _fills(client, rows: list[dict]) -> dict:
@@ -102,17 +104,20 @@ def main(argv: list[str] | None = None) -> int:
         lambda q: q.gte("close_time", fc.PREREG_AT.isoformat()),
         ("close_time", "series", "target", "offset_min"))
     fills = _fills(client, rows)
-    killed_before = _already_killed(client)
+    announced = _announced(client)
     now = datetime.now(UTC)
     report = {"evaluated_at": now.isoformat(), "offset_rows": len(rows),
               "candidates": []}
     for version in fc.CANDIDATES:
-        if version in killed_before:
+        if version in announced["killed"]:
             report["candidates"].append(
                 {"version": version, "killed": True, "scored": False})
             continue
         result = fc.evaluate(rows, version, now=now, fills=fills)
-        _announce(client, result)
+        # The first band verdict announced stands: a window that settles
+        # late can change the replayed days, never the delivered verdict.
+        if not (result["band"] and version in announced["eligible"]):
+            _announce(client, result)
         report["candidates"].append(result)
     # Raw-rule oil shadows: graded against the unfiltered raw rule, no kill.
     for shadow in fc.RAW_SHADOWS:

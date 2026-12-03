@@ -44,3 +44,5 @@ A row missing prob_up, a quote or an outcome does not trade.
 | Live gate, minute 5 | 223 | +4.77 | 47.5% | — |
 | v6-gas-basis-shadow | 221 | +5.30 | 44.3% | 21 |
 | v6-gas-move-gate-shadow | 75 | +10.05 | 69.3% | 148 |
+
+**Amended 2026-12-02** ([band verdicts](2026-12-02-band-verdicts-amendment.md)): the bar and stopping rule are replaced by the band.

@@ -71,13 +71,20 @@ export function LivePilotCard({ pilot }: { pilot: KalshiLivePilot | KalshiLivePi
   );
 }
 
+const signedCents = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)}¢`;
+/** The anytime band a paper test is judged on; it needs 5 days of trades. */
+const bandText = (lo?: number | null, hi?: number | null) =>
+  lo == null || hi == null ? "band needs 5 days" : `band ${signedCents(lo)}…${signedCents(hi)}`;
+
 /** One line for the skip-if-price-fell shadow (#625): forward fills since the prereg, in-sample beside it. */
 function FellShadowLine({ shadow }: { shadow: NonNullable<KalshiLivePilot["fell_shadow"]> }) {
   const part = (b: FellShadowBlock) =>
     `would skip ${b.flagged} of ${b.settled_fills} fills · shadow P&L ${signed(b.shadow_pnl)} vs live ${signed(b.live_pnl)}`;
   return (
     <p className="mt-3 text-xs text-slate-400">
-      Skip-if-price-fell shadow ({Math.round(shadow.threshold * 100)}¢): {part(shadow.forward)}
+      Skip-if-price-fell shadow ({Math.round(shadow.threshold * 100)}¢): {shadow.forward.settled_fills
+        ? <>{part(shadow.forward)} · saved per skip {bandText(shadow.saved_lo_cents, shadow.saved_hi_cents)} · {shadow.verdict ?? "recording"}</>
+        : "no settled live fills since it started; it only records while live trading is on"}
       <span className="text-slate-500"> · before prereg (not counted): {part(shadow.in_sample)}</span>
     </p>
   );
@@ -85,11 +92,11 @@ function FellShadowLine({ shadow }: { shadow: NonNullable<KalshiLivePilot["fell_
 
 /** One line for the market-confirms paper shadow: buys only when the live ask rose above the frozen quote. */
 function ConfirmShadowLine({ shadow }: { shadow: NonNullable<KalshiLivePilot["confirm_shadow"]> }) {
-  const c = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(1)}¢`);
   return (
     <p className="mt-1 text-xs text-slate-400">
-      Market-confirms shadow (paper): {shadow.confirmed} of {shadow.observed} decisions confirmed · {shadow.settled}/{shadow.verdict_at} settled
-      {" "}· net {c(shadow.net_per_contract_cents)}/contract (low95 {c(shadow.low95_cents)}) · {shadow.verdict}
+      Market-confirms shadow (paper): {shadow.confirmed} of {shadow.observed} decisions confirmed · {shadow.settled} settled
+      {" "}· net {shadow.net_per_contract_cents == null ? "—" : signedCents(shadow.net_per_contract_cents)}/contract
+      {" "}· {bandText(shadow.band_lo_cents, shadow.band_hi_cents)} · {shadow.verdict}
     </p>
   );
 }

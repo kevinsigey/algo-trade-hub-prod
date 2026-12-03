@@ -151,3 +151,6 @@ before it are in-sample and reported separately. In-sample reference at
 **Promotion.** After at least 50 forward settled fills, propose
 promotion to Kevin if the flagged fills' mean P&L is below 0 with the
 bootstrap upper 95% below 0. Never promoted automatically.
+
+**Amended 2026-12-02** ([band verdicts](2026-12-02-band-verdicts-amendment.md)): the 50-fill check is replaced by
+the band on what skipping saves per contract.

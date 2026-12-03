@@ -95,6 +95,7 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
     model sat out (its own decision rows with no trade), so the pairing
     covers every window the model saw -- traded or sat out -- and skips
     live windows outside that span."""
+    from tradehub.fifteen_candidates import CANDIDATES
     ordered = sorted(trades, key=lambda t: t["frozen_at"])
     pnls = [float(t["pnl"]) for t in ordered]
     n = len(pnls)
@@ -121,6 +122,7 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
             "trades": n, "net_cents": _cents(net), "low95": _cents(low95),
             "paired_low95": _cents(paired_low95), "fill_short": fill_short,
             "progress": {"n": n, "needed": needed, "legs": legs},
+            "band_rule": getattr(CANDIDATES.get(version), "band_family", None) is not None,
             "too_few": n < TOO_FEW,
             "_stats": edge_stats.cluster_stats(items) if n else None,
             "_trades": {(t["target"], t.get("side")) for t in ordered},
@@ -190,6 +192,7 @@ def attach_edges(cards: list[dict]) -> None:
     pick from the family, so it keeps the plain alpha; the pooled oil card
     adds no new models, so it doesn't grow the family), plus the family-shrunk
     edge and P(edge > 0) the board ranks by (edge_stats)."""
+    from tradehub.fifteen_candidates import CANDIDATES
     per_market = [m for card in cards if not card.get("pooled") for m in card["models"]]
     family = sum(1 for m in per_market if m["version"] != "live")
     by_id: dict[int, tuple[float, float]] = {}
@@ -203,7 +206,10 @@ def attach_edges(cards: list[dict]) -> None:
     for m in (m for card in cards for m in card["models"]):
         st = m.pop("_stats", None)
         m.pop("_trades", None)  # a set: must not reach the JSON response
-        block = edge_stats.edge_block(st, 1 if m["version"] == "live" else family)
+        # A preregistered band test keeps its own frozen family, so the board
+        # and the scorer read the same band.
+        own = getattr(CANDIDATES.get(m["version"]), "band_family", None)
+        block = edge_stats.edge_block(st, 1 if m["version"] == "live" else own or family)
         if block is not None and id(m) in by_id:
             post, p_pos = by_id[id(m)]
             block.update(shrunk_cents=round(post * 100, 2), p_edge=round(p_pos, 3))
@@ -440,8 +446,11 @@ def board(supa) -> dict[str, Any]:
                 continue
             trades, sat_out, short = per_series[series]
             _attach_sizes(trades, fills)
+            banded = fc.CANDIDATES[version].band_family
+            needed = (math.ceil(edge_stats.trades_to_read(family=banded)
+                                / len(fc.CANDIDATES[version].per_series)) if banded else 100)
             models.append(row(version, version, series, trades, live_by_target,
-                                    fill_short=short, needed=100, extra_windows=sat_out))
+                                    fill_short=short, needed=needed, extra_windows=sat_out))
         for shadow, per_series in raw_shadows:
             if series not in per_series:
                 continue

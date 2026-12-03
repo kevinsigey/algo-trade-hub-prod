@@ -34,6 +34,9 @@ export interface KalshiLivePilot {
     prereg_at: string;
     forward: FellShadowBlock;
     in_sample: FellShadowBlock;
+    saved_lo_cents?: number | null;
+    saved_hi_cents?: number | null;
+    verdict?: string;
   };
   /** Market-confirms paper shadow (#619 follow-up): display only, absent on old payloads. */
   confirm_shadow?: {
@@ -43,8 +46,8 @@ export interface KalshiLivePilot {
     wins: number;
     pnl_usd: number;
     net_per_contract_cents: number | null;
-    low95_cents: number | null;
-    verdict_at: number;
+    band_lo_cents: number | null;
+    band_hi_cents: number | null;
     verdict: string;
   } | null;
   orders: Array<{

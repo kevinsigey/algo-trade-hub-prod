@@ -60,3 +60,44 @@ def test_candidates_trade_gas_at_minute_5_only():
         assert c.dial_for(fc.WTI) is None and c.dial_for(fc.NATGAS).minutes == (5, 5)
         rows = [_row(0.99, offset=3), _row(0.99, offset=5)]
         assert fc.candidate_trade(rows, c, fc.NATGAS)["offset_min"] == 5
+
+
+def _band_rows(pnl, n, version_offset_days=0):
+    from datetime import timedelta
+    from tradehub import fifteen_candidates as fc
+    out = []
+    for i in range(n):
+        close = fc.GAS_PREREG_AT + timedelta(days=version_offset_days + i // 40, minutes=30 + 15 * (i % 40))
+        out.append({"series": fc.NATGAS, "target": f"t{i}", "close_time": close.isoformat(), "offset_min": 5,
+                    "prob_up": 0.95, "yes_bid": 0.5, "yes_ask": 0.52, "side": "yes", "side_cost": 0.52,
+                    "edge_net": 0.3, "outcome": 1, "pnl": pnl})
+    return out
+
+
+def test_gas_candidates_are_judged_on_the_band_not_the_old_stop():
+    from datetime import timedelta
+    from tradehub import fifteen_candidates as fc
+    late = fc.GAS_PREREG_AT + timedelta(days=90)  # past the old 60-day kill
+    v = "v6-gas-move-gate-shadow"
+    thin = fc.evaluate(_band_rows(0.05, 160), v, now=late)
+    assert not thin["eligible"] and not thin["killed"] and thin["band"]["verdict"] == "inconclusive"
+    assert fc.evaluate(_band_rows(0.2, 400), v, now=late)["eligible"]
+    assert fc.evaluate(_band_rows(-0.2, 400), v, now=late)["killed"]
+    # The verdict sticks when later trades turn.
+    assert fc.evaluate(_band_rows(0.2, 400) + [dict(r, target="x" + r["target"])
+                       for r in _band_rows(-0.5, 400, 10)], v, now=late)["eligible"]
+    # The other candidates keep their own frozen stop.
+    assert fc.CANDIDATES["v4-side50-shadow"].band_family is None
+    assert fc.CANDIDATES["v7-side50-late-shadow"].band_family == 47
+
+
+def test_board_uses_the_gas_tests_own_family():
+    from datetime import timedelta
+    from tradehub import fifteen_board as fb, fifteen_candidates as fc
+    trades = [{"target": f"t{i}", "side": "yes", "cost": 0.5, "pnl": 0.1 if i % 2 else -0.05,
+               "frozen_at": (fc.GAS_PREREG_AT + timedelta(days=i % 8, minutes=i)).isoformat()} for i in range(80)]
+    ms = [fb.model_row(v, v, fc.NATGAS, trades, {}, fill_short=0, needed=100)
+          for v in ("v6-gas-move-gate-shadow", "v4-edge20-shadow", "a", "b")]
+    assert [m["band_rule"] for m in ms] == [True, False, False, False]
+    fb.attach_edges([{"series": fc.NATGAS, "commodity": "Gas", "models": ms}])
+    assert [m["edge"]["family"] for m in ms] == [2, 4, 4, 4]

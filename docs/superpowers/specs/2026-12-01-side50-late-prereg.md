@@ -9,3 +9,5 @@
 **Forward record:** windows opening on or after 2026-12-02 00:00 UTC.
 
 **Verdict:** the board's anytime-valid band (edge_stats, family-widened): promote proposal to Kevin when the band's low end clears +2¢; drop when its high end is under +2¢. At ~8 trades/day across both markets, a true +8¢ edge should read in roughly 2–4 weeks. The candidates scorer's existing criterion is shown alongside. Any live change needs Kevin.
+
+**Amended 2026-12-02** ([band verdicts](2026-12-02-band-verdicts-amendment.md)): the scorer's 60-day / 300-trade stop no longer applies. Correction: a true +8c edge needs roughly 2-4 months at ~8 trades a day, not 2-4 weeks.
