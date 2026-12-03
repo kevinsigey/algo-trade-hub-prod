@@ -27,6 +27,18 @@ def test_mount_frontend_serves_files_and_spa_fallback(tmp_path):
     assert client.get("/api/missing").status_code == 404     # never the SPA
 
 
+def test_the_page_is_rechecked_on_every_visit_and_assets_are_not(tmp_path):
+    app = FastAPI()
+    mount_frontend(app, _dist(tmp_path))
+    client = TestClient(app)
+    for path in ("/", "/strategies"):  # the file and the client-side fallback
+        got = client.get(path)
+        assert got.headers["cache-control"] == "no-cache"
+        again = client.get(path, headers={"If-None-Match": got.headers["etag"]})
+        assert (again.status_code, again.headers["cache-control"]) == (304, "no-cache")
+    assert "cache-control" not in client.get("/assets/app.js").headers
+
+
 def test_mount_frontend_skips_when_not_built(tmp_path):
     assert mount_frontend(FastAPI(), tmp_path) is False
 
