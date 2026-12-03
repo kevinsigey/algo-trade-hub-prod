@@ -170,17 +170,25 @@ def test_eligible_when_the_frozen_bar_clears():
     assert result["eligible"] and not result["killed"]
 
 
-def test_killed_by_days_and_by_trades():
-    few = [row("W-1", pnl=-0.05)]
-    by_days = fc.evaluate(few, "v4-edge20-shadow",
-                          now=fc.PREREG_AT + timedelta(days=61))
+def test_the_old_stop_still_holds_for_the_killed_ones_and_the_band_for_the_rest():
+    late = fc.PREREG_AT + timedelta(days=61)
+    few = [row("W-1", pnl=-0.05, edge=0.25)]
+    by_days = fc.evaluate(few, "v4-no-gold-shadow", now=late)
     assert by_days["killed"] and not by_days["eligible"]
-    rows = []
-    for i in range(300):
-        rows.append(row(f"W-{i}", offset=5, edge=0.25, pnl=-0.05))
-    by_trades = fc.evaluate(rows, "v4-edge20-shadow",
-                            now=fc.PREREG_AT + timedelta(days=10))
-    assert by_trades["trades"] == 300 and by_trades["killed"]
+    rows = [row(f"W-{i}", offset=5, edge=0.25, pnl=-0.05) for i in range(300)]
+    assert fc.evaluate(rows, "v4-no-gold-shadow", now=fc.PREREG_AT + timedelta(days=10))["killed"]
+    # On the band, neither 60 days nor 300 trades ends a test.
+    for version in ("v4-edge20-shadow", "v4-side50-shadow", "v4-spread3-shadow"):
+        assert fc.CANDIDATES[version].band_family == 47
+        assert not fc.evaluate(few, version, now=late)["killed"]
+    assert not fc.evaluate(rows, "v4-edge20-shadow", now=late)["killed"]
+    # Ten steady losing days from Dec 3 do.
+    losing = []
+    for d in range(10):
+        close = (datetime(2026, 12, 3, 15, tzinfo=UTC) + timedelta(days=d)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        losing += [row(f"L-{d}-{i}", close=close, offset=5, edge=0.25, pnl=-0.2) for i in range(40)]
+    dropped = fc.evaluate(losing, "v4-edge20-shadow", now=late)
+    assert dropped["killed"] and dropped["band"]["verdict"] == "drop"
 
 
 def test_per_series_breakdown_is_reported():
@@ -256,3 +264,22 @@ def test_an_announced_band_verdict_is_never_reversed(scorer, monkeypatch, alread
         "days_run": 30})
     score.main([])
     assert [a["event"] for a in alerts] == expected
+
+
+def test_table_shadows_are_announced_from_their_band_once(scorer, monkeypatch, capsys):
+    score, alerts = scorer
+    canned = {score.ALERTS_TABLE: [
+        {"evidence": {"version": "v3-volregime-shadow", "event": "eligible"}},
+        {"evidence": {"version": "v5-binance-gold-shadow", "event": "killed"}},
+        {"evidence": {"version": "oil-big-gap-v1", "event": "killed"}}]}
+    monkeypatch.setattr(score.store, "select_all", _FakeStore(canned))
+    ev = {"band": {"verdict": "promote", "trades_at": 400, "family": 47}, "trades": 400,
+          "net_per_contract": 0.2, "low95": 0.1, "paired_low95": 0.1}
+    monkeypatch.setattr(score.fifteen_blend, "_evaluate", lambda _c: ev)
+    monkeypatch.setattr(score.fifteen_volregime, "_evaluate",
+                        lambda _c: {**ev, "band": {"verdict": "drop", "trades_at": 400, "family": 47}})
+    monkeypatch.setattr(score.fifteen_binance, "_evaluate", lambda _c: 1 / 0)  # dropped: never read again
+    score.main([])
+    assert [(a["version"], a["event"]) for a in alerts] == [("v2-blend-shadow", "eligible")]
+    report = {c["version"]: c for c in json.loads(capsys.readouterr().out)["candidates"]}
+    assert report["oil-big-gap-v1"] == {"version": "oil-big-gap-v1", "killed": True, "scored": False}

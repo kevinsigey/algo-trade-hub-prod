@@ -1,5 +1,7 @@
 # Fifteen-minute v4 shadow family — preregistration
 
+> **Verdict rule changed 2026-12-03** (approved by Kevin): the anytime band decides, not the trade-count bar and stops below. See [the amendment](2026-12-03-band-for-every-fifteen-test-amendment.md).
+
 Frozen 2026-11-12 (Kevin's directive); **revised 2026-11-13, before
 any counted data exists**, on Claude's forward-data analysis of the
 original family and Kevin's per-commodity call (both on PR #518).

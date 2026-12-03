@@ -1,5 +1,7 @@
 # Band verdicts for the newer paper tests: amendment (2026-12-02)
 
+> The older 15-minute tests moved to the same band on 2026-12-03: [that amendment](2026-12-03-band-for-every-fifteen-test-amendment.md).
+
 Kevin approved moving the newer paper tests from fixed trade counts to the board's band on 2026-12-02. Paper only: no orders, no migration, nothing live changes.
 
 **Why.** A contract's P&L has an SD of about 47c, so a 50-150 trade check only sees an edge of 10c or more, and the fixed checks were read daily.

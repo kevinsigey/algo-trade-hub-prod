@@ -1,5 +1,7 @@
 # Preregistration — the self-weighting blend as a 15-minute shadow (v2-blend-shadow)
 
+> **Verdict rule changed 2026-12-03** (approved by Kevin): the anytime band decides, not the trade-count bar and stops below. See [the amendment](2026-12-03-band-for-every-fifteen-test-amendment.md).
+
 Frozen 2026-11-11 (Kevin's commission, on Claude's check review
 `docs/review-2026-11-11-muse-check-and-fifteen-loop.md`, Part 3 steps 1–2
 only). Frozen BEFORE the first shadow row: only windows opening at or after

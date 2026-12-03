@@ -2,7 +2,7 @@
 the filter keeps only raw-rule decisions that agree with m15, it never
 registers for gas or metals, and the grade pairs against the unfiltered rule."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from tradehub import fifteen_candidates as fc
 
@@ -81,10 +81,22 @@ def test_grade_pairs_against_the_unfiltered_rule():
     assert fc.trend_evaluate(worse, now=NOW)["paired_low95"] < 0
 
 
-def test_eligible_only_with_150_trades_and_both_legs():
-    decisions = [{"close_time": f"2026-11-{25 + i % 5}T15:15:00+00:00", "action": "buy",
-                  "reason": None, "pnl": 0.10 + 0.01 * (i % 3)} for i in range(150)]
-    decisions += [{"close_time": f"2026-11-{25 + i % 5}T16:15:00+00:00", "action": "skip",
-                   "reason": "disagrees", "pnl": -0.2 - 0.01 * (i % 3)} for i in range(20)]
-    assert fc.trend_evaluate(decisions, now=NOW)["eligible"]
-    assert not fc.trend_evaluate(decisions[1:], now=NOW)["eligible"]
+def _days(pnls, first, per_day=40):
+    """Kept trades, `per_day` a day from `first`."""
+    return [{"close_time": (first + timedelta(days=i // per_day, minutes=15 * (i % per_day))).isoformat(),
+             "action": "buy", "reason": None, "pnl": p} for i, p in enumerate(pnls)]
+
+
+def test_the_band_decides_from_dec_3_and_the_first_verdict_stands():
+    dec = datetime(2026, 12, 3, 13, tzinfo=UTC)
+    won, lost = fc.trend_evaluate(_days([0.2] * 400, dec), now=NOW), fc.trend_evaluate(_days([-0.2] * 400, dec), now=NOW)
+    assert won["eligible"] and not won["killed"] and won["band"]["family"] == 47
+    assert lost["killed"] and not lost["eligible"]
+    turned = _days([0.2] * 400, dec) + _days([-0.5] * 400, dec + timedelta(days=10))
+    assert fc.trend_evaluate(turned, now=NOW)["eligible"]
+    # 400 winners before the rule existed decide nothing on their own days...
+    early = _days([0.2] * 400, datetime(2026, 11, 20, 13, tzinfo=UTC))
+    assert fc.trend_evaluate(early, now=NOW)["band"]["verdict"] == "inconclusive"
+    # ...but they count towards the first day that is read.
+    assert fc.trend_evaluate(early + _days([0.2] * 41, dec), now=NOW)["band"] == {
+        "verdict": "promote", "trades_at": 440, "family": 47}

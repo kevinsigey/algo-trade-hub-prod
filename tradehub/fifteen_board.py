@@ -86,6 +86,25 @@ def _cents(value: float | None) -> float | None:
     return round(value * 100, 2) if value is not None else None
 
 
+def band_family(version: str) -> int | None:
+    """The number of tests a version's band is widened for, or None when the
+    band never judged it (the shadows killed by the old trade-count rules)."""
+    from tradehub.fifteen_candidates import CANDIDATES, RAW_SHADOWS
+    if version == "live":
+        return 1  # one preregistered rule, not a pick from the family
+    if version in CANDIDATES:
+        return CANDIDATES[version].band_family
+    own_tables = ("v2-blend-shadow", "v3-volregime-shadow", "v5-binance-gold-shadow")
+    return edge_stats.BOARD_FAMILY if version in (*own_tables, *(s.version for s in RAW_SHADOWS)) else None
+
+
+def needed_per_market(version: str, markets: int) -> int:
+    """Planning number: a true +10c edge's trades to read, split over the
+    test's markets (the main rule is judged market by market, unsplit)."""
+    family = band_family(version)
+    return math.ceil(edge_stats.trades_to_read(family=family) / markets) if family else 100
+
+
 def model_row(version: str, label: str, series: str, trades: list[dict],
               live_by_target: dict[str, float], *, fill_short: int,
               needed: int, extra_windows: list[dict] | None = None) -> dict[str, Any]:
@@ -95,7 +114,6 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
     model sat out (its own decision rows with no trade), so the pairing
     covers every window the model saw -- traded or sat out -- and skips
     live windows outside that span."""
-    from tradehub.fifteen_candidates import CANDIDATES
     ordered = sorted(trades, key=lambda t: t["frozen_at"])
     pnls = [float(t["pnl"]) for t in ordered]
     n = len(pnls)
@@ -122,7 +140,10 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
             "trades": n, "net_cents": _cents(net), "low95": _cents(low95),
             "paired_low95": _cents(paired_low95), "fill_short": fill_short,
             "progress": {"n": n, "needed": needed, "legs": legs},
-            "band_rule": getattr(CANDIDATES.get(version), "band_family", None) is not None,
+            "band_rule": band_family(version) is not None,
+            # The main rule has no scorer, so its terminal verdict is read here.
+            **({"verdict": edge_stats.first_verdict(items, 1, since=edge_stats.BAND_FROM)[0]}
+               if version == "live" else {}),
             "too_few": n < TOO_FEW,
             "_stats": edge_stats.cluster_stats(items) if n else None,
             "_trades": {(t["target"], t.get("side")) for t in ordered},
@@ -177,7 +198,7 @@ def pooled_oil(pool: dict[str, dict[str, tuple]]) -> dict[str, Any]:
         row = model_row(version, a1[1], "OIL", list(a1[3]) + list(a2[3]),
                         {**a1[4], **a2[4]},
                         fill_short=k1["fill_short"] + k2["fill_short"],
-                        needed=k1["needed"] + k2["needed"],
+                        needed=k1["needed"] if version == "live" else k1["needed"] + k2["needed"],
                         extra_windows=(k1.get("extra_windows") or []) + (k2.get("extra_windows") or []))
         if version == "live":
             row["paired_low95"] = None
@@ -192,7 +213,6 @@ def attach_edges(cards: list[dict]) -> None:
     pick from the family, so it keeps the plain alpha; the pooled oil card
     adds no new models, so it doesn't grow the family), plus the family-shrunk
     edge and P(edge > 0) the board ranks by (edge_stats)."""
-    from tradehub.fifteen_candidates import CANDIDATES
     per_market = [m for card in cards if not card.get("pooled") for m in card["models"]]
     family = sum(1 for m in per_market if m["version"] != "live")
     by_id: dict[int, tuple[float, float]] = {}
@@ -206,10 +226,9 @@ def attach_edges(cards: list[dict]) -> None:
     for m in (m for card in cards for m in card["models"]):
         st = m.pop("_stats", None)
         m.pop("_trades", None)  # a set: must not reach the JSON response
-        # A preregistered band test keeps its own frozen family, so the board
-        # and the scorer read the same band.
-        own = getattr(CANDIDATES.get(m["version"]), "band_family", None)
-        block = edge_stats.edge_block(st, 1 if m["version"] == "live" else own or family)
+        # Every test keeps its own frozen family, so the board and the scorer
+        # read the same band; the rest (killed long ago) take the board's.
+        block = edge_stats.edge_block(st, band_family(m["version"]) or family)
         if block is not None and id(m) in by_id:
             post, p_pos = by_id[id(m)]
             block.update(shrunk_cents=round(post * 100, 2), p_edge=round(p_pos, 3))
@@ -437,19 +456,19 @@ def board(supa) -> dict[str, Any]:
         models = []
         live_short = _attach_sizes(live.get(series, []), fills)
         models.append(row("live", "Live rule", series, live.get(series, []),
-                                {}, fill_short=live_short, needed=300))
+                                {}, fill_short=live_short, needed=needed_per_market("live", 1)))
         # The live row pairs against itself by construction, so it has no
         # paired interval to show; its paired leg in the go-live bar is its
         # own low95 leg.
         models[-1]["paired_low95"] = None
         models[-1]["progress"]["legs"]["paired"] = models[-1]["progress"]["legs"]["low95"]
-        for version, label, trades_map, out_map, needed in (
-                ("v2-blend-shadow", "Blend", blend_trades, blend_out, 100),
-                ("v3-volregime-shadow", "Vol-regime challenger", vol_trades, vol_out, 100)):
+        for version, label, trades_map, out_map in (
+                ("v2-blend-shadow", "Blend", blend_trades, blend_out),
+                ("v3-volregime-shadow", "Vol-regime challenger", vol_trades, vol_out)):
             trades = trades_map.get(series, [])
             short = _attach_sizes(trades, fills)
             made = row(version, label, series, trades, live_by_target,
-                            fill_short=short, needed=needed,
+                            fill_short=short, needed=needed_per_market(version, len(COMMODITIES)),
                             extra_windows=out_map.get(series, []))
             if version == "v2-blend-shadow" and series in weights:
                 made["weight"] = weights[series][1]
@@ -459,9 +478,8 @@ def board(supa) -> dict[str, Any]:
                 continue
             trades, sat_out, short = per_series[series]
             _attach_sizes(trades, fills)
-            banded = fc.CANDIDATES[version].band_family
-            needed = (math.ceil(edge_stats.trades_to_read(family=banded)
-                                / len(fc.CANDIDATES[version].per_series)) if banded else 100)
+            needed = needed_per_market(version, sum(
+                fc.CANDIDATES[version].dial_for(s) is not None for s, _c in COMMODITIES))
             models.append(row(version, version, series, trades, live_by_target,
                                     fill_short=short, needed=needed, extra_windows=sat_out))
         for shadow, per_series in raw_shadows:
@@ -473,13 +491,14 @@ def board(supa) -> dict[str, Any]:
                 shadow.version, shadow.label, series,
                 [d for d in decided if d["action"] == "buy"],
                 {d["target"]: d["pnl"] for d in decided},
-                fill_short=0, needed=fc.RAW_MIN_TRADES,
+                fill_short=0, needed=needed_per_market(shadow.version, len(fc.RAW_SERIES)),
                 extra_windows=[d for d in decided if d["action"] == "skip"]))
         if series == "KXGOLD15M":
             trades = bin_trades.get(series, [])
             short = _attach_sizes(trades, fills)
             models.append(row("v5-binance-gold-shadow", "Binance-tape gold", series,
-                                    trades, live_by_target, fill_short=short, needed=100,
+                                    trades, live_by_target, fill_short=short,
+                                    needed=needed_per_market("v5-binance-gold-shadow", 1),
                                     extra_windows=bin_out.get(series, [])))
         cards.append({"series": series, "commodity": commodity, "models": models,
                       "accuracy": window_accuracy([r for r in offsets if r["series"] == series])})

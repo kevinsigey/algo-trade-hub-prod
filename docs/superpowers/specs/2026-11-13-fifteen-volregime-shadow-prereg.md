@@ -1,5 +1,7 @@
 # Preregistration — the volatility-regime challenger to the 15-minute blend (v3-volregime-shadow)
 
+> **Verdict rule changed 2026-12-03** (approved by Kevin): the anytime band decides, not the trade-count bar and stops below. See [the amendment](2026-12-03-band-for-every-fifteen-test-amendment.md).
+
 Frozen 2026-11-12 (Kevin's commission, action plan step 5, on Claude's review
 `docs/review-2026-11-11-muse-round2-and-regime-challenger.md`, Part 2 and
 Part 3 item 4). Frozen BEFORE the first row: only windows opening at or after

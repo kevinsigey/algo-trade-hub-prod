@@ -232,7 +232,8 @@ def _evaluate(supa) -> dict[str, Any]:
     clow = clustered_low95([((r["series"], _et_day(r["window_open"])), float(r["pnl"]))
                             for r in trades])
     pclow = clustered_low95(deltas)
-    met = blend.criterion_met(n, low, plow)
+    band = blend.band_of(trades)
+    met = band["verdict"] == "promote"
     blend_promoted = blend.current_state(supa) == blend.LIVE_VERSION
     return {"windows": len(fresh), "trades": n,
             "net_per_contract": round(mean, 4) if mean is not None else None,
@@ -243,7 +244,7 @@ def _evaluate(supa) -> dict[str, Any]:
             "paired_low95": round(plow, 4) if plow is not None else None,
             "low95_clustered": round(clow, 4) if clow is not None else None,
             "paired_low95_clustered": round(pclow, 4) if pclow is not None else None,
-            "criterion_met": met, "blend_promoted": blend_promoted,
+            "band": band, "criterion_met": met, "blend_promoted": blend_promoted,
             "eligible": met and blend_promoted}
 
 
@@ -282,8 +283,7 @@ def summary(supa) -> dict[str, Any]:
             "weights": weights,
             "promotion": {"met": ev["criterion_met"], "blend_promoted": ev["blend_promoted"],
                           "eligible": ev["eligible"], "path_built": False,
-                          "criterion": {"min_trades": blend.PROMOTION_MIN_TRADES,
-                                        "shadow_low95_above": 0, "paired_low95_above": 0}}}
+                          "criterion": ev["band"]}}
 
 
 MONITOR_SOURCES = (("live", rule.DECISIONS_TABLE), ("blend", blend.DECISIONS_TABLE),

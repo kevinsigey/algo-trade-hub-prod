@@ -254,43 +254,30 @@ def _settled_buy(i: int) -> dict:
             "action": "buy", "outcome": 1, "pnl": 0.10}
 
 
-def test_record_stops_at_300_fresh_trades(monkeypatch):
+def test_recording_outlasts_300_trades_and_ends_only_when_the_band_drops_it(monkeypatch):
     supa = FakeSupa()
     supa.tables[fb.DECISIONS_TABLE] = [_settled_buy(i) for i in range(300)]
     _use(monkeypatch, _world())
     out = fb.record_binance(supa, NOW, klines_fn=lambda *_a: _tape(OPEN, 60))
-    assert out == {"windows": 0, "buy": 0, "stopped": "fresh_trade_stop_300"}
-    assert len(_rows(supa)) == 300  # nothing new was written
-
-
-def test_record_still_runs_at_299_fresh_trades(monkeypatch):
-    supa = FakeSupa()
-    supa.tables[fb.DECISIONS_TABLE] = [_settled_buy(i) for i in range(299)]
-    _use(monkeypatch, _world())
-    out = fb.record_binance(supa, NOW, klines_fn=lambda *_a: _tape(OPEN, 60))
     assert "stopped" not in out
+    supa.tables["watcher_alerts"] = [
+        {"kind": "gate_switch", "evidence": {"version": fb.SHADOW_VERSION, "event": "killed", "family": "fifteen"}}]
+    count = len(_rows(supa))
+    out = fb.record_binance(supa, NOW, klines_fn=lambda *_a: _tape(OPEN, 60))
+    assert out == {"windows": 0, "buy": 0, "stopped": "dropped_by_band"}
+    assert len(_rows(supa)) == count
 
 
-def test_a_failed_decisions_read_fails_closed(monkeypatch):
-    # Claude's review: _stopped must not read through blend._read, which
-    # swallows a failed read to [] -- that counts 0 trades and the
-    # stopping rule fails open, so the shadow would keep recording past
-    # its stop on a broken read. The read now raises, record_binance
-    # propagates it, and the runner's fail-soft wrapper writes nothing.
+def test_a_failed_verdict_read_fails_closed(monkeypatch):
+    # A swallowed read would look like "not dropped" and keep recording past
+    # the verdict. It raises, and the runner's fail-soft wrapper writes nothing.
     def boom(*_a, **_k):
-        raise RuntimeError("decisions read failed")
-    monkeypatch.setattr(fb.store, "select_all", boom)
+        raise RuntimeError("alerts read failed")
+    monkeypatch.setattr(fb, "verdicts", boom)
     supa = FakeSupa()
-    with pytest.raises(RuntimeError, match="decisions read failed"):
+    with pytest.raises(RuntimeError, match="alerts read failed"):
         fb.record_binance(supa, NOW, klines_fn=lambda *_a: _tape(OPEN, 60))
     assert _rows(supa) == []
-
-
-def test_record_stops_at_the_prereg_date():
-    supa = FakeSupa()
-    out = fb.record_binance(supa, datetime(2027, 1, 15, tzinfo=UTC),
-                            klines_fn=lambda *_a: _tape(OPEN, 60))
-    assert out == {"windows": 0, "buy": 0, "stopped": "date_stop_2027-01-15"}
 
 
 def test_eval_reports_the_collectors_tape_gaps(monkeypatch):

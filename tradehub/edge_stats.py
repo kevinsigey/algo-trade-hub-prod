@@ -38,6 +38,8 @@ MIN_EDGE = 0.02          # the smallest edge worth trading, $/contract
 PLAN_SD = 0.47           # per-contract SD the band is tuned for
 PLAN_N = 500             # trades at which the band is tightest
 MIN_DAYS = 5             # no band before this many days: a plug-in variance from 2-4 days is too unreliable
+BOARD_FAMILY = 47        # tests on the per-market board on 2026-12-02, frozen: tests judged as picks from it
+BAND_FROM = "2026-12-03" # the day the older 15-minute tests and the main rule moved to the band
 TAU_FLOOR = 0.015        # prior spread floor (report: test 0.5/1.5/3c), so look-alike shadows don't all collapse to one mean
 
 
@@ -83,12 +85,17 @@ def verdict(lo: float, hi: float, min_edge: float = MIN_EDGE) -> str:
 
 
 def first_verdict(items: list[tuple[str, float]], family: int = 1,
-                  min_edge: float = MIN_EDGE) -> tuple[str, int | None]:
+                  min_edge: float = MIN_EDGE, since: str = "") -> tuple[str, int | None]:
     """The terminal band verdict over (ISO day, $/contract) trades: the band
     is read once at the end of each day, and the first day it clears decides,
     so later trades never reopen it. The newest day is still open and is not
-    read. Returns (verdict, trades at that point), or ("inconclusive", None)."""
+    read. `since` is the first day whose close is read, for a test moved to
+    the band part-way: its earlier trades all count, but a day it would have
+    cleared before the rule existed decides nothing.
+    Returns (verdict, trades at that point), or ("inconclusive", None)."""
     for day in sorted({d for d, _x in items})[:-1]:
+        if day < since:
+            continue
         stats = cluster_stats([(d, x) for d, x in items if d <= day])
         if stats is None:
             continue
@@ -96,6 +103,12 @@ def first_verdict(items: list[tuple[str, float]], family: int = 1,
         if got != "inconclusive":
             return got, stats[0]
     return "inconclusive", None
+
+
+def band_read(items: list[tuple[str, float]], family: int, since: str = "") -> dict[str, Any]:
+    """first_verdict as the block a test's record carries."""
+    got, at = first_verdict(items, family, since=since)
+    return {"verdict": got, "trades_at": at, "family": family}
 
 
 def trades_to_read(edge: float = 0.10, family: int = 1) -> int:

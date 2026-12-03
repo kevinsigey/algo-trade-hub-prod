@@ -43,16 +43,12 @@ from tradehub import oil_fifteen_rule as rule
 from tradehub.backtest.http import default_get_json
 from tradehub.engines.fifteen_min import WINDOW_MINUTES
 from tradehub.fifteen_volregime import clustered_low95
+from tradehub.gate_alerts import verdicts
 from tradehub.journal import store
 from tradehub.journal.forecasters.fifteen_min import read_window
 from tradehub.journal.kalshi_linked import ticker_of
 
 PREREG_AT = "2026-11-16T00:00:00+00:00"
-# The prereg's frozen stopping rule: retired as a record at 300 fresh
-# trades or 60 days after PREREG_AT (2027-01-15), whichever comes
-# first. Enforced in record_binance (Claude's cleanup, 2026-11-17).
-STOP_FRESH_TRADES = 300
-STOP_AT = datetime(2027, 1, 15, tzinfo=UTC)
 SHADOW_VERSION = "v5-binance-gold-shadow"
 DECISIONS_TABLE = "fifteen_binance_decisions"
 EVALS_TABLE = "fifteen_binance_evals"
@@ -100,27 +96,12 @@ def _market_prob(pay: dict) -> float | None:
     return round((float(bid) + float(ask)) / 2, 5)
 
 
-def _stopped(supa, now: datetime) -> str | None:
-    """The prereg's stopping rule, enforced: the reason the shadow has
-    retired as a record, or None while it still records. The date arm
-    needs no read; the trade arm counts the fresh segment's settled
-    trades (the same population the eval grades)."""
-    if now >= STOP_AT:
-        return "date_stop_2027-01-15"
-    # Read directly, not through blend._read (Claude's review of the
-    # cleanup PR): _read swallows a failed read to [], which here would
-    # count 0 trades and let the stopping rule fail OPEN -- the shadow
-    # would keep recording past its stop on a broken read. select_all
-    # raises instead, and the runner's fail-soft wrapper writes nothing
-    # that pass.
-    fresh = [r for r in store.select_all(
-        supa, DECISIONS_TABLE, lambda q: q.gte("window_open", PREREG_AT), ("id",))
-        if _dt(r["window_open"]) >= _PREREG_DT]
-    n = sum(1 for r in fresh if r["action"] == "buy" and r.get("outcome") is not None
-            and r.get("pnl") is not None)
-    if n >= STOP_FRESH_TRADES:
-        return f"fresh_trade_stop_{STOP_FRESH_TRADES}"
-    return None
+def _stopped(supa) -> str | None:
+    """Recording ends only when the band has dropped the shadow (2026-12-03
+    amendment, in place of the 300-trade / 2027-01-15 stop). Read from the
+    announced verdict; a failed read raises, so the runner's fail-soft
+    wrapper writes nothing that pass."""
+    return "dropped_by_band" if verdicts(supa, "fifteen").get(SHADOW_VERSION) == "killed" else None
 
 
 def _tape_gap_totals() -> dict[str, Any]:
@@ -145,7 +126,7 @@ def record_binance(supa, now: datetime, *, klines_fn=None,
     preregistration are never written. A failed tape fetch raises; the
     runner's fail-soft wrapper reports it and nothing is written that
     pass -- an outage never masquerades as a read."""
-    stopped = _stopped(supa, now)
+    stopped = _stopped(supa)
     if stopped is not None:
         return {"windows": 0, "buy": 0, "stopped": stopped}
     targets = [t for t in tracking.fetch_targets(supa, NAME, now - lookback, now)
@@ -238,7 +219,8 @@ def _evaluate(supa) -> dict[str, Any]:
     clow = clustered_low95([((SERIES, _et_day(r["window_open"])), float(r["pnl"]))
                             for r in trades])
     pclow = clustered_low95(deltas)
-    met = blend.criterion_met(n, low, plow)
+    band = blend.band_of(trades)
+    met = band["verdict"] == "promote"
     return {"windows": len(fresh), "trades": n,
             "tape_gaps": _tape_gap_totals(),
             "net_per_contract": round(mean, 4) if mean is not None else None,
@@ -249,7 +231,7 @@ def _evaluate(supa) -> dict[str, Any]:
             "paired_low95": round(plow, 4) if plow is not None else None,
             "low95_clustered": round(clow, 4) if clow is not None else None,
             "paired_low95_clustered": round(pclow, 4) if pclow is not None else None,
-            "criterion_met": met, "eligible": met}
+            "band": band, "criterion_met": met, "eligible": met}
 
 
 def evaluate_daily(supa, now: datetime) -> dict[str, Any]:
@@ -281,5 +263,4 @@ def summary(supa) -> dict[str, Any]:
             "tape_gaps": ev["tape_gaps"],
             "promotion": {"met": ev["criterion_met"], "eligible": ev["eligible"],
                           "path_built": False,
-                          "criterion": {"min_trades": blend.PROMOTION_MIN_TRADES,
-                                        "shadow_low95_above": 0, "paired_low95_above": 0}}}
+                          "criterion": ev["band"]}}

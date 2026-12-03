@@ -1,5 +1,7 @@
 # Preregistration — the two oil filters on the fifteen-minute v4 family
 
+> **Verdict rule changed 2026-12-03** (approved by Kevin): the anytime band decides, not the trade-count bar and stops below. See [the amendment](2026-12-03-band-for-every-fifteen-test-amendment.md).
+
 Frozen 2026-11-19 (action plan step 18). Two new shadow candidates join
 `tradehub/fifteen_candidates.py`'s family. Both are scored from their own
 PREREG_AT, **2026-11-19T06:00:00Z** — the deep-dive numbers below are the

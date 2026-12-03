@@ -1,5 +1,7 @@
 # Preregistration — oil-trend-agree-v1 (shadow)
 
+> **Verdict rule changed 2026-12-03** (approved by Kevin): the anytime band decides, not the trade-count bar and stops below. See [the amendment](2026-12-03-band-for-every-fifteen-test-amendment.md).
+
 Frozen 2026-11-24, approved by Kevin as a preregistered SHADOW. Paper only:
 nothing here places an order or touches the live lane's trading path.
 

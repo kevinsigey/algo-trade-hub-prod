@@ -86,8 +86,8 @@ def test_gas_candidates_are_judged_on_the_band_not_the_old_stop():
     # The verdict sticks when later trades turn.
     assert fc.evaluate(_band_rows(0.2, 400) + [dict(r, target="x" + r["target"])
                        for r in _band_rows(-0.5, 400, 10)], v, now=late)["eligible"]
-    # The other candidates keep their own frozen stop.
-    assert fc.CANDIDATES["v4-side50-shadow"].band_family is None
+    # The ones their old rule already killed stay on it.
+    assert fc.CANDIDATES["v4-no-gold-shadow"].band_family is None
     assert fc.CANDIDATES["v7-side50-late-shadow"].band_family == 47
 
 
@@ -97,7 +97,7 @@ def test_board_uses_the_gas_tests_own_family():
     trades = [{"target": f"t{i}", "side": "yes", "cost": 0.5, "pnl": 0.1 if i % 2 else -0.05,
                "frozen_at": (fc.GAS_PREREG_AT + timedelta(days=i % 8, minutes=i)).isoformat()} for i in range(80)]
     ms = [fb.model_row(v, v, fc.NATGAS, trades, {}, fill_short=0, needed=100)
-          for v in ("v6-gas-move-gate-shadow", "v4-edge20-shadow", "a", "b")]
+          for v in ("v6-gas-move-gate-shadow", "v4-no-gold-shadow", "a", "b")]
     assert [m["band_rule"] for m in ms] == [True, False, False, False]
     fb.attach_edges([{"series": fc.NATGAS, "commodity": "Gas", "models": ms}])
     assert [m["edge"]["family"] for m in ms] == [2, 4, 4, 4]

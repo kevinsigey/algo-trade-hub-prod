@@ -17,14 +17,14 @@ its module and its decisions are never modified here.
 
 The record is a shadow, stamped gate_version 'v2-blend-shadow' in its own
 tables, scored on fresh windows only (window open at or after PREREG_AT),
-and it promotes itself to the live gate for all six series only when the
-frozen criterion is met on that fresh segment:
-
-    PROMOTION CRITERION (all required): n >= 100 fresh shadow trades,
-    pooled across all six series; shadow low95 > 0; paired-delta low95 > 0.
+and judged by the anytime band on those trades, pooled across all six
+series (2026-12-03 amendment, docs/superpowers/specs/
+2026-12-03-band-for-every-fifteen-test-amendment.md). A pass is proposed
+to Kevin; it no longer flips the gate by itself, as the frozen criterion
+(n >= 100, both low95s > 0) once would have.
 
 The paired delta is per-window (blend PnL - live PnL, a skip scoring 0)
-against the live rule's persisted decisions. Promotion writes an audit
+against the live rule's persisted decisions. A promotion is an audit
 row in the blend's own promotions log -- its own log on purpose: the oil
 shadow's state reads the newest row of fifteen_promotions, so a blend row
 there would corrupt the oil gate. fifteen_tracking reads this log the
@@ -40,7 +40,9 @@ import argparse
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
+from tradehub import edge_stats
 from tradehub import fifteen_shadow as shadow
 from tradehub import fifteen_tracking as tracking
 from tradehub import metals_fifteen_rule as metals
@@ -57,12 +59,12 @@ DECISIONS_TABLE = "fifteen_blend_decisions"
 WEIGHTS_TABLE = "fifteen_blend_weights"
 EVALS_TABLE = "fifteen_blend_evals"
 PROMOTIONS_TABLE = "fifteen_blend_promotions"
-PROMOTION_MIN_TRADES = 100
 CONTESTED = (0.10, 0.90)
 LOOKBACK = timedelta(days=3)
 ALL_SERIES = rule.SERIES + metals.SERIES
 _BY_NAME = {spec["name"]: spec for spec in MODEL_SERIES}
 _PREREG_DT = datetime.fromisoformat(PREREG_AT)
+_ET = ZoneInfo("America/New_York")
 _HISTORY_DT = datetime.fromisoformat(HISTORY_START)
 _mean_low95 = shadow._mean_low95
 
@@ -233,11 +235,12 @@ def record_blend(supa, now: datetime, *, lookback: timedelta = LOOKBACK) -> dict
     return {"windows": len(rows), "buy": sum(r["action"] == "buy" for r in rows)}
 
 
-def criterion_met(n: int, low95: float | None, paired_low95: float | None) -> bool:
-    """The frozen promotion criterion: every leg must hold, and an
-    unmeasurable leg never passes."""
-    return (n >= PROMOTION_MIN_TRADES and low95 is not None and low95 > 0
-            and paired_low95 is not None and paired_low95 > 0)
+def band_of(trades: list[dict]) -> dict[str, Any]:
+    """The verdict on settled decision rows (2026-12-03 amendment): the
+    anytime band on P&L per contract, trades clustered by ET day."""
+    return edge_stats.band_read(
+        [(_dt(r["window_open"]).astimezone(_ET).date().isoformat(), float(r["pnl"])) for r in trades],
+        edge_stats.BOARD_FAMILY, edge_stats.BAND_FROM)
 
 
 def _reversal_bound(supa) -> datetime | None:
@@ -284,6 +287,7 @@ def _evaluate(supa) -> dict[str, Any]:
                   else 0.0)
         deltas.append(mine - theirs)
     pn, pmean, plow = _mean_low95(deltas)
+    band = band_of(trades)
     return {"windows": len(fresh), "trades": n,
             "net_per_contract": round(mean, 4) if mean is not None else None,
             "low95": round(low, 4) if low is not None else None,
@@ -291,7 +295,7 @@ def _evaluate(supa) -> dict[str, Any]:
             "paired_windows": pn,
             "paired_delta": round(pmean, 4) if pmean is not None else None,
             "paired_low95": round(plow, 4) if plow is not None else None,
-            "criterion_met": criterion_met(n, low, plow)}
+            "band": band, "criterion_met": band["verdict"] == "promote"}
 
 
 def current_state(supa) -> str:
@@ -313,32 +317,13 @@ def promoted_at(supa) -> str | None:
     return str(latest["created_at"]) if latest["to_version"] == LIVE_VERSION else None
 
 
-def evaluate_promotion(supa, now: datetime) -> dict[str, Any]:
-    """One evaluation of the frozen criterion on the fresh segment. When it
-    is met and the gate has not already flipped, this pass promotes: the
-    audit row is the flip -- the decisions pass reads its state from the
-    same log."""
-    ev = _evaluate(supa)
-    promoted = False
-    if ev["criterion_met"] and current_state(supa) != LIVE_VERSION:
-        evidence = {"trades": ev["trades"], "net_per_contract": ev["net_per_contract"],
-                    "low95": ev["low95"], "paired_windows": ev["paired_windows"],
-                    "paired_delta": ev["paired_delta"], "paired_low95": ev["paired_low95"],
-                    "windows": ev["windows"]}
-        supa.table(PROMOTIONS_TABLE).insert({
-            "created_at": now.isoformat(), "kind": "promotion",
-            "from_version": "v1", "to_version": LIVE_VERSION, "evidence": evidence}).execute()
-        promoted = True
-    return {**ev, "promoted": promoted}
-
-
 def evaluate_daily(supa, now: datetime) -> dict[str, Any]:
     """The scheduled daily evaluation: the first pass of a UTC day runs it
     and persists the trail row; later passes the same day stand down."""
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
     if _read(supa, EVALS_TABLE, lambda q: q.gte("evaluated_at", day_start)):
         return {"skipped": "already_evaluated_today"}
-    ev = evaluate_promotion(supa, now)
+    ev = {**_evaluate(supa), "promoted": False}
     supa.table(EVALS_TABLE).insert({
         "evaluated_at": now.isoformat(), "windows": ev["windows"], "trades": ev["trades"],
         "net_per_contract": ev["net_per_contract"], "low95": ev["low95"],
@@ -363,7 +348,7 @@ def revert_promotion(supa, now: datetime, *, reason: str = "") -> dict[str, Any]
 
 def summary(supa) -> dict[str, Any]:
     """The endpoint's read: the blend's fresh record, the latest daily
-    weight per series, and the promotion flag with its frozen criterion
+    weight per series, and the promotion flag with its band verdict
     and (once flipped) evidence."""
     ev = _evaluate(supa)
     weights: dict[str, dict] = {}
@@ -385,8 +370,8 @@ def summary(supa) -> dict[str, Any]:
                     "rule": ("Each day, gate on the model blended toward the market by the "
                              "weight it has earned from all previous days (contested windows "
                              "only, clamped to 0-1), at the live rule's own 10-point "
-                             "fee-netted bar. A shadow record until the frozen criterion "
-                             "promotes it.")},
+                             "fee-netted bar. A shadow record: the band on its "
+                             "trades decides, and a pass is proposed to Kevin.")},
         "fresh": {"windows": ev["windows"], "trades": ev["trades"],
                   "net_per_contract": ev["net_per_contract"], "low95": ev["low95"],
                   "win_rate": ev["win_rate"]},
@@ -394,8 +379,7 @@ def summary(supa) -> dict[str, Any]:
                    "low95": ev["paired_low95"]},
         "weights": weights,
         "promotion": {"state": state, "met": ev["criterion_met"],
-                      "criterion": {"min_trades": PROMOTION_MIN_TRADES,
-                                    "shadow_low95_above": 0, "paired_low95_above": 0},
+                      "criterion": ev["band"],
                       "promoted_at": promoted_at(supa),
                       "evidence": promo_row.get("evidence") if promo_row else None}}
 
@@ -403,7 +387,7 @@ def summary(supa) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="fifteen_blend")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("evaluate", help="run one promotion evaluation now")
+    sub.add_parser("evaluate", help="print the current evaluation (writes nothing)")
     rev = sub.add_parser("revert", help="restore the raw-model gate (one action)")
     rev.add_argument("--reason", default="")
     args = parser.parse_args(argv)
@@ -412,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     load_local_env()
     supa = get_client()
     now = datetime.now(UTC)
-    out = (evaluate_promotion(supa, now) if args.cmd == "evaluate"
+    out = (_evaluate(supa) if args.cmd == "evaluate"
            else revert_promotion(supa, now, reason=args.reason))
     print(json.dumps(out, default=str))
     return 0
