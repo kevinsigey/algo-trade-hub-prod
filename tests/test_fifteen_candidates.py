@@ -239,3 +239,20 @@ def test_a_killed_candidate_is_not_scored_again(scorer, monkeypatch, capsys):
                 if c["version"] == "v4-edge20-shadow")
     assert edge["killed"] is True and edge["scored"] is False
     assert alerts == []  # terminal: no later alert of any kind
+
+
+@pytest.mark.parametrize("already,expected", [(True, []), (False, ["killed"])])
+def test_an_announced_band_verdict_is_never_reversed(scorer, monkeypatch, already, expected):
+    score, alerts = scorer
+    version = next(v for v, c in fc.CANDIDATES.items() if c.band_family is not None)
+    canned = {score.ALERTS_TABLE: [
+        {"evidence": {"version": version, "event": "eligible"}}] if already else []}
+    monkeypatch.setattr(score.store, "select_all", _FakeStore(canned))
+    monkeypatch.setattr(score.fc, "RAW_SHADOWS", ())
+    monkeypatch.setattr(score.fc, "evaluate", lambda rows, v, **k: {
+        "version": v, "band": {"verdict": "drop"} if v == version else None,
+        "eligible": False, "killed": v == version, "trades": 400,
+        "net_per_contract": -0.05, "low95": -0.1, "paired_low95": -0.1,
+        "days_run": 30})
+    score.main([])
+    assert [a["event"] for a in alerts] == expected

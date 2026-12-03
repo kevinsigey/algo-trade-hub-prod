@@ -101,7 +101,7 @@ describe("Kalshi live book", () => {
     const none = { settled_fills: 0, flagged: 0, flagged_pnl: 0, flagged_wins: 0, live_pnl: 0, shadow_pnl: 0 };
     show({ ...PILOT, fell_shadow: { threshold: 0.05, prereg_at: "2026-12-01T06:00:00Z", forward: none, in_sample: none } });
     fireEvent.click(await screen.findByRole("button", { name: "Open Performance" }));
-    expect(screen.getByText(/no live fills since it started; it only records while live trading is on/)).toBeInTheDocument();
+    expect(screen.getByText(/no settled live fills since it started; it only records while live trading is on/)).toBeInTheDocument();
   });
 
   it("the Performance full view shows the market-confirms shadow line", async () => {

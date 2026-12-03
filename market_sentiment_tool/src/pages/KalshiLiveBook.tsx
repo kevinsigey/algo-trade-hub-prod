@@ -84,7 +84,7 @@ function FellShadowLine({ shadow }: { shadow: NonNullable<KalshiLivePilot["fell_
     <p className="mt-3 text-xs text-slate-400">
       Skip-if-price-fell shadow ({Math.round(shadow.threshold * 100)}¢): {shadow.forward.settled_fills
         ? <>{part(shadow.forward)} · saved per skip {bandText(shadow.saved_lo_cents, shadow.saved_hi_cents)} · {shadow.verdict ?? "recording"}</>
-        : "no live fills since it started; it only records while live trading is on"}
+        : "no settled live fills since it started; it only records while live trading is on"}
       <span className="text-slate-500"> · before prereg (not counted): {part(shadow.in_sample)}</span>
     </p>
   );

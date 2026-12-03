@@ -4,7 +4,7 @@ Kevin approved moving the newer paper tests from fixed trade counts to the board
 
 **Why.** A contract's P&L has an SD of about 47c, so a 50-150 trade check only sees an edge of 10c or more, and the fixed checks were read daily.
 
-**The rule** (`tradehub/edge_stats.first_verdict`). The approximate anytime 95% band on net P&L per contract, trades clustered by ET day, at least 5 days. It is read once at the end of each day; the first day it clears decides, and later trades never reopen it. Low end above +2c: proposed to Kevin. High end under +2c: dropped. Otherwise it keeps recording, with no time limit.
+**The rule** (`tradehub/edge_stats.first_verdict`). The approximate anytime 95% band on net P&L per contract, trades clustered by ET day, at least 5 days. It is read once at the end of each day; the first day it clears decides, and later trades never reopen it. Once a gas candidate's verdict has been announced it stands, even if an older window settles late. Low end above +2c: proposed to Kevin. High end under +2c: dropped. Otherwise it keeps recording, with no time limit.
 
 | Test | Old verdict | New verdict | Band widened for |
 |---|---|---|---|
