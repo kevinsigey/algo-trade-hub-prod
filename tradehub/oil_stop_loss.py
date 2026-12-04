@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import glob
 import os
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from itertools import chain
@@ -111,20 +112,14 @@ def score(decision: dict, root: str, now: datetime) -> dict[str, Any] | None:
     return row
 
 
-def summary(rows: list[dict], waiting: list[dict], prior: dict | None = None) -> dict[str, Any]:
-    """Counts, means (cents) and the terminal band verdict on `diff`. The
-    verdict reads trades by window close up to the first one still waiting to
-    settle, so a late settlement never reshuffles it; once reached it stands."""
+def band_state(scored: list[dict], waiting: list[dict], prior: dict | None, key: str,
+               min_edge: float) -> dict[str, Any]:
+    """The band on row[key] and its terminal verdict. The verdict reads trades
+    by window close up to the first one still waiting to settle, so a late
+    settlement never reshuffles it; once reached it stands."""
     def items(part: list[dict]) -> list[tuple[str, float]]:
-        return [(_dt(r["close_time"]).astimezone(rule.NY).date().isoformat(), r["diff"]) for r in part]
+        return [(_dt(r["close_time"]).astimezone(rule.NY).date().isoformat(), r[key]) for r in part]
 
-    def cents(key: str) -> float | None:
-        return round(sum(r[key] for r in scored) / len(scored) * 100, 2) if scored else None
-
-    scored = [r for r in rows if "diff" in r]
-    by_status: dict[str, int] = {}
-    for r in rows:
-        by_status[r["status"]] = by_status.get(r["status"], 0) + 1
     stats = edge_stats.cluster_stats(items(scored))
     lo, hi = edge_stats.band(*stats) if stats else (None, None)
     if prior and prior.get("state") in TERMINAL.values():
@@ -132,17 +127,33 @@ def summary(rows: list[dict], waiting: list[dict], prior: dict | None = None) ->
     else:
         first = min((_dt(d["close_time"]) for d in waiting), default=None)
         got, at = edge_stats.first_verdict(
-            items([r for r in scored if first is None or _dt(r["close_time"]) < first]), min_edge=0.0)
+            items([r for r in scored if first is None or _dt(r["close_time"]) < first]), min_edge=min_edge)
         state = TERMINAL.get(got, "recording")
-    return {"state": state, "verdict_trades": at, "n": len(scored), "waiting": len(waiting),
-            "by_status": by_status, "diff_cents": cents("diff"),
-            "hold_cents": cents("hold_pnl"), "stop_cents": cents("stop_pnl"),
+    return {"state": state, "verdict_trades": at,
             "band_lo_cents": None if lo is None else round(lo * 100, 2),
             "band_hi_cents": None if hi is None else round(hi * 100, 2)}
 
 
-def update(prev: dict | None, decisions: list[dict], root: str, now: datetime) -> dict[str, Any]:
-    """The next payload: every stored row kept as it is, new trades added."""
+def mean_cents(rows: list[dict], key: str) -> float | None:
+    return round(sum(r[key] for r in rows) / len(rows) * 100, 2) if rows else None
+
+
+def count_status(rows: list[dict]) -> dict[str, int]:
+    return dict(Counter(r["status"] for r in rows))
+
+
+def summary(rows: list[dict], waiting: list[dict], prior: dict | None = None) -> dict[str, Any]:
+    """Counts, means (cents) and the terminal band verdict on `diff`."""
+    scored = [r for r in rows if "diff" in r]
+    return {**band_state(scored, waiting, prior, "diff", 0.0), "n": len(scored), "waiting": len(waiting),
+            "by_status": count_status(rows), "diff_cents": mean_cents(scored, "diff"),
+            "hold_cents": mean_cents(scored, "hold_pnl"), "stop_cents": mean_cents(scored, "stop_pnl")}
+
+
+def update(prev: dict | None, decisions: list[dict], root: str, now: datetime,
+           score=score, summary=summary) -> dict[str, Any]:
+    """The next payload: every stored row kept as it is, new trades added.
+    oil_real_ask passes its own score and summary."""
     rows = list((prev or {}).get("trades", []))
     done = {r["target"] for r in rows}
     waiting = []

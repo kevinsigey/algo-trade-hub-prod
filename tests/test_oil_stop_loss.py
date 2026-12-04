@@ -34,7 +34,7 @@ def run(ticks, side="yes"):
 
 
 def decision(**kw):
-    return {"series": "KXWTI15M", "target": f"kalshi:{TK}", "side": "yes", "cost": 0.55, "outcome": 0,
+    return {"series": "KXWTI15M", "target": f"kalshi:{TK}", "side": "yes", "cost": 0.55, "outcome": 0, "model_prob": 0.70,
             "window_open": OPEN.isoformat(), "frozen_at": (OPEN + timedelta(seconds=310)).isoformat(),
             "close_time": (OPEN + timedelta(seconds=900)).isoformat(), **kw}
 
@@ -44,6 +44,12 @@ def save(root, ticks, name="2026-12-07T15.120000"):
     folder.mkdir(exist_ok=True)
     with gzip.open(folder / f"{name}.jsonl.gz", "wt") as fh:
         fh.writelines(json.dumps(t) + "\n" for t in ticks)
+
+
+def save_now(root):
+    """The recorder is running: a tick from this hour."""
+    now = datetime.now(UTC)
+    save(root, [{"recv_ns": int(now.timestamp() * 1e9)}], now.strftime("%Y-%m-%dT%H") + ".000000")
 
 
 def test_touch_sells_at_the_bid_one_second_later():
@@ -143,8 +149,12 @@ def test_job_writes_once_and_refuses_a_missing_tape_or_broken_record(tmp_path, m
     monkeypatch.setattr(job, "fetch_decisions", lambda _supa: [decision()])
     with pytest.raises(SystemExit):
         job.main()
-    save(tmp_path, tape(q(300, .54, .55), q(400, .34, .36)))
     path = snapshots.snapshot_path(job.NAME)
+    save(tmp_path, tape(q(300, .54, .55), q(400, .34, .36)))
+    with pytest.raises(SystemExit, match="last hour"):  # the recorder has stalled
+        job.main()
+    assert not path.exists()
+    save_now(tmp_path)
     job.main()
     first = json.loads(path.read_text())["payload"]
     job.main()
