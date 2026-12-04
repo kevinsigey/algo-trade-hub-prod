@@ -124,7 +124,11 @@ export function scoreRows(board: Board | null | undefined, others: ServedTrial[]
   }
   const real = others.find((t) => t.id === "oil-real-ask" && t.score != null);
   const oil = main.find((r) => r.id === "live-OIL");
-  if (real && oil) Object.assign(oil, { real, where: `${signed(real.score!)}¢ at real prices` });
+  if (real && oil) {
+    oil.real = real;
+    // Under 30 trades the average is mostly luck: it stays behind the click.
+    if ((real.n ?? 0) >= 30) oil.where = `real price ${signed(real.score!)}¢, ${real.n} trades`;
+  }
   return { main: main.sort(rowOrder), tests: tests.sort(rowOrder) };
 }
 
@@ -183,9 +187,9 @@ function ScoreRow({ r }: { r: Row }) {
           )}
           {r.real && (
             <p className="mt-2 text-sm text-slate-300">
-              The average here uses the price saved with the forecast, which is often out of date. At the price Kalshi showed when
-              the order would have gone out: {signed(r.real.score!)}¢ a contract over {r.real.n} trades.
-              <span className="block text-xs text-slate-400">{r.real.note}</span>
+              The averages below use the price saved with the forecast, which is often out of date. At the price Kalshi showed when
+              the order would have gone out, {r.real.n} trades were still worth buying and made {signed(r.real.score!)}¢ a contract.
+              <span className="block text-slate-400">{r.real.note}</span>
             </p>
           )}
           <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

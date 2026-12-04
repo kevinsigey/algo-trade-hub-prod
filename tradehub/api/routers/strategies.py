@@ -135,10 +135,10 @@ def _oil_real_ask(_supa, row):
     parts = ["band after 5 days" if s["band_lo_cents"] is None
              else f"band {s['band_lo_cents']:+.1f} to {s['band_hi_cents']:+.1f}¢"]
     if s["priced"]:
-        parts.append(f"all {s['priced']} decisions: {s['recorded_cents']:+.1f}¢ at the saved price, "
+        parts.append(f"all {s['priced']} decisions with a quote, bought or not: {s['recorded_cents']:+.1f}¢ at the saved price, "
                      f"{s['all_cents']:+.1f}¢ at the real one")
-    parts.append(f"not bought: {by.get('edge_gone', 0) + by.get('price_ran', 0)} price had moved, "
-                 f"{by.get('no_quote', 0)} no seller; {by.get('gap', 0) + by.get('unsettled', 0)} unmeasurable")
+    parts.append(f"not bought: {by.get('edge_gone', 0) + by.get('price_ran', 0)} no longer worth buying, "
+                 f"{by.get('no_quote', 0)} no usable quote; {by.get('gap', 0) + by.get('unsettled', 0)} unmeasurable")
     row["note"] = "; ".join(parts)
 
 

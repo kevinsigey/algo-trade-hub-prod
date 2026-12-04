@@ -56,4 +56,4 @@ The rule was set by what the live lane does, not by these numbers. Two variants 
 
 ## Record
 
-`python -m tradehub.scripts.oil_stop_loss_run`, the stop-loss test's nightly job, now scores both. It appends each newly settled decision to the `oil_real_ask` snapshot and never changes one already there. Served as the Strategies trial `oil-real-ask`, and shown on the scoreboard's Oil row.
+`python -m tradehub.scripts.oil_stop_loss_run`, the stop-loss test's nightly job, now scores both. It appends each newly settled decision to the `oil_real_ask` snapshot and never changes one already there. If the tick recorder has written nothing in the last hour or so, the job stops without scoring and the next run catches up. Served as the Strategies trial `oil-real-ask`, and shown on the scoreboard's Oil row (from 30 trades; before that, behind the click).

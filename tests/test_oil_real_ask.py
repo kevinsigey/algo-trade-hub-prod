@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from tests.test_oil_stop_loss import NOW, OPEN, TK, decision, ns, q, save, tape, without
+from tests.test_oil_stop_loss import NOW, OPEN, TK, decision, ns, q, save, save_now, tape, without
 from tradehub import oil_fifteen_rule as rule
 from tradehub import oil_real_ask as ora
 from tradehub import oil_stop_loss as osl
@@ -86,6 +86,7 @@ def test_both_tests_run_and_one_broken_record_leaves_the_other_running(tmp_path,
     monkeypatch.setattr(supabase_client, "get_client", lambda: None)
     monkeypatch.setattr(job, "fetch_decisions", lambda _supa: [decision()])
     save(tmp_path, tape(q(300, .54, .55)))
+    save_now(tmp_path)
     snapshots.snapshot_path("oil_stop_loss").write_text("{")
     with pytest.raises(SystemExit, match="oil_stop_loss"):
         job.main()
@@ -104,4 +105,4 @@ def test_served_trial_row(tmp_path, monkeypatch):
     snapshots.write_snapshot("oil_real_ask", {"summary": ora.summary(_rows(6, .30), [])})
     row = read()
     assert (row["n"], row["status"], row["score"]) == (120, "eligible", 30.0)
-    assert "all 120 decisions: +35.0¢ at the saved price, +30.0¢ at the real one" in row["note"]
+    assert "all 120 decisions with a quote, bought or not: +35.0¢ at the saved price, +30.0¢ at the real one" in row["note"]

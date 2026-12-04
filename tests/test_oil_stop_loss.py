@@ -46,6 +46,12 @@ def save(root, ticks, name="2026-12-07T15.120000"):
         fh.writelines(json.dumps(t) + "\n" for t in ticks)
 
 
+def save_now(root):
+    """The recorder is running: a tick from this hour."""
+    now = datetime.now(UTC)
+    save(root, [{"recv_ns": int(now.timestamp() * 1e9)}], now.strftime("%Y-%m-%dT%H") + ".000000")
+
+
 def test_touch_sells_at_the_bid_one_second_later():
     got = run(tape(q(300, .54, .55), q(400, .35, .37), q(400.6, .33, .36, bid_sz=7), q(401.2, .20, .25)))
     assert got == {"status": "stopped", "fill": .33, "fill_size": 7, "touch_ns": ns(400)}
@@ -143,8 +149,12 @@ def test_job_writes_once_and_refuses_a_missing_tape_or_broken_record(tmp_path, m
     monkeypatch.setattr(job, "fetch_decisions", lambda _supa: [decision()])
     with pytest.raises(SystemExit):
         job.main()
-    save(tmp_path, tape(q(300, .54, .55), q(400, .34, .36)))
     path = snapshots.snapshot_path(job.NAME)
+    save(tmp_path, tape(q(300, .54, .55), q(400, .34, .36)))
+    with pytest.raises(SystemExit, match="last hour"):  # the recorder has stalled
+        job.main()
+    assert not path.exists()
+    save_now(tmp_path)
     job.main()
     first = json.loads(path.read_text())["payload"]
     job.main()
