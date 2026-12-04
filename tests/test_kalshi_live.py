@@ -59,6 +59,12 @@ def test_open_markets_paginates_and_pairs_quotes():
     assert get.calls[0][1] == {"series_ticker": "KXAAAGASD", "status": "open", "limit": 1000}
 
 
+def test_open_markets_skips_a_market_whose_strike_is_not_published_yet():
+    unpriced = {k: v for k, v in OPEN.items() if k not in ("strike_type", "floor_strike")}
+    get = FakeGet({"/markets": {"markets": [dict(unpriced, ticker="KXAAAGASD-NEW"), OPEN], "cursor": ""}})
+    assert [lm.market.ticker for lm in KalshiLive(get_json=get).open_markets("KXAAAGASD")] == [OPEN["ticker"]]
+
+
 def test_settlement_observations_one_per_event_sorted_skipping_blanks():
     raws = [
         {"event_ticker": "KXAAAGASD-26SEP24", "expiration_value": "4.4825", "settlement_ts": "2026-09-24T11:52:00Z"},

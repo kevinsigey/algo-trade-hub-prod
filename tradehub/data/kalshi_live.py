@@ -66,7 +66,10 @@ class KalshiLive(KalshiHistoryClient):
         return self._paginate("/markets", "markets", {"series_ticker": series_ticker, "status": "open", "limit": PAGE_LIMIT})
 
     def open_markets(self, series_ticker: str) -> list[LiveMarket]:
-        return [LiveMarket(parse_market(r), quote_from_market_raw(r)) for r in self.open_raws(series_ticker)]
+        # At a window's open Kalshi can list a market for a moment before its strike is published. It can't be
+        # priced yet, and one such row must not fail the read for every series in the pass.
+        return [LiveMarket(parse_market(r), quote_from_market_raw(r)) for r in self.open_raws(series_ticker)
+                if r.get("strike_type")]
 
     def settled_values(self, series_ticker: str) -> list[Observation]:
         return settlement_observations(self.settled_markets(series_ticker))
