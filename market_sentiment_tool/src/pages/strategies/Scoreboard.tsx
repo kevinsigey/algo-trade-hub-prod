@@ -88,6 +88,8 @@ interface Row { id: string; name: string; where: string; what: string; status: S
                 lead: BoardModel;
                 /** Under ten trades or five days: no band or chance to read yet. */
                 tooNew: boolean;
+                /** Oil's main rule only: the same rule scored at the price Kalshi showed at order time. */
+                real?: ServedTrial;
                 models: { commodity: string; m: BoardModel }[] }
 
 const STATUS_RANK: Record<Status, number> = { Propose: 0, Testing: 1, Dropped: 2 };
@@ -97,7 +99,7 @@ const rowOrder = (a: Row, b: Row) =>
 
 /** The board folded to the main rule's row per market and one row per test. WTI and Brent are one
  * market, oil, wherever the pooled card has the rule. A test's figures are its best market's. */
-export function scoreRows(board: Board | null | undefined): { main: Row[]; tests: Row[] } {
+export function scoreRows(board: Board | null | undefined, others: ServedTrial[] = []): { main: Row[]; tests: Row[] } {
   const by = new Map<string, { commodity: string; m: BoardModel }[]>();
   for (const c of board?.commodities ?? []) {
     for (const m of c.models) by.set(m.version, [...(by.get(m.version) ?? []), { commodity: marketName(c.commodity), m }]);
@@ -120,6 +122,9 @@ export function scoreRows(board: Board | null | undefined): { main: Row[]; tests
     const best = [...markets].sort((a, b) => chance(b.m) - chance(a.m) || b.m.trades - a.m.trades)[0];
     tests.push(row(version, ruleName(best.m), `${best.commodity}${markets.length > 1 ? `, best of ${markets.length}` : ""}`, best.m, all));
   }
+  const real = others.find((t) => t.id === "oil-real-ask" && t.score != null);
+  const oil = main.find((r) => r.id === "live-OIL");
+  if (real && oil) Object.assign(oil, { real, where: `${signed(real.score!)}¢ at real prices` });
   return { main: main.sort(rowOrder), tests: tests.sort(rowOrder) };
 }
 
@@ -175,6 +180,13 @@ function ScoreRow({ r }: { r: Row }) {
           <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-400"><StatusChip status={r.status} /> {whyOf(r)}</p>
           {m.version !== "live" && r.models.length > 1 && (
             <p className="mt-2 text-xs text-slate-500">The row shows {r.where}. The verdict reads all its markets together.</p>
+          )}
+          {r.real && (
+            <p className="mt-2 text-sm text-slate-300">
+              The average here uses the price saved with the forecast, which is often out of date. At the price Kalshi showed when
+              the order would have gone out: {signed(r.real.score!)}¢ a contract over {r.real.n} trades.
+              <span className="block text-xs text-slate-400">{r.real.note}</span>
+            </p>
           )}
           <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {r.models.map(({ commodity, m: x }) => (
@@ -252,7 +264,7 @@ function usePhone(): boolean {
 export function Scoreboard({ board, others, loading = false }: { board: Board | null | undefined; others: ServedTrial[]; loading?: boolean }) {
   const [all, setAll] = useState(false);
   const peek = usePhone() ? 3 : PEEK;
-  const { main, tests } = scoreRows(board);
+  const { main, tests } = scoreRows(board, others);
   const running = tests.filter((r) => r.status !== "Dropped" && (!r.tooNew || r.status === "Propose"));
   const fresh = tests.filter((r) => r.status === "Testing" && r.tooNew);
   const dropped = tests.filter((r) => r.status === "Dropped");

@@ -121,7 +121,28 @@ def _oil_stop_loss(_supa, row):
                    f"{by.get('gap', 0) + by.get('unsettled', 0)} unmeasurable")
 
 
-FILE_BACKED = (_weekend_fade, _oil_stop_loss)  # served without a DB
+def _oil_real_ask(_supa, row):
+    """From the same nightly job as the stop-loss. Stale past 4 days reads as no read."""
+    from tradehub import snapshots
+
+    snap = snapshots.read_snapshot("oil_real_ask", max_age_seconds=4 * 86400)
+    if snap is None:
+        raise LookupError("no fresh oil_real_ask snapshot")
+    s = snap["payload"]["summary"]
+    by = s["by_status"]
+    row["n"], row["status"] = s["n"], s["state"]
+    row["score"], row["score_label"] = s["net_cents"], "¢ a contract"
+    parts = ["band after 5 days" if s["band_lo_cents"] is None
+             else f"band {s['band_lo_cents']:+.1f} to {s['band_hi_cents']:+.1f}¢"]
+    if s["priced"]:
+        parts.append(f"all {s['priced']} decisions: {s['recorded_cents']:+.1f}¢ at the saved price, "
+                     f"{s['all_cents']:+.1f}¢ at the real one")
+    parts.append(f"not bought: {by.get('edge_gone', 0) + by.get('price_ran', 0)} price had moved, "
+                 f"{by.get('no_quote', 0)} no seller; {by.get('gap', 0) + by.get('unsettled', 0)} unmeasurable")
+    row["note"] = "; ".join(parts)
+
+
+FILE_BACKED = (_weekend_fade, _oil_stop_loss, _oil_real_ask)  # served without a DB
 
 TRIALS = [
     ("oil-hourly-v7", "Hourly oil v7 (realised-vol spread)",
@@ -139,6 +160,9 @@ TRIALS = [
     ("oil-stop-loss", "Oil stop-loss at 35¢",
      "Does selling a 15-minute oil trade once its bid hits 35¢ beat holding it to the close?",
      350, "scored trades", _oil_stop_loss),
+    ("oil-real-ask", "Oil at the real price",
+     "Does the main oil rule make money at the price Kalshi showed when the order would have gone out?",
+     330, "trades", _oil_real_ask),
 ]
 
 

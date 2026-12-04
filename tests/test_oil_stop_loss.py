@@ -34,7 +34,7 @@ def run(ticks, side="yes"):
 
 
 def decision(**kw):
-    return {"series": "KXWTI15M", "target": f"kalshi:{TK}", "side": "yes", "cost": 0.55, "outcome": 0,
+    return {"series": "KXWTI15M", "target": f"kalshi:{TK}", "side": "yes", "cost": 0.55, "outcome": 0, "model_prob": 0.70,
             "window_open": OPEN.isoformat(), "frozen_at": (OPEN + timedelta(seconds=310)).isoformat(),
             "close_time": (OPEN + timedelta(seconds=900)).isoformat(), **kw}
 

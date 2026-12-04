@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import Strategies from "@/pages/Strategies";
@@ -320,6 +320,26 @@ describe("Strategies", () => {
     expect(within(main).getByRole("button", { name: /^Main rule · Oil: 80 trades, average \+6\.0¢/ })).toBeInTheDocument();
     // The main rule is never one of the variations; with no variations there is no such list.
     expect(screen.queryByRole("list", { name: "Variations on trial" })).toBeNull();
+  });
+
+  it("puts the real-price average on the Oil row only, once the real-price test has one", async () => {
+    const live = (series: string) => boardModel("live", "Live rule", series, 80, 300, 6, edge(0.9));
+    const board = { account_start: 20, commodities: [
+      { series: "OIL", commodity: "Oil (WTI + Brent)", pooled: true, models: [live("OIL")] },
+      { series: "KXGOLD15M", commodity: "Gold", models: [live("KXGOLD15M")] }] };
+    const trial = { id: "oil-real-ask", name: "Oil at the real price", tests: "?", n: 24, needed: 330, unit: "trades",
+                    score: -4.1, score_label: "¢ a contract", status: "recording", note: "not bought: 38 price had moved" };
+    page(board, { "/api/strategies/trials": { trials: [{ ...trial, n: 0, score: null }] } });
+    const empty = await screen.findByRole("list", { name: "Main rule, by market" });
+    await screen.findByText(/1 other tests/);
+    expect(empty).not.toHaveTextContent("real prices");
+    cleanup();
+    page(board, { "/api/strategies/trials": { trials: [trial] } });
+    fireEvent.click(await screen.findByRole("button", { name: /^Main rule · Oil, −4\.1¢ at real prices: 80 trades/ }));
+    expect(screen.getAllByText(/at real prices/)).toHaveLength(1);
+    const view = screen.getByRole("dialog", { name: "Main rule · Oil" });
+    expect(within(view).getByText(/−4\.1¢ a contract over 24 trades/)).toBeInTheDocument();
+    expect(within(view).getByText("not bought: 38 price had moved")).toBeInTheDocument();
   });
 
   it("never says the running main rule has stopped when its verdict is a drop", async () => {
