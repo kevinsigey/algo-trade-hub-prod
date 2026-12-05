@@ -322,7 +322,7 @@ def _alert(supa, *, target: str, event: str, title: str, body: str,
 PAUSED_SERIES = frozenset({"KXNATGAS15M"})
 
 
-def raw_open_decisions(supa, now: datetime) -> list[dict]:
+def raw_open_decisions(supa, now: datetime, *, side50: bool = True) -> list[dict]:
     """The RAW rule's buys for windows still open, from the same
     first-frozen reads the paper record uses: rule.pick (the gross
     10-point bar) at the frozen quotes, the halt excluded. Read-only.
@@ -347,13 +347,20 @@ def raw_open_decisions(supa, now: datetime) -> list[dict]:
                 continue
             pay = frozen.get("payload") or {}
             p = float(frozen["probability"])
-            choice = rule.pick_net(p, yes_ask=pay.get("yes_ask"),
+            if side50:
+                choice = rule.pick_net(p, yes_ask=pay.get("yes_ask"),
+                                       yes_bid=pay.get("yes_bid"))
+                if choice is None:
+                    continue
+                side, cost, _edge = choice
+                if (p if side == "yes" else 1.0 - p) < MIN_SIDE_PROB:
+                    continue
+            else:  # the raw gross-bar rule, for the confirm shadow's prereg
+                choice = rule.pick(p, yes_ask=pay.get("yes_ask"),
                                    yes_bid=pay.get("yes_bid"))
-            if choice is None:
-                continue
-            side, cost, _edge = choice
-            if (p if side == "yes" else 1.0 - p) < MIN_SIDE_PROB:
-                continue
+                if choice is None:
+                    continue
+                side, cost = choice
             out.append({
                 "series": series, "target": t["target"],
                 "ticker": ticker_of(t["target"]),
@@ -367,9 +374,9 @@ def raw_open_decisions(supa, now: datetime) -> list[dict]:
 
 def _live_cross_raw(portfolio, ticker: str, side: str,
                     model_prob: Any) -> tuple[float, float] | None:
-    """(live ask, gross edge there) for the chosen side, from the live
-    book -- the demo cross with the RAW bar: the edge is the model's
-    chance minus the side's price, no fee netting. None when the book
+    """(live ask, edge there after the taker fee) for the chosen side,
+    from the live book -- the side50 amendment's after-fee bar, so the
+    send-time check is the same bar as the decision. None when the book
     or the probability cannot be read."""
     if model_prob is None:
         return None
@@ -391,11 +398,11 @@ def _live_cross_raw(portfolio, ticker: str, side: str,
         return None
     p = float(model_prob)
     if side == "yes":
-        return yes_ask, p - yes_ask
+        return yes_ask, p - yes_ask - rule.fee(yes_ask)
     no_ask = dollars("no_ask")
     if no_ask is None:
         return None
-    return no_ask, yes_bid - p
+    return no_ask, yes_bid - p - rule.fee(no_ask)
 
 
 def _fill_count(order: dict) -> int:
@@ -523,7 +530,8 @@ def observe_confirm_shadow(supa, now: datetime, prod_keys: set | None,
     if prod_keys is None:
         return
     try:
-        decisions = raw_open_decisions(supa, now)
+        # Its prereg is on the RAW rule's decisions: keep that population.
+        decisions = raw_open_decisions(supa, now, side50=False)
     except Exception as exc:  # noqa: BLE001
         summary["errors"].append(f"confirm decisions: {exc}")
         return

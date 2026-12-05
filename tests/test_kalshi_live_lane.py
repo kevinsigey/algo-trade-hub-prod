@@ -105,7 +105,7 @@ def _seams(monkeypatch):
     """Decisions, settlements and the shared prod-fills settle are
     handed in per test through the fake DB."""
     monkeypatch.setattr(lane, "raw_open_decisions",
-                        lambda supa, now: list(supa.db.get("_open", [])))
+                        lambda supa, now, **kw: list(supa.db.get("_open", [])))
     monkeypatch.setattr(journal_store, "fetch_settlements",
                         lambda supa, targets: dict(supa.db.get("_settled", {})))
     monkeypatch.setattr(kalshi_demo, "_tracked_decisions", lambda supa: {})
@@ -417,7 +417,7 @@ def test_floor_halt_persists(db):
 def test_slippage_cap_skip(db):
     portfolio = FakeLivePortfolio()
     portfolio.live_ask_cents = 45.0  # frozen 40c, live 45c: +5c > 3c cap
-    seed_open(db, [decision()])
+    seed_open(db, [decision(model_prob=0.62)])  # edge still clears after the fee
     summary = lane.run_once(db, portfolio, NOW)
     assert summary["placed"] == 0
     row = db.db[lane.ORDERS][0]
@@ -1318,3 +1318,26 @@ def test_old_lane_rows_count_toward_neither_gate_nor_scoreboard(db):
     assert board["pnl_since_start"] != 0          # money covers every rule
     assert board["rule"]["lane"] == lane.LANE == "live-side50-v1"
     assert len(board["orders"]) == 150 and board["orders"][0]["lane"] == "live-raw-v1"
+
+
+def test_send_time_edge_is_after_the_fee():
+    """Reviewer on PR #669: frozen p .62 at ask .50 clears the after-fee bar;
+    the live ask at .51 still clears it gross (.11) but not after the fee."""
+    class Book:
+        def get_market_data(self, ticker):
+            return {"market": {"yes_ask_dollars": "0.51", "yes_bid_dollars": "0.49",
+                               "no_ask_dollars": "0.51", "no_bid_dollars": "0.49"}}
+    from tradehub import oil_fifteen_rule as rule
+    price, edge = lane._live_cross_raw(Book(), "T", "yes", 0.62)
+    assert price == 0.51 and edge < rule.MIN_EDGE
+    price, edge = lane._live_cross_raw(Book(), "T", "no", 0.38)
+    assert price == 0.51 and edge < rule.MIN_EDGE
+
+
+def test_confirm_shadow_keeps_the_raw_rules_decisions(monkeypatch):
+    _decide(monkeypatch, 0.30, 0.15, 0.13)  # installs the one-window fakes
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 8, 16, 0, tzinfo=timezone.utc)
+    assert _REAL_RAW_OPEN(None, now) == []                       # side50 refuses
+    (d,) = _REAL_RAW_OPEN(None, now, side50=False)               # raw rule buys
+    assert d["side"] == "yes"
