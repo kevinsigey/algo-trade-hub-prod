@@ -46,7 +46,7 @@ export function LivePilotCard({ pilot }: { pilot: KalshiLivePilot | KalshiLivePi
   return (
     <div className="mt-2 rounded-xl border border-slate-800 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-semibold text-white">Live pilot — oil &amp; gas raw rule</span>
+        <span className="text-sm font-semibold text-white" title={pilot.rule?.detail}>Live pilot — {pilot.rule?.name ?? "oil & gas raw rule"}</span>
         <span className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-xs font-semibold text-rose-300">REAL MONEY</span>
         <span className={`text-xs font-medium ${pilot.halted ? "text-rose-300" : "text-slate-400"}`}>{stateLine}</span>
         <span className="ml-auto"><TradingToggle halted={pilot.halted} reason={pilot.halt_reason} /></span>
@@ -54,6 +54,7 @@ export function LivePilotCard({ pilot }: { pilot: KalshiLivePilot | KalshiLivePi
       <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {stat("Live balance", money(pilot.balance))}
         {stat("P&L since start", signed(pilot.pnl_since_start), tone(pilot.pnl_since_start))}
+        {stat("P&L this rule", signed(pilot.pnl_this_rule), tone(pilot.pnl_this_rule))}
         {stat("Fill rate", `${pilot.fills}/${pilot.decisions} · ${pct(pilot.fill_rate)}`)}
         {stat("Mean slippage vs paper", cents(pilot.mean_slippage_cents))}
         {stat("Live net / contract", signed(pilot.live_net_per_contract), tone(pilot.live_net_per_contract))}
@@ -216,6 +217,7 @@ export function KalshiBox({ k }: { k: KalshiRead }) {
     ["P&L since start", signed(p.pnl_since_start), tone(p.pnl_since_start), "Live profit or loss since the pilot began."],
     ["State", p.halted ? `Halted — ${p.halt_reason ?? "halted"}` : p.state === "live" ? "Running" : "Not enabled",
       p.halted ? "text-rose-300" : undefined, "Whether the pilot is trading, halted by a stop, or not enabled."],
+    ["Running rule", p.rule ? p.rule.name : "—", undefined, p.rule ? `${p.rule.detail} Since ${p.rule.since}.` : "The rule the live lane trades."],
     ["Fill rate", `${p.fills}/${p.decisions} · ${pct(p.fill_rate)}`, undefined, "Orders that filled, over orders the rule decided to place."],
     ["Settled trades", String(p.settled), undefined, "Positions that have resolved yes or no."],
     ["Daily stop", money(p.daily_stop_usd), undefined, "The day's loss at which the pilot halts itself."],
