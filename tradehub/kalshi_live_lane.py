@@ -3,9 +3,9 @@ Kevin's live Kalshi account, real money (issue #590; preregistration
 docs/superpowers/specs/2026-11-23-kalshi-live-pilot-prereg.md).
 
 The pilot answers one question the paper record can't: do the paper
-fills actually happen? It trades the ORIGINAL rule (oil_fifteen_rule
-.pick -- the gross 10-point bar, no fee-netting gate) on the three
-locked series (KXWTI15M, KXBRENT15M, KXNATGAS15M), one contract per
+fills actually happen? From 2026-12-05 it trades the v4-side50 oil rule
+(see LANE below; Nov 24-30 it traded the original gross-bar raw rule
+as lane live-raw-v1) on WTI and Brent (gas stays paused), one contract per
 decision while the balance is under $45, holds to settlement, and
 records every decision's outcome against its paper twin.
 
@@ -47,7 +47,21 @@ from tradehub.journal import store
 from tradehub.journal.kalshi_linked import ticker_of
 from tradehub.markets import quote_cents
 
-LANE = "live-raw-v1"
+# Kevin, 2026-12-05 (amendment docs/superpowers/specs/2026-12-05-live-pilot-side50-amendment.md):
+# the lane trades the v4-side50 oil rule from here on -- the after-fee 10-point
+# bar (rule.pick_net) and only a side the model gives 50% or more. Rows carry
+# the lane they were placed under; the gates and the scoreboard judge this
+# lane's rows alone, so the raw rule's 32 trades never count toward it.
+LANE = "live-side50-v1"
+MIN_SIDE_PROB = 0.50
+RULE = {
+    "lane": LANE,
+    "name": "Model favors the side (v4-side50)",
+    "detail": ("Oil only (WTI, Brent). At the minute-5 freeze, buy the side whose "
+               "edge clears 10 points after the fee, only if the model gives that "
+               "side 50% or more. 1 contract, held to the close."),
+    "since": "2026-12-05",
+}
 ORDERS = "kalshi_live_orders"
 STATE_TABLE = "kalshi_live_state"
 DECISIONS = rule.DECISIONS_TABLE
@@ -308,7 +322,7 @@ def _alert(supa, *, target: str, event: str, title: str, body: str,
 PAUSED_SERIES = frozenset({"KXNATGAS15M"})
 
 
-def raw_open_decisions(supa, now: datetime) -> list[dict]:
+def raw_open_decisions(supa, now: datetime, *, side50: bool = True) -> list[dict]:
     """The RAW rule's buys for windows still open, from the same
     first-frozen reads the paper record uses: rule.pick (the gross
     10-point bar) at the frozen quotes, the halt excluded. Read-only.
@@ -332,12 +346,21 @@ def raw_open_decisions(supa, now: datetime) -> list[dict]:
             if rule.in_halt(frozen["frozen_at"]):
                 continue
             pay = frozen.get("payload") or {}
-            choice = rule.pick(float(frozen["probability"]),
-                               yes_ask=pay.get("yes_ask"),
-                               yes_bid=pay.get("yes_bid"))
-            if choice is None:
-                continue
-            side, cost = choice
+            p = float(frozen["probability"])
+            if side50:
+                choice = rule.pick_net(p, yes_ask=pay.get("yes_ask"),
+                                       yes_bid=pay.get("yes_bid"))
+                if choice is None:
+                    continue
+                side, cost, _edge = choice
+                if (p if side == "yes" else 1.0 - p) < MIN_SIDE_PROB:
+                    continue
+            else:  # the raw gross-bar rule, for the confirm shadow's prereg
+                choice = rule.pick(p, yes_ask=pay.get("yes_ask"),
+                                   yes_bid=pay.get("yes_bid"))
+                if choice is None:
+                    continue
+                side, cost = choice
             out.append({
                 "series": series, "target": t["target"],
                 "ticker": ticker_of(t["target"]),
@@ -351,9 +374,9 @@ def raw_open_decisions(supa, now: datetime) -> list[dict]:
 
 def _live_cross_raw(portfolio, ticker: str, side: str,
                     model_prob: Any) -> tuple[float, float] | None:
-    """(live ask, gross edge there) for the chosen side, from the live
-    book -- the demo cross with the RAW bar: the edge is the model's
-    chance minus the side's price, no fee netting. None when the book
+    """(live ask, edge there after the taker fee) for the chosen side,
+    from the live book -- the side50 amendment's after-fee bar, so the
+    send-time check is the same bar as the decision. None when the book
     or the probability cannot be read."""
     if model_prob is None:
         return None
@@ -375,11 +398,11 @@ def _live_cross_raw(portfolio, ticker: str, side: str,
         return None
     p = float(model_prob)
     if side == "yes":
-        return yes_ask, p - yes_ask
+        return yes_ask, p - yes_ask - rule.fee(yes_ask)
     no_ask = dollars("no_ask")
     if no_ask is None:
         return None
-    return no_ask, yes_bid - p
+    return no_ask, yes_bid - p - rule.fee(no_ask)
 
 
 def _fill_count(order: dict) -> int:
@@ -507,7 +530,8 @@ def observe_confirm_shadow(supa, now: datetime, prod_keys: set | None,
     if prod_keys is None:
         return
     try:
-        decisions = raw_open_decisions(supa, now)
+        # Its prereg is on the RAW rule's decisions: keep that population.
+        decisions = raw_open_decisions(supa, now, side50=False)
     except Exception as exc:  # noqa: BLE001
         summary["errors"].append(f"confirm decisions: {exc}")
         return
@@ -995,7 +1019,8 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
         return summary
     rows = _select_all(supa, ORDERS)
     _reconcile(supa, portfolio, rows, now, summary)
-    _evaluate_gates(supa, state, rows, now, summary)
+    _evaluate_gates(supa, state, [r for r in rows if r.get("lane") == LANE],
+                    now, summary)
 
     # The production-book settle is shared with the demo lane's
     # observer rows; fail-soft, observation never breaks the pass.
@@ -1416,6 +1441,7 @@ def build_scoreboard(supa, now: datetime) -> dict:
         rows = []
     halt = state.get("halt") or {}
     balance = (state.get("balance") or {}).get("usd")
+    all_rows, rows = rows, [r for r in rows if r.get("lane") == LANE]
 
     sent = [r for r in rows if r["status"] in SENT_STATUSES]
     filled_rows = [r for r in rows if int(r.get("contracts_filled") or 0) > 0]
@@ -1439,12 +1465,16 @@ def build_scoreboard(supa, now: datetime) -> dict:
         "state": ("halted" if halt.get("halted")
                   else "live" if live_enabled() else "not_enabled"),
         "real_money": True,
+        "rule": RULE,
         "enabled": live_enabled(),
         "halted": bool(halt.get("halted")),
         "halt_reason": halt.get("reason"),
         "balance": balance,
-        "pnl_since_start": round(sum(float(r.get("pnl") or 0)
-                                     for r in settled), 2),
+        # Money is money: P&L since start covers every rule the lane has run.
+        "pnl_since_start": round(sum(float(r.get("pnl") or 0) for r in all_rows
+                                     if r["status"] == "settled"), 2),
+        "pnl_this_rule": round(sum(float(r.get("pnl") or 0)
+                                   for r in settled), 2),
         "decisions": len(sent),
         "fills": len(filled_rows),
         "fill_rate": (round(len(filled_rows) / len(sent), 4)
@@ -1489,6 +1519,7 @@ def build_scoreboard(supa, now: datetime) -> dict:
         "floor_usd": FLOOR_USD,
         "orders": [{
             "id": r.get("id"), "created_at": r.get("created_at"),
+            "lane": r.get("lane"),
             "series": r["series"], "ticker": r["ticker"],
             "side": r["side"], "status": r["status"],
             "skip_reason": r.get("skip_reason"),
@@ -1505,12 +1536,12 @@ def build_scoreboard(supa, now: datetime) -> dict:
         # Every fill, plus the newest 2000 orders of any kind, newest
         # first: the book lists all trades and their P&L. ponytail: the
         # 2000 cap trims only unfilled/skipped rows; page it if needed.
-        } for i, r in enumerate(rows)
+        } for i, r in enumerate(all_rows)
           if i < 2000 or int(r.get("contracts_filled") or 0) > 0],
     }
     board["balance_at"] = (state.get("balance") or {}).get("at")
     try:  # display only: a bad row never blanks the live scoreboard
-        board["fell_shadow"] = fell_shadow(rows)
+        board["fell_shadow"] = fell_shadow(all_rows)
     except Exception:  # noqa: BLE001
         board["fell_shadow"] = None
     try:

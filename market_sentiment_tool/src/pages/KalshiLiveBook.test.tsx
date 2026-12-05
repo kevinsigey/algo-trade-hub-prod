@@ -111,6 +111,13 @@ describe("Kalshi live book", () => {
     expect(screen.getByText(/Market-confirms shadow \(paper\): 18 of 30 decisions confirmed · 12 settled · net \+3\.3¢\/contract · band -9\.1¢…\+15\.7¢ · recording/)).toBeInTheDocument();
   });
 
+  it("names the rule the live lane is running", async () => {
+    show({ ...PILOT, rule: { lane: "live-side50-v1", name: "Model favors the side (v4-side50)",
+                             detail: "Oil only.", since: "2026-12-05" } });
+    expect(await screen.findByText("Running rule")).toBeInTheDocument();
+    expect(screen.getAllByText("Model favors the side (v4-side50)").length).toBeGreaterThan(0);
+  });
+
   it("admin_only payload shows the sign-in line", async () => {
     show({ admin_only: true });
     expect(await screen.findByText("Live pilot: sign in as admin to see the real-money account.")).toBeInTheDocument();

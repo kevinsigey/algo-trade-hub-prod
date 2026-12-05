@@ -12,6 +12,9 @@ export interface KalshiLivePilot {
   balance: number | null;
   balance_at?: string | null;
   pnl_since_start: number | null;
+  /** The rule the lane trades now; its stats below cover this rule only (P&L since start covers all). */
+  rule?: { lane: string; name: string; detail: string; since: string } | null;
+  pnl_this_rule?: number | null;
   decisions: number;
   fills: number;
   fill_rate: number | null;
@@ -51,6 +54,7 @@ export interface KalshiLivePilot {
     verdict: string;
   } | null;
   orders: Array<{
+    lane?: string | null;
     id: number | null;
     created_at: string | null;
     series: string;
