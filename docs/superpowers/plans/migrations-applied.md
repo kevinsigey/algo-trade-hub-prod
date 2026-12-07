@@ -127,7 +127,9 @@ so applying a migration is a deliberate, dated act by a person rather than an as
 
 | 99 | `20261125000001_kalshi_live_attempts.sql` (applied 2026-11-25 by Muse to the VPS-local database only, on Kevin's direction of 2026-11-25 (issue #619: the live lane's execution amendment), adding `kalshi_live_orders.attempts` (integer, not null, default 0 -- the sends on a row: 1 first send, 2 the one bounded re-cross; among sent rows, 0 reads as pre-amendment) and `kalshi_live_orders.filled_attempt` (integer, nullable -- which send filled). Together they are the pre/post-amendment split the 150-trade edge check reads. Read back: both columns present with the expected types and default. The cloud project was deliberately NOT applied -- it stays the frozen rollback copy) |
 
-**Watermark: `20261125000001_kalshi_live_attempts.sql`**
+| 100 | `20261207000001_whale_fade_paper.sql` (applied 2026-12-07 by Claude to the VPS-local database only, as supabase_admin with the container's own credential (never printed), on Kevin's go of 2026-12-07 for the real-time NFL whale-fade paper record (predictor-hub#204, trade hub PR #670). Creates `whale_fade_paper`, one row per (ticker, version) under a unique key: the first qualifying large YES print, the live-book NO ask and depth 10 minutes later, the tape price, and the settled result. Observation only -- no order path touches it. Read back: owner supabase_admin, row security on, 31 columns, service_role select/insert/update/delete, no anon/authenticated grants, `whale_fade_paper_ticker_version_key` present, 0 rows. The cloud project was deliberately NOT applied -- it stays the frozen rollback copy) |
+
+**Watermark: `20261207000001_whale_fade_paper.sql`**
 
 ## How to record a new one
 
