@@ -20,6 +20,10 @@ Feeds, one gzip JSONL file per feed per UTC hour under TICK_DIR:
           About 10x smaller than `kalshi`; it is what the studies read.
   rtt     one timed GET /exchange/status a minute: our own round trip,
           the floor under any latency a tick lane could reach.
+  side50  the stage 2 paper shadow (docs/superpowers/specs/
+          2026-12-07-side50-live-price-shadow-prereg.md): the side50 rule
+          decided live on these same frames, one line per decision with its
+          simulated sends. Paper: it writes records, nothing else.
 Files are named <UTC hour>.<run start HHMMSS>.jsonl.gz. Each line is {"recv_ns": <time.time_ns() on arrival>, "msg": <frame>}, or
 {"recv_ns", "event": ...} for connects, drops and refusals; gaps are read
 off those events. Raw `kalshi` files (~330 MB a day) are kept RAW_KEEP_DAYS;
@@ -217,7 +221,32 @@ def _backoff(current: float, stable: bool) -> float:
     return 2.0 if stable else min(current * 2, 60.0)
 
 
-async def run_hl(sink: Sink) -> None:
+class Shadow:
+    """The side50 paper shadow, fenced off: any error it raises is recorded
+    once a minute at most and never reaches the feeds."""
+
+    def __init__(self, root: str):
+        from pathlib import Path
+
+        from tradehub.research.side50_live_price import LiveShadow
+        self.sink = Sink(root, "side50")
+        self.live = LiveShadow(self.sink.write)
+        self._last_err = 0.0
+        self.call(lambda: self.sink.event("warmed", hl_events=self.live.warm(Path(root), time.time_ns())))
+
+    def call(self, fn, *args) -> None:
+        try:
+            fn(*args)
+        except Exception as exc:  # noqa: BLE001 -- the shadow must never stop the recorder
+            if time.monotonic() - self._last_err >= 60:
+                self._last_err = time.monotonic()
+                try:
+                    self.sink.event("shadow_error", error=f"{type(exc).__name__}: {exc}"[:200])
+                except Exception:  # noqa: BLE001, S110 -- a full disk fails the feeds' own writes, not this
+                    pass
+
+
+async def run_hl(sink: Sink, shadow: Shadow | None = None) -> None:
     backoff = 2.0
     while True:
         up = time.monotonic()
@@ -234,6 +263,8 @@ async def run_hl(sink: Sink) -> None:
                         continue  # one malformed frame never kills the feed
                     if kept is not None:
                         sink.write({"recv_ns": ns, "msg": kept})
+                        if shadow:
+                            shadow.call(shadow.live.on_hl, ns, kept)
         except Exception as exc:  # noqa: BLE001 -- reconnect forever; the drop is recorded
             sink.event("disconnected", error=f"{type(exc).__name__}: {exc}"[:200])
         backoff = _backoff(backoff, time.monotonic() - up >= 60)
@@ -256,7 +287,7 @@ def _ws_headers() -> dict:
     return headers
 
 
-async def run_kalshi(sink: Sink, top_sink: Sink) -> None:
+async def run_kalshi(sink: Sink, top_sink: Sink, shadow: Shadow | None = None) -> None:
     backoff = 2.0
     while True:
         up = time.monotonic()
@@ -299,6 +330,8 @@ async def run_kalshi(sink: Sink, top_sink: Sink) -> None:
                         continue
                     if top:
                         top_sink.write({"recv_ns": ns, **top})
+                        if shadow:
+                            shadow.call(shadow.live.on_top, ns, top)
         except Exception as exc:  # noqa: BLE001
             sink.event("disconnected", error=f"{type(exc).__name__}: {exc}"[:200])
         backoff = _backoff(backoff, time.monotonic() - up >= 60)
@@ -324,7 +357,12 @@ async def run_rtt(sink: Sink) -> None:
 
 
 async def run(root: str) -> None:
-    await asyncio.gather(run_hl(Sink(root, "hl")), run_kalshi(Sink(root, "kalshi"), Sink(root, "kalshi_top")),
+    try:
+        shadow = Shadow(root)
+    except Exception:  # noqa: BLE001 -- no shadow beats no recorder
+        shadow = None
+    await asyncio.gather(run_hl(Sink(root, "hl"), shadow),
+                         run_kalshi(Sink(root, "kalshi"), Sink(root, "kalshi_top"), shadow),
                          run_rtt(Sink(root, "rtt")))
 
 

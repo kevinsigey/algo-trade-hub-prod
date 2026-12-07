@@ -1,0 +1,107 @@
+from datetime import UTC, datetime
+
+from tradehub.research import side50_live_price as s
+
+NS = s.NS
+TK = "KXWTI15M-26DEC071000-00"            # closes 10:00 ET = 15:00 UTC
+CLOSE = datetime(2026, 12, 7, 15, 0, tzinfo=UTC)
+OPEN_NS = int(CLOSE.timestamp() * NS) - 15 * 60 * NS
+
+
+def hl(t_ns, mid):
+    return (t_ns, 0, "hl", {"coin": "xyz:CL", "mid": mid})
+
+
+def k(t_ns, bid, ask, size=10.0):
+    return (t_ns, 1, "k", {"tk": TK, "bid": bid, "ask": ask, "bid_sz": size, "ask_sz": size})
+
+
+def warmup():
+    # 100 minutes of gently wiggling mids before the window, one per 10 s: sigma is defined.
+    out, t, px = [], OPEN_NS - 100 * 60 * NS, 80.0
+    while t <= OPEN_NS:
+        px *= 1.0004 if (t // (60 * NS)) % 2 else 0.9996
+        out.append(hl(t, px))
+        t += 10 * NS
+    return out, px
+
+
+def test_close_time_comes_from_the_ticker_in_new_york_time():
+    assert s.close_of(TK) == CLOSE
+    assert s.close_of("bad") is None
+
+
+def test_rule_fires_on_the_first_live_edge_and_prices_each_send_delay():
+    ev, px = warmup()
+    ev.append(k(OPEN_NS + 1 * NS, 0.48, 0.50))
+    t = OPEN_NS + 100 * NS                 # past minute 1.5
+    ev.append(hl(t, px * 1.004))           # a sharp move up: p_live jumps, ask still 0.50
+    ev.append(k(t + int(0.4 * NS), 0.48, 0.52))   # Kalshi starts repricing
+    ev.append(k(t + int(2 * NS), 0.70, 0.90))     # ...and is gone by 2 s
+    ev.append(hl(t + 10 * NS, px * 1.004))
+    st = s.run(sorted(ev, key=lambda e: (e[0], e[1])))
+    d = st.decided[TK]
+    assert d["side"] == "yes" and d["cost"] == 0.5 and d["p"] > 0.6
+    assert d["sends"]["0.2"] == {"status": "bought", "ask": 0.5}
+    assert d["sends"]["0.5"] == {"status": "bought", "ask": 0.52}
+    assert d["sends"]["3.0"]["status"] in ("edge_gone", "slippage_cap")
+    assert s.pnl_cents("yes", 0.5, "yes") == round(100 * (0.5 - s.rule.fee(0.5)), 4)
+
+
+def test_no_decision_before_minute_one_and_a_half_or_without_a_sigma():
+    ev = [hl(OPEN_NS - NS, 80.0), k(OPEN_NS + NS, 0.10, 0.12), hl(OPEN_NS + 100 * NS, 85.0)]
+    st = s.run(ev)
+    assert TK not in st.decided and st.no_read >= 1
+
+
+def test_live_shadow_writes_one_record_per_decision_then_forgets_the_window():
+    ev, px = warmup()
+    t = OPEN_NS + 100 * NS
+    ev += [k(OPEN_NS + NS, 0.48, 0.50), hl(t, px * 1.004), hl(t + 10 * NS, px * 1.004),
+           hl(int(CLOSE.timestamp() * NS) + 6 * 60 * NS, px)]     # well after the close
+    out = []
+    live = s.LiveShadow(out.append)
+    for recv_ns, _o, kind, data in ev:
+        if kind == "hl":
+            bbo = [{"px": str(data["mid"])}, {"px": str(data["mid"])}]
+            live.on_hl(recv_ns, {"channel": "bbo", "data": {"coin": "xyz:CL", "bbo": bbo}})
+        else:
+            live.on_top(recv_ns, {k_: v for k_, v in data.items() if k_ != "recv_ns"})
+    live.on_top(t, {"trade": {}})                                   # trades are ignored
+    assert len(out) == 1 and out[0]["ticker"] == TK and set(out[0]["sends"]) == {str(d) for d in s.DELAYS_S}
+    st = live.study
+    assert TK not in st.decided and TK not in st.open_px and not live.emitted
+    assert min(st.minute_mid["xyz:CL"]) >= t // (60 * NS) - s.SIGMA_MINUTES - 30
+
+
+def test_shadow_decisions_keep_the_first_record_and_skip_the_smoke_test(tmp_path):
+    import gzip
+    import json
+    day1 = int(datetime(2026, 12, 8, 15, tzinfo=UTC).timestamp() * NS)
+    rows = [{"ticker": "A", "decided_ns": day1, "n": 1}, {"ticker": "A", "decided_ns": day1 + NS, "n": 2},
+            {"ticker": "B", "decided_ns": day1 - 86400 * NS, "n": 3}]
+    (tmp_path / "side50").mkdir()
+    with gzip.open(tmp_path / "side50" / "2026-12-08T15.000000.jsonl.gz", "wt") as fh:
+        fh.writelines(json.dumps(r) + "\n" for r in rows)
+    assert {t: d["n"] for t, d in s.shadow_decisions(tmp_path).items()} == {"A": 1}
+
+
+def test_a_restart_mid_window_never_decides_that_window(tmp_path):
+    import gzip
+    import json
+    ev, px = warmup()
+    (tmp_path / "hl").mkdir()
+    with gzip.open(tmp_path / "hl" / "2026-12-07T13.000000.jsonl.gz", "wt") as fh:
+        for t, _o, _k, d in ev + [hl(OPEN_NS + 30 * NS, px)]:
+            bbo = [{"px": str(d["mid"])}, {"px": str(d["mid"])}]
+            fh.write(json.dumps({"recv_ns": t, "msg": {"channel": "bbo",
+                                 "data": {"coin": "xyz:CL", "bbo": bbo}}}) + "\n")
+    out = []
+    live = s.LiveShadow(out.append)
+    t = OPEN_NS + 100 * NS                          # restarted 100 s into the window
+    assert live.warm(tmp_path, t) > 31 * 6
+    assert live.study.sigma("xyz:CL", t // (60 * NS)) is not None   # sigma is warm...
+    live.on_top(t, {"tk": TK, "bid": 0.48, "ask": 0.50, "bid_sz": 10.0, "ask_sz": 10.0})
+    bbo = [{"px": str(px * 1.004)}] * 2
+    live.on_hl(t + NS, {"channel": "bbo", "data": {"coin": "xyz:CL", "bbo": bbo}})
+    assert TK not in live.study.decided and TK in live.study.windows_no_open   # ...but no open price

@@ -33,7 +33,10 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from tradehub.journal import store
-from tradehub.oil_live import TAKER_FEE_RATE
+
+# oil_live.TAKER_FEE_RATE (a test pins them equal). Not imported: oil_live costs ~78 MB, and the
+# side50 shadow inside the tick recorder needs only this rule.
+TAKER_FEE_RATE = 0.07
 
 NY = ZoneInfo("America/New_York")
 MIN_EDGE = 0.10
