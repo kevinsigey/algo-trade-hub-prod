@@ -343,3 +343,8 @@ def test_record_reports_the_gated_record_per_new_york_day(monkeypatch):
     win, loss = rule.pnl("yes", 0.50, 1), rule.pnl("yes", 0.50, 0)
     assert daily["Natural gas"] == [{"day": "2026-11-07", "n": 1, "total": round(win, 4)},
                                     {"day": "2026-11-10", "n": 2, "total": round(win + loss, 4)}]
+
+
+def test_fee_rate_matches_the_live_lane():
+    from tradehub import oil_fifteen_rule, oil_live
+    assert oil_fifteen_rule.TAKER_FEE_RATE == oil_live.TAKER_FEE_RATE

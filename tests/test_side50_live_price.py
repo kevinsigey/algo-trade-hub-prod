@@ -84,3 +84,24 @@ def test_shadow_decisions_keep_the_first_record_and_skip_the_smoke_test(tmp_path
     with gzip.open(tmp_path / "side50" / "2026-12-08T15.000000.jsonl.gz", "wt") as fh:
         fh.writelines(json.dumps(r) + "\n" for r in rows)
     assert {t: d["n"] for t, d in s.shadow_decisions(tmp_path).items()} == {"A": 1}
+
+
+def test_a_restart_mid_window_never_decides_that_window(tmp_path):
+    import gzip
+    import json
+    ev, px = warmup()
+    (tmp_path / "hl").mkdir()
+    with gzip.open(tmp_path / "hl" / "2026-12-07T13.000000.jsonl.gz", "wt") as fh:
+        for t, _o, _k, d in ev + [hl(OPEN_NS + 30 * NS, px)]:
+            bbo = [{"px": str(d["mid"])}, {"px": str(d["mid"])}]
+            fh.write(json.dumps({"recv_ns": t, "msg": {"channel": "bbo",
+                                 "data": {"coin": "xyz:CL", "bbo": bbo}}}) + "\n")
+    out = []
+    live = s.LiveShadow(out.append)
+    t = OPEN_NS + 100 * NS                          # restarted 100 s into the window
+    assert live.warm(tmp_path, t) > 31 * 6
+    assert live.study.sigma("xyz:CL", t // (60 * NS)) is not None   # sigma is warm...
+    live.on_top(t, {"tk": TK, "bid": 0.48, "ask": 0.50, "bid_sz": 10.0, "ask_sz": 10.0})
+    bbo = [{"px": str(px * 1.004)}] * 2
+    live.on_hl(t + NS, {"channel": "bbo", "data": {"coin": "xyz:CL", "bbo": bbo}})
+    assert TK not in live.study.decided and TK in live.study.windows_no_open   # ...but no open price

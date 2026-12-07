@@ -277,6 +277,10 @@ class LiveShadow:
         for recv_ns, _o, kind, data in hl_events(root, now_ns - self.WARMUP_NS):
             self.study.feed(recv_ns, kind, data)
             n += 1
+        # No window open at start gets an open price: one that spans a restart is lost, not
+        # decided again (prereg). Windows opening from here on take their open live.
+        self.study.boundary_mid.clear()
+        self.study._last_hl.clear()
         return n
 
     def on_hl(self, recv_ns: int, msg: dict) -> None:
@@ -305,9 +309,9 @@ class LiveShadow:
                 continue
             for d in (st.open_px, st.decided, st.book, st.gap_open):
                 d.pop(t, None)
-            st.windows_seen.discard(t)
-            st.windows_no_open.discard(t)
             self.emitted.discard(t)
+        for seen in (st.windows_seen, st.windows_no_open):
+            seen -= {t for t in seen if (c := close_of(t)) is None or c.timestamp() * NS < cutoff}
         old_min = now_ns // (60 * NS) - SIGMA_MINUTES - 30
         for mids in st.minute_mid.values():
             for m in [m for m in mids if m < old_min]:

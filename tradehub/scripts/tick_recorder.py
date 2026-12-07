@@ -240,7 +240,10 @@ class Shadow:
         except Exception as exc:  # noqa: BLE001 -- the shadow must never stop the recorder
             if time.monotonic() - self._last_err >= 60:
                 self._last_err = time.monotonic()
-                self.sink.event("shadow_error", error=f"{type(exc).__name__}: {exc}"[:200])
+                try:
+                    self.sink.event("shadow_error", error=f"{type(exc).__name__}: {exc}"[:200])
+                except Exception:  # noqa: BLE001, S110 -- a full disk fails the feeds' own writes, not this
+                    pass
 
 
 async def run_hl(sink: Sink, shadow: Shadow | None = None) -> None:
