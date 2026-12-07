@@ -444,8 +444,10 @@ def lane_compare(decisions: dict[str, dict], lane_rows: list[dict], results: dic
     (live-price decisions, Δ = 1 s paper buys), window by window. Context
     only: the prereg's verdict is the shadow's band."""
     key = str(PRIMARY_DELAY)
+    # Day 1 by the window's close (from the ticker), not frozen_at: no timezone or null quirks.
     lane = {r["ticker"]: r for r in lane_rows
-            if r.get("lane") == LANE and str(r.get("frozen_at") or r.get("created_at") or "")[:10] >= SHADOW_DAY1}
+            if r.get("lane") == LANE and (c := close_of(r.get("ticker") or "")) is not None
+            and c.date().isoformat() >= SHADOW_DAY1}
 
     def lane_cents(r: dict) -> float | None:
         n = r.get("contracts_filled") or 0
@@ -483,7 +485,15 @@ def lane_compare(decisions: dict[str, dict], lane_rows: list[dict], results: dic
 def read_lane(path: Path | None) -> list[dict]:
     if path is None:
         return []
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    rows = []
+    for line in path.read_text().splitlines():   # an ssh banner or psql notice in the export is skipped
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
 
 
 def score_shadow(root: Path, out_path: Path, cache: Path, lane_path: Path | None = None) -> int:

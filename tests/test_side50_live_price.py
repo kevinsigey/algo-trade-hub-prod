@@ -111,20 +111,29 @@ def test_lane_compare_lines_up_the_live_lane_with_the_shadow_window_by_window():
     def dec(side, status, ask=0.40):
         return {"side": side, "sends": {"1.0": {"status": status, "ask": ask}}}
 
-    def lane(tk, side, status, skip=None, filled=0, pnl=None, day="2026-12-08"):
-        return {"ticker": tk, "lane": s.LANE, "side": side, "status": status, "skip_reason": skip,
-                "contracts_filled": filled, "pnl": pnl, "frozen_at": f"{day}T15:00:00+00:00"}
+    def lane(tk, side, status, skip=None, filled=0, pnl=None, day="08"):
+        return {"ticker": f"KXWTI15M-26DEC{day}1000-{tk}", "lane": s.LANE, "side": side, "status": status,
+                "skip_reason": skip, "contracts_filled": filled, "pnl": pnl}
 
-    decisions = {"A": dec("yes", "bought"), "B": dec("no", "bought"), "C": dec("yes", "edge_gone")}
+    decisions_tk = lambda tk: f"KXWTI15M-26DEC081000-{tk}"
+
+    decisions = {decisions_tk("A"): dec("yes", "bought"), decisions_tk("B"): dec("no", "bought"),
+                 decisions_tk("C"): dec("yes", "edge_gone")}
     rows = [lane("A", "yes", "settled", filled=2, pnl=1.10),               # both traded, won
             lane("B", "yes", "skipped_no_depth", "edge_below_bar_at_live_ask"),
             lane("D", "no", "unfilled", "ioc_unfilled"),                    # lane only
-            lane("E", "no", "settled", filled=1, pnl=0.5, day="2026-12-07"),   # smoke test: ignored
+            lane("E", "no", "settled", filled=1, pnl=0.5, day="07"),   # smoke test: ignored
             {**lane("F", "no", "settled"), "lane": "live-raw-v1"}]          # another lane: ignored
-    out = s.lane_compare(decisions, rows, {"A": "yes", "B": "no", "C": "no"})
+    out = s.lane_compare(decisions, rows, {decisions_tk("A"): "yes", decisions_tk("B"): "no", decisions_tk("C"): "no"})
     assert out["windows"] == {"shadow": 3, "lane": 3, "both": 2, "same_side": 1, "shadow_only": 1, "lane_only": 1}
     assert out["lane_where_shadow_bought"] == {"settled": 1, "skipped_no_depth:edge_below_bar_at_live_ask": 1}
     a_cents = s.pnl_cents("yes", 0.40, "yes")
     assert out["cents"]["lane_filled"] == {"n": 1, "mean": 55.0}
     assert out["cents"]["both_traded"] == {"n": 1, "shadow": round(a_cents, 2), "lane": 55.0}
     assert out["cents"]["shadow_bought"]["n"] == 2
+
+
+def test_read_lane_skips_junk_lines(tmp_path):
+    p = tmp_path / "lane.jsonl"
+    p.write_text('Welcome to Ubuntu\n{"ticker": "X"}\n\n[1]\n')
+    assert s.read_lane(p) == [{"ticker": "X"}]
