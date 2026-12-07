@@ -132,3 +132,12 @@ def test_settled_values_reuses_tier_merged_settled_markets(monkeypatch):
 
     assert calls == ["KXAAAGASD"]
     assert [observation.name for observation in observations] == ["KXAAAGASD-26SEP24"]
+
+
+def test_live_run_polls_fast_in_freeze_minute():
+    from datetime import UTC, datetime
+
+    from tradehub.scripts.kalshi_live_run import FAST_S, sleep_for
+    at = lambda m: datetime(2026, 12, 8, 14, m, 20, tzinfo=UTC)
+    assert [sleep_for(8.0, at(m)) for m in (5, 6, 20, 21, 50)] == [FAST_S] * 5
+    assert [sleep_for(8.0, at(m)) for m in (0, 4, 7, 19, 22, 59)] == [8.0] * 6

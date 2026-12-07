@@ -35,6 +35,7 @@ from __future__ import annotations
 import itertools
 import math
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -992,6 +993,7 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
     """One live-lane pass: reconcile, evaluate the gates, then trade
     fresh raw buys. `portfolio` is a KalshiLivePortfolio (or a test
     fake with the same surface)."""
+    t0 = time.monotonic()
     summary: dict[str, Any] = {
         "candidates": 0, "placed": 0, "filled": 0, "unfilled": 0,
         "recrossed": 0, "recross_filled": 0,
@@ -1228,8 +1230,8 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
         notional_today += contracts * reserve
         window["contracts"] += contracts
         window["cost"] += contracts * reserve
-        sent_at = now
         limit1 = limit_price(price, float(d["cost"]))
+        sent_at = now + timedelta(seconds=time.monotonic() - t0)  # the send, not the pass start
         try:
             order = portfolio.create_order(
                 ticker=d["ticker"], side=d["side"], count=contracts,

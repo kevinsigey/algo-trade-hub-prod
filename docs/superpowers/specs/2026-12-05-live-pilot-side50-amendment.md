@@ -21,3 +21,14 @@ Kevin chose to go live before the paper verdict. On Dec 4, `v4-side50-shadow` on
 +9.3¢ a contract over 175 trades with a band of −5.1¢…+23.7¢ (×47 models), so the band had not
 cleared +2¢. This pilot tests whether its paper fills happen live; it is not a verdict that the
 rule has an edge. The paper test and its band verdict keep running unchanged.
+
+## Timing amendment (2026-12-07, Kevin)
+
+First side50 day (Dec 7): 20 decisions, 0 fills. The lane read the same
+minute-5 forecast and quotes as the paper board (19 shared windows, same
+side in all 19), but sent 6.1-6.5 s after the freeze because passes ran
+every 8 s; 15 of 20 were skipped because the edge had gone at the live
+ask. Kevin approved polling every 1 s during each window's freeze minute
+and the minute after (8 s otherwise). `latency_s` now measures to the
+actual send rather than the pass start. Rule, bar, stops and sizing are
+unchanged.
