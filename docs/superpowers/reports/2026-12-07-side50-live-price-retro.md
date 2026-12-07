@@ -3,7 +3,7 @@
 **Preregistration:** `docs/superpowers/specs/2026-12-07-side50-live-price-prereg.md` (aa6f084, committed before any number was computed).
 **Script:** `tradehub/research/side50_live_price.py`. The data is the Mac tick archive, 2026-11-30 04:00 UTC to 2026-12-07 10:00 UTC.
 
-**Disclosure.** The first run had a coverage bug: a window's open price was only taken if its Kalshi market had been seen within 15 s of the open. That run made 13 decisions in 6 days. It was fixed in 1d4e0b1 to use the Hyperliquid mid standing at each 15-minute boundary, and coverage counts were added. No rule, metric or bar changed. The numbers below are from the fixed run.
+**Disclosure.** The first run had a coverage bug: a window's open price was only taken if its Kalshi market had been seen within 15 s of the open. That run made 13 decisions in 6 days. It was fixed in cda7074 to use the Hyperliquid mid standing at each 15-minute boundary, and coverage counts were added. No rule, metric or bar changed. The numbers below are from the fixed run.
 
 ## Verdict: PASS. This authorizes stage 2 (forward paper shadow) only, never live money.
 
