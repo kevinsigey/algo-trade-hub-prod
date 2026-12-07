@@ -105,6 +105,16 @@ def needed_per_market(version: str, markets: int) -> int:
     return math.ceil(edge_stats.trades_to_read(family=family) / markets) if family else 100
 
 
+def _daily(items: list[tuple[str, float]]) -> list[list]:
+    """[[ET day, trades, cents a contract summed]] in day order, for the open view's chart."""
+    days: dict[str, list] = {}
+    for day, pnl in items:
+        d = days.setdefault(day, [day, 0, 0.0])
+        d[1] += 1
+        d[2] = round(d[2] + pnl * 100, 2)
+    return [days[k] for k in sorted(days)]
+
+
 def model_row(version: str, label: str, series: str, trades: list[dict],
               live_by_target: dict[str, float], *, fill_short: int,
               needed: int, extra_windows: list[dict] | None = None) -> dict[str, Any]:
@@ -145,6 +155,8 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
             **({"verdict": edge_stats.first_verdict(items, 1, since=edge_stats.BAND_FROM)[0]}
                if version == "live" else {}),
             "too_few": n < TOO_FEW,
+            "wins": sum(p > 0 for p in pnls),
+            "daily": _daily(items),
             "_stats": edge_stats.cluster_stats(items) if n else None,
             "_trades": {(t["target"], t.get("side")) for t in ordered},
             "account": replay_account(ordered)}
