@@ -118,6 +118,12 @@ class Study:
         self._seq = 0
         self.no_read = 0
         self._sigma: dict[tuple[str, int], float | None] = {}
+        # Per coin: the mid standing at each 15-minute boundary (a window's open), captured
+        # by the first event after the boundary when the feed was live across it.
+        self.boundary_mid: dict[tuple[str, int], float] = {}
+        self._last_hl: dict[str, tuple[int, float]] = {}
+        self.windows_seen: set[str] = set()
+        self.windows_no_open: set[str] = set()
 
     # -- model ---------------------------------------------------------------
     def sigma(self, coin: str, minute: int) -> float | None:
@@ -158,6 +164,12 @@ class Study:
         self.last_feed["hl" if kind == "hl" else "k"] = recv_ns
         if kind == "hl":
             coin = data["coin"]
+            prev = self._last_hl.get(coin)
+            if prev is not None:
+                b = (recv_ns // (15 * 60 * NS)) * 15 * 60 * NS
+                if prev[0] <= b <= recv_ns and b - prev[0] <= GAP_NS:
+                    self.boundary_mid[(coin, b)] = prev[1]
+            self._last_hl[coin] = (recv_ns, data["mid"])
             self.mid[coin] = data["mid"]
             self.minute_mid[coin][recv_ns // (60 * NS)] = data["mid"]
             touched = [t for t in self.book if COINS[series_of(t)] == coin]
@@ -178,15 +190,19 @@ class Study:
         if ticker in self.open_px:
             return
         close = close_of(ticker)
-        coin = COINS[series_of(ticker)]
-        if close is None or coin not in self.mid:
+        if close is None:
             return
         opens_ns = int((close - timedelta(minutes=15)).timestamp() * NS)
         if now_ns < opens_ns:
             return
-        # The last mid at or before the open: only trust it if the feed was live at the open.
-        if now_ns - opens_ns <= GAP_NS:
-            self.open_px[ticker] = self.mid[coin]
+        self.windows_seen.add(ticker)
+        # The mid standing at the open, if the feed was live across it; else the window is a gap.
+        px = self.boundary_mid.get((COINS[series_of(ticker)], opens_ns))
+        if px is None:
+            self.windows_no_open.add(ticker)
+        else:
+            self.windows_no_open.discard(ticker)
+            self.open_px[ticker] = px
 
     def _maybe_decide(self, ticker: str, now_ns: int) -> None:
         if ticker in self.decided or ticker not in self.open_px:
@@ -297,7 +313,9 @@ def day_bootstrap(rows: list[tuple[str, float]]) -> tuple[float, float, float] |
 
 
 def summarize(study: Study, results: dict[str, str]) -> dict:
-    out: dict = {"decisions": len(study.decided), "no_read_events": study.no_read, "by_delay": {}}
+    out: dict = {"decisions": len(study.decided), "no_read_events": study.no_read,
+                 "windows_seen": len(study.windows_seen), "windows_no_open": len(study.windows_no_open),
+                 "by_delay": {}}
     decs = list(study.decided.values())
     days = sorted({datetime.fromtimestamp(d["decided_ns"] / NS, UTC).date().isoformat() for d in decs})
     out["days"] = days
