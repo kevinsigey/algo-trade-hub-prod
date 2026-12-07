@@ -11,6 +11,12 @@ the rule is the window's decision, and each decision is then priced at the
 Kalshi ask Δ seconds later under the lane's own send-time checks.
 
     python -m tradehub.research.side50_live_price [--ticks DIR] [--out FILE]
+
+Stage 2 (the forward shadow) is scored with --shadow. --lane adds the live
+lane's own record for the same windows, exported from the VPS database:
+
+    ssh ubuntu@<vps> "sudo docker exec hubdb-db psql -U postgres -d postgres -At -c \
+      \"select row_to_json(o) from kalshi_live_orders o where lane='live-side50-v1'\"" > lane.jsonl
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ import sys
 import time
 import urllib.request
 import zlib
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from functools import cache
@@ -429,7 +436,57 @@ def shadow_decisions(root: Path) -> dict[str, dict]:
     return out
 
 
-def score_shadow(root: Path, out_path: Path, cache: Path) -> int:
+LANE = "live-side50-v1"
+
+
+def lane_compare(decisions: dict[str, dict], lane_rows: list[dict], results: dict[str, str]) -> dict:
+    """The live lane (frozen-forecast decisions, real orders) beside the shadow
+    (live-price decisions, Δ = 1 s paper buys), window by window. Context
+    only: the prereg's verdict is the shadow's band."""
+    key = str(PRIMARY_DELAY)
+    lane = {r["ticker"]: r for r in lane_rows
+            if r.get("lane") == LANE and str(r.get("frozen_at") or r.get("created_at") or "")[:10] >= SHADOW_DAY1}
+
+    def lane_cents(r: dict) -> float | None:
+        n = r.get("contracts_filled") or 0
+        return None if not n or r.get("pnl") is None else round(100 * float(r["pnl"]) / n, 4)
+
+    def shadow_cents(t: str) -> float | None:
+        snd = decisions[t]["sends"].get(key) or {}
+        res = results.get(t)
+        if snd.get("status") != "bought" or res not in ("yes", "no"):
+            return None
+        return pnl_cents(decisions[t]["side"], snd["ask"], res)
+
+    both = sorted(set(decisions) & set(lane))
+    tally = lambda xs: dict(sorted(Counter(xs).items()))
+    lane_c = {t: c for t, r in lane.items() if (c := lane_cents(r)) is not None}
+    shadow_c = {t: c for t in decisions if (c := shadow_cents(t)) is not None}
+    paired = [(shadow_c[t], lane_c[t]) for t in both if t in shadow_c and t in lane_c]
+    mean = lambda xs: round(statistics.fmean(xs), 2) if xs else None
+    return {
+        "windows": {"shadow": len(decisions), "lane": len(lane), "both": len(both),
+                    "same_side": sum(decisions[t]["side"] == lane[t]["side"] for t in both),
+                    "shadow_only": len(set(decisions) - set(lane)), "lane_only": len(set(lane) - set(decisions))},
+        "lane_statuses": tally(f"{r.get('status')}:{r.get('skip_reason') or ''}".rstrip(":") for r in lane.values()),
+        # Where the shadow bought at 1 s, what the lane did in that window.
+        "lane_where_shadow_bought": tally(
+            f"{lane[t].get('status')}:{lane[t].get('skip_reason') or ''}".rstrip(":") if t in lane else "no_lane_row"
+            for t, d in decisions.items() if (d["sends"].get(key) or {}).get("status") == "bought"),
+        "cents": {"shadow_bought": {"n": len(shadow_c), "mean": mean(list(shadow_c.values()))},
+                  "lane_filled": {"n": len(lane_c), "mean": mean(list(lane_c.values()))},
+                  "both_traded": {"n": len(paired), "shadow": mean([a for a, _ in paired]),
+                                  "lane": mean([b for _, b in paired])}},
+    }
+
+
+def read_lane(path: Path | None) -> list[dict]:
+    if path is None:
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def score_shadow(root: Path, out_path: Path, cache: Path, lane_path: Path | None = None) -> int:
     from tradehub.edge_stats import band_read
     study = Study()
     study.decided = shadow_decisions(root)
@@ -441,6 +498,8 @@ def score_shadow(root: Path, out_path: Path, cache: Path) -> int:
              for t, d in study.decided.items()
              if d["sends"].get(key, {}).get("status") == "bought" and results.get(t) in ("yes", "no")]
     summary["verdict"] = band_read(items, family=1)   # the prereg's verdict; the bootstrap above is context
+    if lane_path is not None:
+        summary["vs_live_lane"] = lane_compare(study.decided, read_lane(lane_path), results)
     out_path.write_text(json.dumps({"summary": summary, "decisions": list(study.decided.values())}, indent=1))
     print(json.dumps(summary, indent=1))
     return 0
@@ -453,9 +512,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--results-cache", default="side50_live_results.json")
     ap.add_argument("--shadow", action="store_true",
                     help="score the stage 2 forward shadow (the side50 feed) instead of replaying ticks")
+    ap.add_argument("--lane", help="with --shadow: JSON lines of kalshi_live_orders rows (see the docstring)")
     args = ap.parse_args(argv)
     if args.shadow:
-        return score_shadow(Path(args.ticks), Path(args.out), Path(args.results_cache))
+        return score_shadow(Path(args.ticks), Path(args.out), Path(args.results_cache),
+                            Path(args.lane) if args.lane else None)
     root, start_ns = Path(args.ticks), int(START.timestamp() * NS)
     events = heapq.merge(hl_events(root, start_ns), kalshi_events(root, start_ns), key=lambda e: (e[0], e[1]))
     study = run(events)
