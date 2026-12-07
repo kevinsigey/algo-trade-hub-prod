@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import { Bar, BarChart, Cell, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { FullView } from "@/components/Panel";
-import { PEEK } from "@/pages/portfolio/shared";
+import { Fig, PEEK } from "@/pages/portfolio/shared";
 
 export const signed = (v: number, digits = 1) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}`;
 export const usdPlain = (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -21,7 +22,11 @@ export interface BoardModel { version: string; label: string; series: string; tr
                               verdict?: string;
                               progress: { n: number; needed: number;
                                           legs: { n: boolean; low95: boolean; paired: boolean } };
-                              account: BoardAccount }
+                              account: BoardAccount;
+                              /** Winning trades; absent on old payloads. */
+                              wins?: number;
+                              /** [ET day, trades, cents a contract summed] per day; absent on old payloads. */
+                              daily?: [string, number, number][] }
 interface BoardAccuracy { minute: number; windows: number; model_brier: number; market_brier: number;
                           diff_lo: number; diff_hi: number; skill_pct: number | null; read: string }
 interface BoardCard { series: string; commodity: string; models: BoardModel[]; pooled?: boolean;
@@ -196,7 +201,8 @@ function ScoreRow({ r }: { r: Row }) {
             {r.models.map(({ commodity, m: x }) => (
               <section key={x.series} aria-label={`${commodity} record`} className="rounded-md border border-slate-800 px-3 py-2">
                 <h4 className="text-sm font-semibold text-slate-100">{commodity}</h4>
-                <BoardModelRow m={x} />
+                <BoardModelRow m={x} spark={false} />
+                <RuleRecord m={x} />
               </section>
             ))}
           </div>
@@ -324,6 +330,67 @@ export function Scoreboard({ board, others, loading = false }: { board: Board | 
 
 // ------------------------------------------------------------ the full records
 
+const TIP = { background: "#0f172a", border: "1px solid #334155" };
+
+/** The open view's full record: the simulated account trade by trade with its axes, the
+ * figures behind it, and each day's result. Paper, ¢ and $ as the board scores them. */
+export function RuleRecord({ m }: { m: BoardModel }) {
+  const a = m.account;
+  const curve = a.curve.map((v, i) => ({ i, v }));
+  const peak = a.curve.length ? Math.max(...a.curve) : a.start;
+  const days = (m.daily ?? []).map(([day, n, c]) => ({ day, n, c }));
+  const best = days.length ? Math.max(...days.map((d) => d.c)) : null;
+  const worst = days.length ? Math.min(...days.map((d) => d.c)) : null;
+  const ret = ((a.balance - a.start) / a.start) * 100;
+  return (
+    <div className="mt-2">
+      {curve.length > 1 && (
+        <div className="h-44" role="img" aria-label={`Simulated account, ${a.trades_taken} trades, ${usdPlain(a.start)} to ${usdPlain(a.balance)}`}>
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={curve} margin={{ top: 6, right: 6, bottom: 0, left: 0 }}>
+              <XAxis dataKey="i" stroke="#64748b" fontSize={11} minTickGap={40} />
+              <YAxis tickFormatter={(v: number) => `$${v.toFixed(0)}`} stroke="#64748b" fontSize={11} width={44} domain={["auto", "auto"]} />
+              <Tooltip contentStyle={TIP} labelFormatter={(i: number) => `Trade ${i}`} formatter={(v: number) => [usdPlain(v), "Balance"]} />
+              <ReferenceLine y={a.start} stroke="#94a3b8" strokeDasharray="3 3" />
+              <Line type="monotone" dataKey="v" dot={false} strokeWidth={1.75} isAnimationActive={false}
+                    stroke={a.balance >= a.start ? "#34d399" : "#fb7185"} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+      {curve.length > 1 && <p className="text-[11px] text-slate-500">Balance by trade: {usdPlain(a.start)} start (dashed), 10% of the balance a trade</p>}
+      <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-1.5">
+        <Fig label="Win rate" value={m.wins == null || !m.trades ? "—" : `${Math.round((m.wins / m.trades) * 100)}%`}
+             hint={m.wins == null ? undefined : `${m.wins} of ${m.trades} trades won`} />
+        <Fig label="Return" value={`${signed(ret, 0)}%`} className={toneOf(ret)} />
+        <Fig label="Peak" value={usdPlain(peak)} />
+        <Fig label="Max drawdown" value={usdPlain(a.drawdown)} className="text-rose-300" />
+        <Fig label="Best day" value={best == null ? "—" : `${signed(best, 0)}¢`} className={toneOf(best)} hint="¢ a contract, summed over the day" />
+        <Fig label="Worst day" value={worst == null ? "—" : `${signed(worst, 0)}¢`} className={toneOf(worst)} hint="¢ a contract, summed over the day" />
+      </dl>
+      {days.length > 0 && (
+        <>
+          <div className="mt-2 h-24" role="img" aria-label={`Result by day, ${days.length} days`}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={days} margin={{ top: 4, right: 6, bottom: 0, left: 0 }}>
+                <XAxis dataKey="day" tickFormatter={(d: string) => d.slice(5)} stroke="#64748b" fontSize={11} minTickGap={24} />
+                <YAxis tickFormatter={(v: number) => `${v.toFixed(0)}¢`} stroke="#64748b" fontSize={11} width={44} />
+                <Tooltip contentStyle={TIP} cursor={{ fill: "#1e293b" }}
+                         formatter={(v: number, _n: string, p: { payload?: { n: number } }) => [`${signed(v, 0)}¢ over ${p.payload?.n ?? "—"} trades`, "Day"]} />
+                <ReferenceLine y={0} stroke="#475569" />
+                <Bar dataKey="c" isAnimationActive={false}>
+                  {days.map((d) => <Cell key={d.day} fill={d.c >= 0 ? "#34d399" : "#fb7185"} fillOpacity={0.85} />)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <p className="text-[11px] text-slate-500">Each day's result, ¢ a contract summed · {days.length} days traded</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** The simulated account's balance curve as a small sparkline. */
 function Sparkline({ curve }: { curve: number[] }) {
   if (curve.length < 2) return null;
@@ -340,7 +407,7 @@ function Sparkline({ curve }: { curve: number[] }) {
 
 /** One model on a commodity card: its record, its promotion progress,
  * and the simulated account below. */
-function BoardModelRow({ m }: { m: BoardModel }) {
+function BoardModelRow({ m, spark = true }: { m: BoardModel; spark?: boolean }) {
   const leg = (ok: boolean, name: string) => (
     <span className={ok ? "text-emerald-300" : "text-slate-500"}>{name} {ok ? "✓" : "✗"}</span>
   );
@@ -378,7 +445,7 @@ function BoardModelRow({ m }: { m: BoardModel }) {
           {" "}from {usdPlain(m.account.start)} · drawdown {usdPlain(m.account.drawdown)}
           {m.account.bust && <span className="ml-1 rounded border border-rose-500/50 px-1 text-rose-300">bust</span>}
         </span>
-        <Sparkline curve={m.account.curve} />
+        {spark && <Sparkline curve={m.account.curve} />}
       </div>
     </div>
   );

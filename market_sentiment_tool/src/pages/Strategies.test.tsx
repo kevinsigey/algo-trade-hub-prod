@@ -485,3 +485,20 @@ describe("Strategies", () => {
     expect(screen.queryByRole("list", { name: "Main rule, by market" })).toBeNull();
   });
 });
+
+describe("RuleRecord", () => {
+  it("shows the full account record: win rate, return, peak, drawdown and each day", async () => {
+    const { RuleRecord } = await import("@/pages/strategies/Scoreboard");
+    render(<RuleRecord m={{
+      version: "v4-side50-shadow", label: "", series: "OIL", trades: 4, net_cents: 9.6, low95: 3.6, paired_low95: -0.5,
+      fill_short: 0, too_few: false, wins: 3, progress: { n: 4, needed: 610, legs: { n: false, low95: true, paired: false } },
+      account: { start: 20, balance: 23, drawdown: 1.5, bust: false, curve: [20, 22, 20.5, 24, 23], trades_taken: 4 },
+      daily: [["2026-12-04", 3, 40], ["2026-12-07", 1, -20]] }} />);
+    expect(screen.getByText("75%")).toBeInTheDocument();
+    expect(screen.getByText("+15%")).toBeInTheDocument();
+    expect(screen.getByText("$24.00")).toBeInTheDocument();
+    expect(screen.getByText("+40¢")).toBeInTheDocument();
+    expect(screen.getByText("−20¢")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Result by day, 2 days/ })).toBeInTheDocument();
+  });
+});

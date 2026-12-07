@@ -84,6 +84,9 @@ def test_model_row_stats_and_progress():
                                "legs": {"n": False, "low95": True, "paired": True}}
     assert row["too_few"] is True
     assert row["account"]["balance"] > 20.0
+    assert row["wins"] == 5
+    assert [d[:2] for d in row["daily"]] == [[f"2026-11-1{d}", 1] for d in range(5)]
+    assert row["daily"][0][2] == 50.0
 
 
 def test_sort_board_best_first_too_few_last_cards_by_best_model():
