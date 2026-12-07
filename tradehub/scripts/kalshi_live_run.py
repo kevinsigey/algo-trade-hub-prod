@@ -17,6 +17,12 @@ pass still records latency_s on its rows, so the improvement is
 measured by the same field that exposed the problem. A pass that
 raises is printed and the loop carries on; a guard refusal still
 exits 1 at once.
+
+Timing amendment (2026-12-07, Kevin): the 8s interval left a 6-7s
+freeze->send gap on the first side50 day (15 of 20 decisions skipped
+because the ask had moved). During each window's freeze minute and the
+one after, passes now repeat every FAST_S seconds; the rest of the
+minute keeps --interval.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ from datetime import UTC, datetime
 from tradehub.core.env import load_local_env
 from tradehub.core.kalshi_live_portfolio import KalshiLivePortfolio
 from tradehub.core.supabase_client import get_client
+from tradehub.fifteen_candidates import LIVE_MINUTE
 from tradehub.kalshi_live_lane import run_once
 
 
@@ -39,6 +46,15 @@ def _arg_value(flag: str) -> float | None:
         return float(sys.argv[sys.argv.index(flag) + 1])
     except (IndexError, ValueError):
         return None
+
+
+FAST_S = 1.0
+
+
+def sleep_for(interval: float, now: datetime) -> float:
+    """FAST_S in a window's freeze minute (LIVE_MINUTE) and the minute
+    after, when frozen decisions land; the normal interval otherwise."""
+    return FAST_S if now.minute % 15 in (LIVE_MINUTE, LIVE_MINUTE + 1) else interval
 
 
 def main() -> int:
@@ -60,9 +76,10 @@ def main() -> int:
         print(json.dumps({"kalshi_live": summary}, default=str), flush=True)
         if "refused" in summary:
             return 1
-        if loop_s <= 0 or time.monotonic() - started + interval >= loop_s:
+        wait = sleep_for(interval, datetime.now(UTC))
+        if loop_s <= 0 or time.monotonic() - started + wait >= loop_s:
             return 0
-        time.sleep(interval)
+        time.sleep(wait)
 
 
 if __name__ == "__main__":
