@@ -183,7 +183,7 @@ def test_window_closed_volume_and_unready_markets_skip_the_tape():
     far = dict(k.markets["KXNFLGAME"][0], expected_expiration_time=iso(ANCHOR + timedelta(days=5)))
     late = market(80000, "LATE")
     k.markets["KXNFLGAME"] = [far, late]
-    state = {"vols": {"LATE": 1000.0}, "last_pass": iso(ANCHOR - timedelta(minutes=5))}
+    state = {"vols": {"LATE": 1000.0}, "read_at": {"LATE": iso(ANCHOR - timedelta(minutes=5))}}
     run(k, store, state, ANCHOR - timedelta(minutes=4))
     assert k.tape_reads() == []
     assert state["vols"] == {"LATE": 80000.0, "FAR": 50000.0}
@@ -194,3 +194,31 @@ def test_anchor_never_uses_the_placeholder_close_time(anchor_field):
     m = {anchor_field: iso(ANCHOR), "close_time": iso(ANCHOR + timedelta(days=2))}
     assert wf.anchor_of(m) == ANCHOR
     assert wf.anchor_of({"close_time": iso(ANCHOR)}) is None
+
+
+def test_failed_tape_reads_retry_from_the_last_good_read_so_the_first_print_wins():
+    k, store, state = FakeKalshi(), FakeStore(), {}
+    now = ANCHOR - timedelta(hours=10)
+    k.markets["KXNFLGAME"] = [market(1000)]
+    run(k, store, state, now)                                         # covered up to `now`
+    whale = now + timedelta(seconds=30)
+    k.trades[TICKER] = [trade(whale, tid="first"), trade(now + timedelta(minutes=4), tid="later")]
+    k.markets["KXNFLGAME"] = [market(20000)]
+    real = k.__call__
+
+    def flaky(url, params=None):
+        if url.endswith("/markets/trades"):
+            raise RuntimeError("429")
+        return real(url, params)
+
+    for minute in (1, 2, 3):                                          # three failed reads
+        s = wf.run_pass(now + timedelta(minutes=minute), flaky, store, state, base=BASE,
+                        clock=lambda: 0.0, budget=1e9)
+        assert s["errors"] and not store.rows
+    run(k, store, state, now + timedelta(minutes=5))
+    assert k.tape_reads()[-1]["min_ts"] == int((now - wf.OVERLAP).timestamp())
+    assert store.rows[0]["trigger_trade_id"] == "first"
+
+
+def test_a_yes_bid_at_one_dollar_is_no_book_not_a_zero_price():
+    assert wf.no_ask_of({"orderbook_fp": {"yes_dollars": [["1.00", "5"]]}}) is None

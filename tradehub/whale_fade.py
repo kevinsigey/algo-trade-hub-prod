@@ -27,7 +27,10 @@ Each pass (one a minute, scripts/whale_fade_run.py):
   3. Rows past their game get settled from the market result.
 
 The anchor is `expected_expiration_time`, else `occurrence_datetime` (an open
-market's `close_time` is a placeholder ~2 days after the game, never used).
+market's `close_time` is a placeholder ~2 days after the game, never used). This is
+#204's preregistered anchor, kept so the record matches the replayed tracker (262/262).
+On NFL markets it is the expected END of the game (~3h after kickoff), so the trigger
+window includes in-game prints and a fade can be read mid-game.
 """
 
 from __future__ import annotations
@@ -117,7 +120,7 @@ def no_ask_of(book: dict) -> tuple[float, float] | None:
     best YES bid, so the NO ask is 1 - that bid. None when nobody bids YES."""
     levels = (book.get("orderbook_fp") or book.get("orderbook") or {}).get("yes_dollars") or []
     best = max(((_f(p), _f(s)) for p, s in levels), default=None, key=lambda ps: ps[0] or 0)
-    if not best or best[0] is None or best[1] is None or best[0] <= 0 or best[1] <= 0:
+    if not best or best[0] is None or best[1] is None or not 0 < best[0] < 1 or best[1] <= 0:
         return None
     return round(1 - best[0], 4), best[1]
 
@@ -196,7 +199,9 @@ def run_pass(now: datetime, get: Callable[..., Any], store: Store, state: dict, 
                "truncated": False, "errors": []}
     known = store.tickers()
     vols: dict[str, float] = state.setdefault("vols", {})
-    last = parse_ts(state.get("last_pass"))
+    # Per market: when its tape was last read successfully. A failed or skipped read leaves it,
+    # so the retry looks back to the last good read, never just to the last pass.
+    read_at: dict[str, str] = state.setdefault("read_at", {})
 
     for series in SERIES:
         try:
@@ -215,9 +220,11 @@ def run_pass(now: datetime, get: Callable[..., Any], store: Store, state: dict, 
                 vols[ticker] = vol
                 continue
             if vol - (prev or 0.0) < MIN_CONTRACTS:
-                vols[ticker] = vol
+                # No print since the last look could qualify: the tape is covered up to now.
+                vols[ticker], read_at[ticker] = vol, _iso(now)
                 continue
             # First sight (or lost state): read the whole window so "first" still holds.
+            last = parse_ts(read_at.get(ticker))
             since = anchor - WINDOW_BEFORE if prev is None or last is None else max(
                 anchor - WINDOW_BEFORE, last - OVERLAP)
             if since > anchor - WINDOW_END_BEFORE:   # the new volume is all after the window closed
@@ -234,7 +241,7 @@ def run_pass(now: datetime, get: Callable[..., Any], store: Store, state: dict, 
                 summary["errors"].append(f"tape {ticker}: {exc}")
                 continue
             summary["tape_reads"] += 1
-            vols[ticker] = vol
+            vols[ticker], read_at[ticker] = vol, _iso(now)
             trig = detect_trigger(parse_tape(trades), anchor)
             if trig is None:
                 continue
