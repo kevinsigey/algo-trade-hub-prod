@@ -358,7 +358,7 @@ export function RuleRecord({ m }: { m: BoardModel }) {
           </ResponsiveContainer>
         </div>
       )}
-      <p className="text-[11px] text-slate-500">Balance by trade: {usdPlain(a.start)} start (dashed), 10% of the balance a trade</p>
+      {curve.length > 1 && <p className="text-[11px] text-slate-500">Balance by trade: {usdPlain(a.start)} start (dashed), 10% of the balance a trade</p>}
       <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-1.5">
         <Fig label="Win rate" value={m.wins == null || !m.trades ? "—" : `${Math.round((m.wins / m.trades) * 100)}%`}
              hint={m.wins == null ? undefined : `${m.wins} of ${m.trades} trades won`} />
