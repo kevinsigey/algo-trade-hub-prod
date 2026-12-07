@@ -25,9 +25,9 @@ import sys
 import time
 import urllib.request
 import zlib
-from functools import lru_cache
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -49,7 +49,7 @@ SEED, DRAWS = 20261207, 10_000
 KALSHI = "https://api.elections.kalshi.com/trade-api/v2"
 
 
-@lru_cache(maxsize=None)
+@cache
 def close_of(ticker: str) -> datetime | None:
     """KXWTI15M-26DEC070500-00 -> 2026-12-07 05:00 ET, as UTC."""
     try:
@@ -77,19 +77,26 @@ def _lines(path: Path) -> Iterator[dict]:
         return
 
 
+def hl_mid(msg: dict) -> dict | None:
+    """{"coin", "mid"} from a Hyperliquid bbo frame for a modelled coin, else None."""
+    if msg.get("channel") != "bbo":
+        return None
+    data = msg.get("data") or {}
+    bbo = data.get("bbo") or []
+    if data.get("coin") not in COINS.values() or len(bbo) != 2 or not bbo[0] or not bbo[1]:
+        return None
+    return {"coin": data["coin"], "mid": (float(bbo[0]["px"]) + float(bbo[1]["px"])) / 2}
+
+
 def hl_events(root: Path, start_ns: int) -> Iterator[tuple[int, int, str, dict]]:
-    coins = set(COINS.values())
+    first_hour = datetime.fromtimestamp(start_ns / NS, UTC).strftime("%Y-%m-%dT%H")
     for path in sorted((root / "hl").glob("*.jsonl.gz")):
+        if path.name[:13] < first_hour:
+            continue
         for rec in _lines(path):
-            msg = rec.get("msg") or {}
-            if rec.get("recv_ns", 0) < start_ns or msg.get("channel") != "bbo":
+            if rec.get("recv_ns", 0) < start_ns or (got := hl_mid(rec.get("msg") or {})) is None:
                 continue
-            data = msg.get("data") or {}
-            bbo = data.get("bbo") or []
-            if data.get("coin") not in coins or len(bbo) != 2 or not bbo[0] or not bbo[1]:
-                continue
-            mid = (float(bbo[0]["px"]) + float(bbo[1]["px"])) / 2
-            yield rec["recv_ns"], 0, "hl", {"coin": data["coin"], "mid": mid}
+            yield rec["recv_ns"], 0, "hl", got
 
 
 def kalshi_events(root: Path, start_ns: int) -> Iterator[tuple[int, int, str, dict]]:
@@ -249,6 +256,68 @@ class Study:
                 self.gap_open.pop(ticker, None)
 
 
+class LiveShadow:
+    """Stage 2: the Study run live inside the tick recorder, on frames as they
+    arrive. Paper only: `write` receives one record per decision once its last
+    send is priced, and that is all it ever does. State older than any window
+    can need is dropped, so a long-running recorder stays small."""
+
+    WARMUP_NS = 95 * 60 * NS
+    TICK_NS = NS   # housekeeping at most once a second
+
+    def __init__(self, write, delays=DELAYS_S):
+        self.study = Study(delays)
+        self.write = write
+        self.emitted: set[str] = set()
+        self._next_tick = 0
+
+    def warm(self, root: Path, now_ns: int) -> int:
+        """Sigma needs 31+ minute-end mids: read them from the hl files on disk."""
+        n = 0
+        for recv_ns, _o, kind, data in hl_events(root, now_ns - self.WARMUP_NS):
+            self.study.feed(recv_ns, kind, data)
+            n += 1
+        return n
+
+    def on_hl(self, recv_ns: int, msg: dict) -> None:
+        if (got := hl_mid(msg)) is not None:
+            self.study.feed(recv_ns, "hl", got)
+            self._tick(recv_ns)
+
+    def on_top(self, recv_ns: int, top: dict) -> None:
+        if "tk" in top and "bid_sz" in top and series_of(top["tk"]) in COINS:
+            self.study.feed(recv_ns, "k", {"recv_ns": recv_ns, **top})
+            self._tick(recv_ns)
+
+    def _tick(self, now_ns: int) -> None:
+        if now_ns < self._next_tick:
+            return
+        self._next_tick = now_ns + self.TICK_NS
+        st, last = self.study, str(max(self.study.delays))
+        for t, dec in st.decided.items():
+            if t not in self.emitted and last in dec["sends"]:
+                self.write({"recv_ns": now_ns, **dec})
+                self.emitted.add(t)
+        # Forget closed windows: a window closed 5+ minutes ago can't decide or send again.
+        cutoff = now_ns - 5 * 60 * NS
+        for t in [t for t in st.open_px if (c := close_of(t)) is None or c.timestamp() * NS < cutoff]:
+            if t in st.decided and t not in self.emitted:
+                continue
+            for d in (st.open_px, st.decided, st.book, st.gap_open):
+                d.pop(t, None)
+            st.windows_seen.discard(t)
+            st.windows_no_open.discard(t)
+            self.emitted.discard(t)
+        old_min = now_ns // (60 * NS) - SIGMA_MINUTES - 30
+        for mids in st.minute_mid.values():
+            for m in [m for m in mids if m < old_min]:
+                del mids[m]
+        for k in [k for k in st._sigma if k[1] < old_min]:
+            del st._sigma[k]
+        for k in [k for k in st.boundary_mid if k[1] < cutoff - 60 * 60 * NS]:
+            del st.boundary_mid[k]
+
+
 def send_at(dec: dict, b: dict) -> dict:
     """The lane's send-time checks at the book as it stood at the send."""
     if dec["side"] == "yes":
@@ -343,12 +412,46 @@ def summarize(study: Study, results: dict[str, str]) -> dict:
     return out
 
 
+SHADOW_DAY1 = "2026-12-08"   # stage 2 prereg: earlier decisions are a smoke test, never scored
+
+
+def shadow_decisions(root: Path) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for path in sorted((root / "side50").glob("*.jsonl.gz")):
+        for rec in _lines(path):
+            day = datetime.fromtimestamp(rec.get("decided_ns", 0) / NS, UTC).date().isoformat()
+            if "ticker" in rec and day >= SHADOW_DAY1:
+                out.setdefault(rec["ticker"], rec)   # a restart can't decide a window twice; keep the first
+    return out
+
+
+def score_shadow(root: Path, out_path: Path, cache: Path) -> int:
+    from tradehub.edge_stats import band_read
+    study = Study()
+    study.decided = shadow_decisions(root)
+    results = fetch_results(sorted(study.decided), cache)
+    summary = summarize(study, results)
+    key = str(PRIMARY_DELAY)
+    items = [(datetime.fromtimestamp(d["decided_ns"] / NS, UTC).date().isoformat(),
+              pnl_cents(d["side"], d["sends"][key]["ask"], results[t]) / 100)
+             for t, d in study.decided.items()
+             if d["sends"].get(key, {}).get("status") == "bought" and results.get(t) in ("yes", "no")]
+    summary["verdict"] = band_read(items, family=1)   # the prereg's verdict; the bootstrap above is context
+    out_path.write_text(json.dumps({"summary": summary, "decisions": list(study.decided.values())}, indent=1))
+    print(json.dumps(summary, indent=1))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--ticks", default=str(Path.home() / "tradehub-archive" / "ticks"))
     ap.add_argument("--out", default="side50_live_price.json")
     ap.add_argument("--results-cache", default="side50_live_results.json")
+    ap.add_argument("--shadow", action="store_true",
+                    help="score the stage 2 forward shadow (the side50 feed) instead of replaying ticks")
     args = ap.parse_args(argv)
+    if args.shadow:
+        return score_shadow(Path(args.ticks), Path(args.out), Path(args.results_cache))
     root, start_ns = Path(args.ticks), int(START.timestamp() * NS)
     events = heapq.merge(hl_events(root, start_ns), kalshi_events(root, start_ns), key=lambda e: (e[0], e[1]))
     study = run(events)

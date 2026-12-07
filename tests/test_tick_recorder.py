@@ -51,8 +51,11 @@ def test_subscribe_frames():
 
 def test_record_only():
     """The recorder signs the websocket handshake and nothing else."""
-    with open(tr.__file__) as fh:
-        src = fh.read()
+    from tradehub.research import side50_live_price as shadow
+    src = ""
+    for path in (tr.__file__, shadow.__file__):   # the stage 2 shadow runs inside the recorder
+        with open(path) as fh:
+            src += fh.read()
     for word in ("create_order", "_post(", "_write(", "cancel_order", "/portfolio/orders"):
         assert word not in src
 
@@ -95,3 +98,12 @@ def test_top_book_tracks_best_quotes_and_ignores_float_dust():
     trade = {"type": "trade", "msg": {"market_ticker": "W", "yes_price_dollars": "0.47", "count_fp": "2.5",
                                       "taker_side": "no"}}
     assert book.apply(trade) == {"trade": {"tk": "W", "yes": 0.47, "n": 2.5, "taker": "no"}}
+
+
+def test_a_failing_shadow_is_logged_not_raised(tmp_path):
+    sh = tr.Shadow(str(tmp_path))
+    sh.call(lambda: 1 / 0)
+    sh.call(lambda: 1 / 0)                       # rate-limited: one line a minute
+    sh.sink.close()
+    events = [r.get("event") for p in (tmp_path / "side50").iterdir() for r in tr.read_lines(str(p))]
+    assert events.count("shadow_error") == 1 and "warmed" in events

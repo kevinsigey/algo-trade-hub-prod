@@ -52,3 +52,35 @@ def test_no_decision_before_minute_one_and_a_half_or_without_a_sigma():
     ev = [hl(OPEN_NS - NS, 80.0), k(OPEN_NS + NS, 0.10, 0.12), hl(OPEN_NS + 100 * NS, 85.0)]
     st = s.run(ev)
     assert TK not in st.decided and st.no_read >= 1
+
+
+def test_live_shadow_writes_one_record_per_decision_then_forgets_the_window():
+    ev, px = warmup()
+    t = OPEN_NS + 100 * NS
+    ev += [k(OPEN_NS + NS, 0.48, 0.50), hl(t, px * 1.004), hl(t + 10 * NS, px * 1.004),
+           hl(int(CLOSE.timestamp() * NS) + 6 * 60 * NS, px)]     # well after the close
+    out = []
+    live = s.LiveShadow(out.append)
+    for recv_ns, _o, kind, data in ev:
+        if kind == "hl":
+            bbo = [{"px": str(data["mid"])}, {"px": str(data["mid"])}]
+            live.on_hl(recv_ns, {"channel": "bbo", "data": {"coin": "xyz:CL", "bbo": bbo}})
+        else:
+            live.on_top(recv_ns, {k_: v for k_, v in data.items() if k_ != "recv_ns"})
+    live.on_top(t, {"trade": {}})                                   # trades are ignored
+    assert len(out) == 1 and out[0]["ticker"] == TK and set(out[0]["sends"]) == {str(d) for d in s.DELAYS_S}
+    st = live.study
+    assert TK not in st.decided and TK not in st.open_px and not live.emitted
+    assert min(st.minute_mid["xyz:CL"]) >= t // (60 * NS) - s.SIGMA_MINUTES - 30
+
+
+def test_shadow_decisions_keep_the_first_record_and_skip_the_smoke_test(tmp_path):
+    import gzip
+    import json
+    day1 = int(datetime(2026, 12, 8, 15, tzinfo=UTC).timestamp() * NS)
+    rows = [{"ticker": "A", "decided_ns": day1, "n": 1}, {"ticker": "A", "decided_ns": day1 + NS, "n": 2},
+            {"ticker": "B", "decided_ns": day1 - 86400 * NS, "n": 3}]
+    (tmp_path / "side50").mkdir()
+    with gzip.open(tmp_path / "side50" / "2026-12-08T15.000000.jsonl.gz", "wt") as fh:
+        fh.writelines(json.dumps(r) + "\n" for r in rows)
+    assert {t: d["n"] for t, d in s.shadow_decisions(tmp_path).items()} == {"A": 1}
