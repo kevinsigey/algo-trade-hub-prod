@@ -31,6 +31,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
+from tradehub import news_ingest
 from tradehub import oil_fifteen_rule as rule
 from tradehub.engines.fifteen_min import SERIES_COINS, WINDOW_MINUTES
 from tradehub.journal import store
@@ -42,7 +43,7 @@ log = logging.getLogger(__name__)
 
 LOOKBACK = timedelta(days=3)
 TAPE_SPAN = timedelta(minutes=150)
-OFFSETS = range(0, 16)
+OFFSETS = range(16)
 TICKS_TABLE = "fifteen_min_ticks"
 _BY_NAME = {spec["name"]: spec for spec in MODEL_SERIES}
 
@@ -336,9 +337,7 @@ def open_decisions(supa, now: datetime, *, series_set=None,
                 if (now < window_open + timedelta(minutes=1.5)
                         or tick is None or tick.get("prob_up") is None):
                     continue
-            elif frozen is None:
-                continue
-            elif branch == "v2-blend" and not _blend_weight_persisted(
+            elif frozen is None or branch == "v2-blend" and not _blend_weight_persisted(
                     supa, series, window_open.date()):
                 continue
             out.append(decide_window(supa, name, version, t, branch=branch, frozen=frozen,
@@ -360,6 +359,17 @@ def _tick_buckets(ticks: list[dict]) -> dict[int, dict]:
     return out
 
 
+def _news_features(supa, since: datetime) -> list[dict]:
+    """The news_features_15m buckets since `since`; any doubt (view not there, failed read)
+    reads as no news, never a failed offsets pass."""
+    try:
+        return store.select_all(supa, news_ingest.VIEW, lambda q: q.gte("bucket", since.isoformat()),
+                                ("bucket",))
+    except Exception:
+        log.warning("news features unavailable", exc_info=True)
+        return []
+
+
 def record_offsets(supa, now: datetime, *, candles_fn=None, lookback: timedelta = LOOKBACK,
                    series_set=None) -> dict[str, Any]:
     """The per-offset shadow track for every settled window in the lookback not yet tracked.
@@ -367,6 +377,7 @@ def record_offsets(supa, now: datetime, *, candles_fn=None, lookback: timedelta 
     candles_fn = candles_fn or _candles_or_empty
     rows: list[dict] = []
     windows = 0
+    news = _news_features(supa, now - lookback - timedelta(hours=1))
     for name, version, _label in (rule.SERIES if series_set is None else series_set):
         series = _BY_NAME[name]["series"]
         coin = SERIES_COINS[series]
@@ -426,6 +437,9 @@ def record_offsets(supa, now: datetime, *, candles_fn=None, lookback: timedelta 
                                           if price and price_settle else None,
                     "move_to_60m_bps": round((price_60m / price - 1) * 1e4, 6)
                                        if price and price_60m else None})
+                # uniform keys for the bulk upsert: only the freeze minute carries the news it knew
+                rows[-1]["news"] = (news_ingest.features_at(news, window_open + timedelta(minutes=5))
+                                    if k == 5 else None)
             windows += 1
     if rows:
         supa.table(rule.OFFSETS_TABLE).upsert(rows, on_conflict="series,target,offset_min").execute()
