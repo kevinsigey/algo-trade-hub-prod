@@ -416,6 +416,43 @@ def test_floor_halt_persists(db):
     assert portfolio.placed == []
 
 
+class SplitBalancePortfolio(FakeLivePortfolio):
+    """Kalshi's per-exchange cash: oil markets sit on exchange 2."""
+    def __init__(self, oil_usd):
+        super().__init__(balance_cents=1366)
+        self.oil_usd = oil_usd
+
+    def get_balance(self):
+        return {"balance": 1366, "balance_breakdown": [
+            {"balance": f"{13.66 - self.oil_usd:.4f}", "exchange_index": 0},
+            {"balance": f"{self.oil_usd:.4f}", "exchange_index": 2}]}
+
+    def get_market_data(self, ticker):
+        got = super().get_market_data(ticker)
+        got["market"]["exchange_index"] = 2
+        return got
+
+
+def test_oil_exchange_cash_not_account_total_gates_orders(db):
+    portfolio = SplitBalancePortfolio(oil_usd=0.02)  # Dec 8, 2026
+    seed_open(db, [decision(), decision(series=BRENT)])
+    summary = lane.run_once(db, portfolio, NOW)
+    assert portfolio.placed == []
+    assert summary.get("halted") is None  # a skip, not the sticky halt
+    rows = db.db[lane.ORDERS]
+    assert {r["skip_reason"] for r in rows} == {"exchange_balance_low"}
+    assert all(r["balance_at_sizing"] == 0.02 for r in rows)
+    alerts = [a for a in db.db.get(lane.ALERTS_TABLE, [])
+              if a["evidence"]["event"] == "exchange_balance_low"]
+    assert len(alerts) == 1  # once per session, not per window
+    # Funded oil exchange: the order goes and records that exchange's cash.
+    db2 = DB()
+    portfolio = SplitBalancePortfolio(oil_usd=10.0)
+    seed_open(db2, [decision()])
+    assert lane.run_once(db2, portfolio, NOW)["placed"] == 1
+    assert db2.db[lane.ORDERS][0]["balance_at_sizing"] == 10.0
+
+
 def test_moved_price_still_buys_while_the_edge_is_positive(db):
     portfolio = FakeLivePortfolio()
     portfolio.live_ask_cents = 51.0  # frozen 40c, live 51c: edge .55-.51-2c > 0
