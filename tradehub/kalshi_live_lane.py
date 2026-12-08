@@ -1654,6 +1654,8 @@ def build_scoreboard(supa, now: datetime) -> dict:
             "window_close": r.get("window_close"),
             # Execution: decision-to-send seconds and sends (2 = re-crossed).
             "latency_s": r.get("latency_s"), "attempts": r.get("attempts"),
+            # The exchange's refusal, for the Didn't-fill card's reasons.
+            "last_error": (r.get("last_error") or None) and str(r["last_error"])[:200],
         # Every fill, plus the newest 2000 orders of any kind, newest
         # first: the book lists all trades and their P&L. ponytail: the
         # 2000 cap trims only unfilled/skipped rows; page it if needed.

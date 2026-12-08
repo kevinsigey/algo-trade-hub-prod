@@ -62,6 +62,7 @@ export interface KalshiLivePilot {
     side: string;
     status: string;
     skip_reason: string | null;
+    last_error?: string | null;
     contracts_requested: number | null;
     contracts_filled: number;
     frozen_quote: number | null;

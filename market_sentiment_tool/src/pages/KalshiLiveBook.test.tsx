@@ -128,3 +128,18 @@ describe("Kalshi live book", () => {
     expect(await screen.findByText(/No fills yet\..*the lane only buys when the oil & gas rule clears its 10-point bar\./)).toBeInTheDocument();
   });
 });
+
+describe("Didn't fill reasons", () => {
+  it("names exchange refusals by their code and counts by reason", async () => {
+    const { missReason, missCounts } = await import("@/pages/KalshiLiveBook");
+    const base = { id: 1, ticker: "KXWTI15M-26DEC081200-00", series: "KXWTI15M", side: "yes",
+                   contracts_filled: 0, created_at: null } as never;
+    const refused = { ...(base as object), status: "failed", skip_reason: "placement_interrupted",
+                      last_error: 'Kalshi write failed: HTTP 400 -- {"error":{"code":"insufficient_balance"}}' } as never;
+    const missed = { ...(base as object), status: "unfilled", skip_reason: "ioc_unfilled", last_error: null } as never;
+    expect(missReason(refused)).toBe("refused: insufficient balance");
+    expect(missReason(missed)).toBe("ioc unfilled");
+    expect(missCounts([refused, refused, missed])).toEqual([
+      { reason: "refused: insufficient balance", n: 2 }, { reason: "ioc unfilled", n: 1 }]);
+  });
+});
