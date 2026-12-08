@@ -406,7 +406,8 @@ def fast_open_decisions(supa, now: datetime, path: str | None = None) -> list[di
             out.append({"series": d["series"], "target": f"kalshi:{d['ticker']}",
                         "ticker": d["ticker"], "side": d["side"], "cost": float(d["cost"]),
                         "model_prob": round(float(d["p"]), 5),
-                        "frozen_at": _iso(decided), "close_time": d["close_time"]})
+                        "frozen_at": _iso(decided), "close_time": d["close_time"],
+                        "fast": True})
         except (KeyError, TypeError, ValueError):
             continue
     return [d for d in out if d["series"] not in PAUSED_SERIES]
@@ -1250,8 +1251,11 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
                    evidence={"ticker": d["ticker"], "side": d["side"],
                              "reason": reason})
 
-        cross = _live_cross_raw(portfolio, d["ticker"], d["side"],
-                                d.get("model_prob"))
+        # A fast decision was made on the recorder's live websocket book: its cost is the
+        # ask at that instant, so the IOC goes at that price. Kalshi's REST market quote
+        # lagged the book ~10 s on the first fast decision (Dec 8: 69c vs 87c).
+        cross = ((float(d["cost"]), None) if d.get("fast")
+                 else _live_cross_raw(portfolio, d["ticker"], d["side"], d.get("model_prob")))
         if cross is None:
             skip("skipped_no_depth",
                  "edge_unmeasured" if d.get("model_prob") is None
@@ -1390,7 +1394,7 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
             # decision's contracts are already reserved above -- the
             # first IOC filled nothing, so the re-send is the same
             # exposure, never a second one, and never a third attempt.
-            quote2 = _recross_quote(portfolio, d)
+            quote2 = None if d.get("fast") else _recross_quote(portfolio, d)  # no stale re-cross
             if quote2 is None:
                 patch["skip_reason"] = "ioc_unfilled"
             else:

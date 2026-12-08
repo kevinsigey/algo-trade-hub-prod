@@ -1414,3 +1414,14 @@ def test_recorder_publishes_open_decisions_atomically(tmp_path):
     sh.publish()
     rows = json.loads((tmp_path / "side50_live.json").read_text())["decisions"]
     assert [r["ticker"] for r in rows] == [tk]                     # closed window left out
+
+
+def test_fast_decision_sends_at_its_own_price_not_the_rest_quote(db):
+    portfolio = FakeLivePortfolio()
+    portfolio.live_ask_cents = 87.0          # a stale REST quote far from the book
+    portfolio.fill_count = "0.00"            # the IOC misses
+    seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True)])
+    summary = lane.run_once(db, portfolio, NOW)
+    assert summary["placed"] == 1
+    assert portfolio.placed[0]["limit_price_cents"] == 41   # decision ask + 1c
+    assert len(portfolio.placed) == 1        # unfilled or not, no re-cross on a REST quote
