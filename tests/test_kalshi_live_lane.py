@@ -1425,3 +1425,30 @@ def test_fast_decision_sends_at_its_own_price_not_the_rest_quote(db):
     assert summary["placed"] == 1
     assert portfolio.placed[0]["limit_price_cents"] == 41   # decision ask + 1c
     assert len(portfolio.placed) == 1        # unfilled or not, no re-cross on a REST quote
+
+
+def test_value_history_records_moves_and_an_hourly_heartbeat():
+    st = {}
+    h = lane._value_history(st, 13.82, NOW)
+    assert h == [{"at": lane._iso(NOW), "usd": 13.82}]
+    st["value_history"] = {"points": h}
+    assert lane._value_history(st, 13.82, NOW + timedelta(minutes=5)) is None      # flat: nothing new
+    assert len(lane._value_history(st, 13.50, NOW + timedelta(minutes=5))) == 2     # moved
+    assert len(lane._value_history(st, 13.82, NOW + timedelta(hours=1))) == 2      # heartbeat
+
+
+def test_value_curve_backfills_order_cash_then_recorded_points():
+    rows = [order_row(created_at="2026-11-30T01:00:00+00:00", balance_at_sizing=6.62),
+            order_row(created_at="2026-11-24T15:00:00+00:00", balance_at_sizing=10.04),
+            order_row(created_at="2026-12-08T18:00:00+00:00", balance_at_sizing=10.02)]  # shard cash: excluded
+    state = {"value_history": {"points": [{"at": "2026-12-08T19:30:00+00:00", "usd": 13.82}]}}
+    assert [p["usd"] for p in lane.value_curve(rows, state)] == [10.04, 6.62, 13.82]
+
+
+def test_run_once_stores_cash_plus_positions(db):
+    portfolio = FakeLivePortfolio(balance_cents=1366)
+    portfolio.get_balance = lambda: {"balance": 1366, "portfolio_value": 16}
+    lane.run_once(db, portfolio, NOW)
+    state = {r["key"]: r["value"] for r in db.db[lane.STATE_TABLE]}
+    assert state["value_history"]["points"][-1]["usd"] == 13.82
+    assert state["balance"]["positions_usd"] == 0.16

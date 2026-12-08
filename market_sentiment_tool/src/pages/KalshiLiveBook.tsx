@@ -4,7 +4,7 @@ import { sessionToken } from "@/components/RequireAdmin";
 import { TradingToggle } from "@/components/TradingToggle";
 import { GET_JSON_TIMEOUT_MS, getJson } from "@/lib/getJson";
 import { fmtUsd, tone } from "@/lib/paperPortfolio";
-import { DashCard, Fig, PEEK, PeekRows, REFRESH_MS } from "@/pages/portfolio/shared";
+import { DashCard, Fig, PEEK, PeekRows, REFRESH_MS, Spark } from "@/pages/portfolio/shared";
 import type { FellShadowBlock, KalshiDemoPayload, KalshiLivePilot, KalshiLivePilotAdminOnly } from "@/lib/kalshiDemo";
 
 export const REAL_MONEY_BADGE = "rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300";
@@ -218,10 +218,7 @@ export function KalshiBox({ k }: { k: KalshiRead }) {
     ["State", p.halted ? `Halted — ${p.halt_reason ?? "halted"}` : p.state === "live" ? "Running" : "Not enabled",
       p.halted ? "text-rose-300" : undefined, "Whether the pilot is trading, halted by a stop, or not enabled."],
     ["Running rule", p.rule ? p.rule.name : "—", undefined, p.rule ? `${p.rule.detail} Since ${p.rule.since}.` : "The rule the live lane trades."],
-    ["Fill rate", `${p.fills}/${p.decisions} · ${pct(p.fill_rate)}`, undefined, "Orders that filled, over orders the rule decided to place."],
-    ["Settled trades", String(p.settled), undefined, "Positions that have resolved yes or no."],
     ["Daily stop", money(p.daily_stop_usd), undefined, "The day's loss at which the pilot halts itself."],
-    ["Floor", money(p.floor_usd), undefined, "The balance below which the pilot stops trading."],
   ];
   return (
     <section aria-label="Kalshi account" className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
@@ -240,11 +237,57 @@ export function KalshiBox({ k }: { k: KalshiRead }) {
           </div>
         ))}
       </dl>
+      <div className="mt-2 space-y-2">
+        <Meter label="Fill rate" now={p.fills} of={p.decisions} text={`${p.fills}/${p.decisions} · ${pct(p.fill_rate)}`}
+               hint="Orders that filled, over orders the rule decided to place." />
+        <Meter label="Cash above the floor" now={p.balance == null ? null : p.balance - p.floor_usd} of={p.balance ?? 0}
+               text={p.balance == null ? "—" : `${money(p.balance - p.floor_usd)} over ${money(p.floor_usd)}`}
+               hint="Trading stops when the balance falls below the floor." bar="bg-rose-400" />
+      </div>
     </section>
   );
 }
 
 const nice = (v: string) => v.replace(/_/g, " ");
+
+/** A labelled progress bar: `now` of `of`, with the figure as text beside the label. */
+export function Meter({ label, now, of, text, hint, bar = "bg-emerald-400" }: {
+  label: string; now: number | null | undefined; of: number; text: string; hint?: string; bar?: string;
+}) {
+  const w = now == null || !(of > 0) ? 0 : Math.max(0, Math.min(100, (100 * now) / of));
+  return (
+    <div className="min-w-0" title={hint}>
+      <div className="flex items-baseline justify-between gap-2 text-[11px]">
+        <span className="truncate text-slate-500">{label}</span>
+        <span className="shrink-0 font-semibold tabular-nums text-slate-200">{text}</span>
+      </div>
+      <div className="mt-1 h-1.5 rounded-full bg-slate-800" role="meter" aria-label={label}
+           aria-valuenow={now ?? undefined} aria-valuemin={0} aria-valuemax={of}>
+        <div className={`h-full rounded-full ${bar}`} style={{ width: `${w}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** Horizontal bars, one per row, longest first: the label, a bar scaled to the biggest, the count. */
+export function BarRows({ rows }: { rows: { label: string; n: number }[] }) {
+  if (!rows.length) return <p className="text-xs text-slate-500">None</p>;
+  const max = Math.max(...rows.map((r) => r.n));
+  const total = rows.reduce((a, r) => a + r.n, 0);
+  return (
+    <ul className="space-y-1.5 text-xs tabular-nums">
+      {rows.map((r) => (
+        <li key={r.label} className="grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-2">
+          <span className="truncate text-slate-300" title={r.label}>{r.label}</span>
+          <span className="h-2.5 rounded-sm bg-slate-800">
+            <span className="block h-full rounded-sm bg-amber-400/80" style={{ width: `${(100 * r.n) / max}%` }} />
+          </span>
+          <span className="text-slate-400">{r.n} · {Math.round((100 * r.n) / total)}%</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 type Order = KalshiLivePilot["orders"][number];
 
@@ -267,14 +310,7 @@ function MissesView({ misses }: { misses: Order[] }) {
   const counts = missCounts(misses);
   return (
     <div className="space-y-3">
-      <ul className="grid gap-x-6 gap-y-1 text-xs tabular-nums sm:grid-cols-2">
-        {counts.map((c) => (
-          <li key={c.reason} className="flex justify-between gap-2 border-b border-slate-800/70 py-1">
-            <span className="text-slate-200">{c.reason}</span>
-            <span className="text-slate-400">{c.n} · {Math.round((100 * c.n) / misses.length)}%</span>
-          </li>
-        ))}
-      </ul>
+      <BarRows rows={counts.map((c) => ({ label: c.reason, n: c.n }))} />
       <div className="overflow-x-auto">
         <table className="w-full min-w-[44rem] text-xs tabular-nums">
           <thead><tr className="text-left text-slate-500">
@@ -315,34 +351,6 @@ export function marketName(o: Order): string {
  * Fewer than two points is no curve: the card says so instead of a flat line. */
 /** Cumulative P&L as straight segments from a $0 start, a dot per settled trade,
  * a dashed zero line and the end value labelled. Percent coordinates keep the dots round. */
-function PnlChart({ curve }: { curve: { t: string; cum: number }[] }) {
-  const vals = [0, ...curve.map((c) => c.cum)];
-  const lo = Math.min(...vals), hi = Math.max(...vals);
-  const pad = (hi - lo || 1) * 0.2;
-  const y = (v: number) => 10 + (1 - (v - lo + pad) / (hi - lo + 2 * pad)) * 80;
-  const ms = curve.map((c) => Date.parse(c.t));
-  const span = ms[ms.length - 1] - ms[0];
-  // The start sits at the first trade's time; with no time spread, space points evenly.
-  const x = (i: number) => 4 + (span > 0 ? (ms[i] - ms[0]) / span : i / Math.max(1, curve.length - 1)) * 80;
-  const pts = [{ x: x(0), y: y(0) }, ...curve.map((c, i) => ({ x: x(i), y: y(c.cum) }))];
-  const end = curve[curve.length - 1].cum;
-  const color = end >= 0 ? "#34d399" : "#fb7185";
-  return (
-    <svg role="img" aria-label={`Cumulative realized P&L, ending ${fmtUsd(end, { signed: true })}`} className="h-full w-full">
-      {[10, 36.7, 63.3, 90].map((g) => <line key={g} x1="0%" x2="100%" y1={`${g}%`} y2={`${g}%`} stroke="#1e293b" strokeDasharray="3 3" />)}
-      <line x1="0%" x2="100%" y1={`${y(0)}%`} y2={`${y(0)}%`} stroke="#64748b" strokeDasharray="4 3" />
-      <text x="1%" y={`${y(0) - 2}%`} fontSize="10" fill="#64748b">$0</text>
-      {pts.slice(1).map((p, i) => (
-        <line key={i} x1={`${pts[i].x}%`} y1={`${pts[i].y}%`} x2={`${p.x}%`} y2={`${p.y}%`} stroke={color} strokeWidth="2" />
-      ))}
-      {pts.slice(1).map((p, i) => <circle key={i} cx={`${p.x}%`} cy={`${p.y}%`} r="3" fill={color} />)}
-      <text x={`${pts[pts.length - 1].x + 2}%`} y={`${pts[pts.length - 1].y}%`} dy="0.35em" fontSize="12" fontWeight="600" fill={color}>
-        {fmtUsd(end, { signed: true })}
-      </text>
-    </svg>
-  );
-}
-
 export function pnlCurve(orders: Order[]): { t: string; cum: number }[] {
   let cum = 0;
   return orders
@@ -366,37 +374,32 @@ export function KalshiMain({ k, open: open_ }: { k: KalshiRead; open?: "performa
   const lost = fills.filter((o) => o.pnl != null && o.pnl <= 0).length;
   const open = fills.filter((o) => o.pnl == null).length;
   const settledPnl = curve.length ? curve[curve.length - 1].cum : null;
+  const valueCurve = p.value_curve ?? [];
+  const accountValue = p.balance == null ? null : p.balance + (p.positions_usd ?? 0);
   return (
-    <div className="grid flex-1 gap-2 lg:grid-cols-3">
-      <DashCard title="Performance" value={signed(p.pnl_since_start)} valueClass={tone(p.pnl_since_start)}
-                sub="P&L since start" meta={<span className={REAL_MONEY_BADGE}>REAL MONEY</span>}
+    <div className="grid flex-1 gap-2 lg:grid-cols-2">
+      <DashCard title="Performance" value={money(accountValue)}
+                sub={<>account value · <span className={tone(p.pnl_since_start)}>{signed(p.pnl_since_start)}</span> P&amp;L since start</>}
+                meta={<span className={REAL_MONEY_BADGE}>REAL MONEY</span>}
                 hint="The live pilot's scoreboard: P&L, fills and the two gates it must clear"
                 defaultOpen={open_ === "performance"} detailTitle="Live pilot" detail={<LivePilotCard pilot={p} />}>
-        <div className="relative min-h-[150px] flex-1">
-          {curve.length >= 2 ? (<>
-            <div className="absolute inset-0">
-              <PnlChart curve={curve} />
-            </div>
-            <span className="absolute bottom-0 left-0 text-[10px] text-slate-500"
-                  title="Realized P&L of every settled trade, net of fees.">
-              every settled trade · {curve.length}
-            </span>
-          </>) : (
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-500">
-              <span className="text-2xl">—</span>
-              <span className="text-xs">graph starts after 2 settled trades</span>
-            </div>
-          )}
+        <div className="relative min-h-[150px] flex-1"
+             title="The live account's value: cash plus open positions at market (cash only before Dec 8).">
+          <div className="absolute inset-0">
+            <Spark data={valueCurve} height="100%" grid live={{ key: "usd", pulse: p.state === "live" }}
+                   lines={[{ key: "usd", color: "#34d399", width: 2 }]} />
+          </div>
         </div>
-        <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-2">
-          <Fig label="Live balance" value={money(p.balance)} />
-          <Fig label="Fill rate" value={`${p.fills}/${p.decisions} · ${pct(p.fill_rate)}`} hint="Orders that filled, over orders decided" />
-          <Fig label="Settled trades" value={String(p.settled)} />
-          <Fig label="Live net / contract" value={signed(p.live_net_per_contract)} className={tone(p.live_net_per_contract)} />
-          <Fig label="Execution gate" value={`${gate.execution.state} · ${gate.execution.fills}/${gate.execution.bar}`} hint="Needs 50 fills" />
-          <Fig label="Edge gate" value={`${gate.edge.state} · ${gate.edge.settled}/${gate.edge.bar}`} hint="Needs 150 settled trades" />
-        </dl>
+        <div className="mt-2 grid grid-cols-3 gap-x-3 gap-y-2">
+          <Meter label="Fill rate" now={p.fills} of={p.decisions} text={`${p.fills}/${p.decisions}`}
+                 hint="Orders that filled, over orders decided" />
+          <Meter label="Execution gate" now={gate.execution.fills} of={gate.execution.bar}
+                 text={`${gate.execution.fills}/${gate.execution.bar}`} hint={`Needs ${gate.execution.bar} fills · ${gate.execution.state}`} bar="bg-sky-400" />
+          <Meter label="Edge gate" now={gate.edge.settled} of={gate.edge.bar}
+                 text={`${gate.edge.settled}/${gate.edge.bar}`} hint={`Needs ${gate.edge.bar} settled trades · ${gate.edge.state}`} bar="bg-sky-400" />
+        </div>
       </DashCard>
+      <div className="flex min-w-0 flex-col gap-2">
       <DashCard title="Trades" value={fills.length} sub={`${won} won · ${lost} lost · ${open} open`}
                 meta={<span className={`tabular-nums ${tone(settledPnl)}`}>{signed(settledPnl)}</span>}
                 hint="Every filled order and its P&L, newest first. Open for all of them, skipped orders included."
@@ -419,10 +422,10 @@ export function KalshiMain({ k, open: open_ }: { k: KalshiRead; open?: "performa
                 hint="Orders that were skipped, missed or refused, counted by reason. Open for every one."
                 detailTitle={`Didn't fill · ${misses.length}`}
                 detail={misses.length ? <MissesView misses={misses} /> : undefined}>
-        <PeekRows empty="Every order filled." rows={missCounts(misses).slice(0, PEEK).map((c) => ({
-          key: c.reason, label: c.reason, value: c.n, valueClass: "text-slate-300",
-        }))} />
+        {misses.length ? <BarRows rows={missCounts(misses).slice(0, PEEK).map((c) => ({ label: c.reason, n: c.n }))} />
+          : <p className="text-xs text-slate-500">Every order filled.</p>}
       </DashCard>
+      </div>
     </div>
   );
 }

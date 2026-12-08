@@ -11,6 +11,10 @@ export interface KalshiLivePilot {
   halt_reason: string | null;
   balance: number | null;
   balance_at?: string | null;
+  /** Open positions at market value, from the last pass's balance read. */
+  positions_usd?: number | null;
+  /** Account value (cash + open positions) over time, oldest first; cash only before Dec 8. */
+  value_curve?: { t: string; usd: number }[];
   pnl_since_start: number | null;
   /** The rule the lane trades now; its stats below cover this rule only (P&L since start covers all). */
   rule?: { lane: string; name: string; detail: string; since: string } | null;
