@@ -60,7 +60,8 @@ RULE = {
     "name": "Model favors the side (v4-side50)",
     "detail": ("Oil only (WTI, Brent). At the minute-5 freeze, buy the side whose "
                "edge clears 10 points after the fee, only if the model gives that "
-               "side 50% or more. 1 contract, held to the close."),
+               "side 50% or more. Since Dec 7 it buys at the live price while the edge "
+               "there is still positive after the fee. 1 contract, held to the close."),
     "since": "2026-12-05",
 }
 ORDERS = "kalshi_live_orders"
@@ -176,24 +177,57 @@ def max_slippage() -> float:
     return _env_ceiling("KALSHI_LIVE_MAX_SLIPPAGE", CEILING_SLIPPAGE)
 
 
-def limit_price(ask: float, frozen: float) -> float:
-    """The send limit under the 2026-11-25 execution amendment: the live
-    ask + 1c, never above frozen + the slippage cap. Kalshi matches at
-    the resting price, so the extra cent costs nothing when the book
-    holds; it only rescues a 1c uptick race. If ask + 1c would breach
-    the cap, the limit is the cap itself."""
-    cap_cents = math.floor((frozen + max_slippage()) * 100 + 1e-9)
-    return min(round(ask + AGGRESSION, 2), cap_cents / 100)
+# Kevin, 2026-12-07 (docs/superpowers/specs/2026-12-05-live-pilot-side50-amendment.md):
+# at send time the lane buys while the edge at the live ask is still
+# positive after the fee, with no cap on how far the price moved since
+# the freeze. The edge itself is the ceiling: a send never pays more
+# than the price where the model's edge reaches zero.
+SEND_MIN_EDGE = 0.0
+
+
+def side_prob(model_prob: Any, side: str) -> float | None:
+    """The model's chance for the side bought."""
+    if model_prob is None:
+        return None
+    p = float(model_prob)
+    return p if side == "yes" else 1.0 - p
+
+
+def send_edge(p_side: float, price: float) -> float:
+    """The edge a send actually gets: the model's chance for the side,
+    minus the price, minus Kalshi's fee as charged (rounded up to the
+    cent on one contract). The side's own ask, never the other side's bid."""
+    return p_side - price - taker_fee_usd(1, price)
+
+
+def max_price(p_side: float) -> float:
+    """The highest whole-cent price that still leaves an edge above
+    SEND_MIN_EDGE after the taker fee (0.0 when none does)."""
+    c = math.floor(p_side * 100 + 1e-9) / 100
+    while c > 0 and send_edge(p_side, c) <= SEND_MIN_EDGE + 1e-9:
+        c = round(c - 0.01, 2)
+    return max(c, 0.0)
+
+
+def limit_price(ask: float, p_side: float) -> float:
+    """The send limit: the live ask + 1c, never above max_price. Kalshi
+    matches at the resting price, so the extra cent costs nothing when
+    the book holds; it only rescues a 1c uptick race."""
+    return min(round(ask + AGGRESSION, 2), max_price(p_side))
 
 
 def worst_payable(row: dict) -> float:
     """Per-contract cost a row counts against the daily and window caps
     across passes: its actual fill price once known, else the most any
-    send can pay (frozen + the slippage cap), never the ask (CodeRabbit
-    on PR #620)."""
+    send can pay (max_price at its model chance), never the ask
+    (CodeRabbit on PR #620). A row with no model chance falls back to
+    frozen + the old slippage term."""
     if row.get("fill_price") is not None:
         return float(row["fill_price"])
-    return float(row.get("frozen_quote") or 0) + max_slippage()
+    ps = side_prob(row.get("model_prob"), row.get("side") or "yes")
+    if ps is None:
+        return float(row.get("frozen_quote") or 0) + max_slippage()
+    return max_price(ps)
 
 
 # -- reads / writes -----------------------------------------------------------
@@ -429,14 +463,12 @@ def _recross_quote(portfolio, d: dict) -> tuple[float, float] | None:
                             d.get("model_prob"))
     if cross is None:
         return None
-    price, edge = cross
-    if edge < rule.MIN_EDGE - 1e-9:
-        return None
-    if price - float(d["cost"]) > max_slippage():
+    price, _ = cross
+    if send_edge(side_prob(d["model_prob"], d["side"]), price) <= SEND_MIN_EDGE + 1e-9:
         return None
     if _utcnow() >= _dt(d["close_time"]) - CANCEL_BUFFER:
         return None
-    return price, limit_price(price, float(d["cost"]))
+    return price, limit_price(price, side_prob(d["model_prob"], d["side"]))
 
 
 class _ProdBook:
@@ -746,7 +778,9 @@ def _resolve_adopted(order: dict, row: dict) -> dict:
         return {"status": "unfilled", "contracts_filled": 0,
                 "skip_reason": "ioc_unfilled"}
     frozen = float(row["frozen_quote"])
-    limit = limit_price(float(row.get("live_ask") or frozen), frozen)
+    ps = side_prob(row.get("model_prob"), row["side"])
+    limit = (limit_price(float(row.get("live_ask") or frozen), ps) if ps is not None
+             else round(float(row.get("live_ask") or frozen) + AGGRESSION, 2))
     price, fee, flag = _executed(order, row["side"], filled, limit)
     patch = {"status": "filled", "contracts_filled": filled,
              "filled_attempt": 2 if str(row.get("client_order_id") or "").endswith(
@@ -932,7 +966,9 @@ def _evaluate_gates(supa, state: dict, rows: list[dict], now: datetime,
                  for r in filled_rows]
         mean_slip = sum(slips) / len(slips)
         fill_rate = len(filled_rows) / len(sent) if sent else None
-        tripped = mean_slip > GATE1_MAX_SLIPPAGE * 100.0
+        # Since the 2026-12-07 amendment the lane pays the moved price on
+        # purpose, so slippage is reported here but no longer halts it.
+        tripped = False
         values = {"gate1": {
             "result": "halt" if tripped else "pass",
             "mean_slippage_cents": round(mean_slip, 2),
@@ -1158,12 +1194,9 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
                  "edge_unmeasured" if d.get("model_prob") is None
                  else "live_ask_unavailable")
             continue
-        price, edge = cross
-        if edge < rule.MIN_EDGE - 1e-9:
+        price, _ = cross
+        if send_edge(side_prob(d["model_prob"], d["side"]), price) <= SEND_MIN_EDGE + 1e-9:
             skip("skipped_no_depth", "edge_below_bar_at_live_ask", price)
-            continue
-        if price - float(d["cost"]) > max_slippage():
-            skip("skipped_no_depth", "slippage_cap", price)
             continue
 
         contracts = size_contracts(balance, price, stage3)
@@ -1177,7 +1210,7 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
         # #620): the limit carries +1c over the ask, and the re-cross's
         # limit can reach the cap, so reserving at the ask could let a
         # fill land a hard ceiling a few cents over its line.
-        reserve = float(d["cost"]) + max_slippage()
+        reserve = max_price(side_prob(d["model_prob"], d["side"]))
         room = max_notional_per_day_usd() - notional_today
         if contracts * reserve > room:
             contracts = int(room // reserve) if reserve > 0 else 0
@@ -1230,7 +1263,7 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
         notional_today += contracts * reserve
         window["contracts"] += contracts
         window["cost"] += contracts * reserve
-        limit1 = limit_price(price, float(d["cost"]))
+        limit1 = limit_price(price, side_prob(d["model_prob"], d["side"]))
         sent_at = now + timedelta(seconds=time.monotonic() - t0)  # the send, not the pass start
         try:
             order = portfolio.create_order(

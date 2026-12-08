@@ -32,3 +32,19 @@ ask. Kevin approved polling every 1 s during each window's freeze minute
 and the minute after (8 s otherwise). `latency_s` now measures to the
 actual send rather than the pass start. Rule, bar, stops and sizing are
 unchanged.
+
+## Send-time bar amendment (2026-12-07, Kevin: "Yes, switch it")
+
+The decision is unchanged: the minute-5 freeze, a 10-point edge after the fee,
+and a 50%+ model side. At send time the lane now buys while the edge at the
+live ask is still positive after the fee, and the 3c cap on the move since the
+freeze is gone. The limit is ask + 1c, never above the price where the
+model's edge reaches zero; claims reserve at that price. Gate 1 still records
+mean slippage and fill rate but no longer halts the lane, because paying the
+moved price is now intended. The $2 daily stop, $5 floor, per-order, daily
+and window ceilings and gate 2 (150 settled) are unchanged.
+
+Dec 7 replay (21 decisions with a live ask, 1 contract, after fees): the old
+send check took 5 trades and lost $0.95; this one would have taken 17 trades
+and made $1.02 (+6c a contract). That is one day of data; the band from the
+live-price paper shadow (from Dec 8) is the real read.

@@ -206,22 +206,25 @@ def test_places_one_contract_under_45(db):
 # -- the 2026-11-25 execution amendment (issue #619) --------------------------
 
 def test_limit_price_helper():
-    assert lane.limit_price(0.40, 0.40) == 0.41
-    # ask + 1c would breach frozen + 3c: the limit is the cap itself.
-    assert lane.limit_price(0.425, 0.40) == 0.43
+    # 2026-12-07: the ceiling is the price where the edge after the fee hits zero.
+    # Kalshi's fee as charged (rounded up to the cent): at .53 it is 2c, leaving no edge.
+    assert lane.max_price(0.55) == 0.52
+    assert lane.limit_price(0.40, 0.55) == 0.41
+    assert lane.limit_price(0.52, 0.55) == 0.52  # ask + 1c would cross the zero-edge price
+    assert lane.send_edge(0.55, 0.53) <= 1e-9 < lane.send_edge(0.55, 0.52)
 
 
-def test_limit_never_rounds_above_the_reserve(monkeypatch):
-    """CodeRabbit on PR #620: a fractional cap floors to the cent, so the
-    limit never sits above frozen + cap (the reserved cost)."""
-    monkeypatch.setenv("KALSHI_LIVE_MAX_SLIPPAGE", "0.025")
-    assert lane.limit_price(0.42, 0.40) == 0.42
-    assert lane.limit_price(0.40, 0.40) == 0.41
+def test_limit_never_rounds_above_the_reserve():
+    """The limit never sits above what a claim reserves (worst_payable)."""
+    row = {"model_prob": 0.55, "side": "yes", "frozen_quote": 0.40}
+    assert lane.limit_price(0.60, 0.55) == lane.worst_payable(row) == 0.52
+    no_row = {"model_prob": 0.30, "side": "no", "frozen_quote": 0.40}
+    assert lane.limit_price(0.90, 0.70) == lane.worst_payable(no_row) == lane.max_price(0.70)
 
 
-def test_limit_is_capped_when_ask_plus_a_cent_breaches(db):
+def test_limit_follows_a_moved_ask(db):
     portfolio = FakeLivePortfolio(balance_cents=1000)
-    portfolio.live_ask_cents = 42.5  # edge .125 clears; 2.5c over frozen
+    portfolio.live_ask_cents = 42.5  # 2.5c over frozen, edge still positive
     seed_open(db, [decision()])
     lane.run_once(db, portfolio, NOW)
     assert portfolio.placed[0]["limit_price_cents"] == 43
@@ -247,7 +250,7 @@ def test_recross_fills_on_the_second_send(db):
 def test_recross_stops_when_the_edge_is_gone(db):
     portfolio = FakeLivePortfolio(balance_cents=1000)
     portfolio.fill_counts = ["0.00"]
-    portfolio.ask_cents_list = [40.0, 50.0]  # fresh edge .05 < the bar
+    portfolio.ask_cents_list = [40.0, 54.0]  # fresh edge after the fee < 0
     seed_open(db, [decision()])
     summary = lane.run_once(db, portfolio, NOW)
     assert len(portfolio.placed) == 1
@@ -256,15 +259,14 @@ def test_recross_stops_when_the_edge_is_gone(db):
     assert row["status"] == "unfilled" and row["attempts"] == 1
 
 
-def test_recross_stops_at_the_slippage_cap(db):
+def test_recross_follows_a_moved_price(db):
     portfolio = FakeLivePortfolio(balance_cents=1000)
-    portfolio.fill_counts = ["0.00"]
-    portfolio.ask_cents_list = [40.0, 44.0]  # 4c over frozen: cap binds
+    portfolio.fill_counts = ["0.00", "1.00"]
+    portfolio.ask_cents_list = [40.0, 44.0]  # 4c over frozen: no cap since Dec 7
     seed_open(db, [decision()])
     lane.run_once(db, portfolio, NOW)
-    assert len(portfolio.placed) == 1
-    row = db.db[lane.ORDERS][0]
-    assert row["status"] == "unfilled" and row["attempts"] == 1
+    assert len(portfolio.placed) == 2
+    assert portfolio.placed[1]["limit_price_cents"] == 45
 
 
 def test_recross_never_a_third_attempt(db):
@@ -414,26 +416,24 @@ def test_floor_halt_persists(db):
     assert portfolio.placed == []
 
 
-def test_slippage_cap_skip(db):
+def test_moved_price_still_buys_while_the_edge_is_positive(db):
     portfolio = FakeLivePortfolio()
-    portfolio.live_ask_cents = 45.0  # frozen 40c, live 45c: +5c > 3c cap
-    seed_open(db, [decision(model_prob=0.62)])  # edge still clears after the fee
+    portfolio.live_ask_cents = 51.0  # frozen 40c, live 51c: edge .55-.51-2c > 0
+    seed_open(db, [decision()])
     summary = lane.run_once(db, portfolio, NOW)
-    assert summary["placed"] == 0
-    row = db.db[lane.ORDERS][0]
-    assert row["status"] == "skipped_no_depth"
-    assert row["skip_reason"] == "slippage_cap"
+    assert summary["placed"] == 1
+    assert portfolio.placed[0]["limit_price_cents"] == 52
 
 
 def test_edge_below_bar_at_live_ask_skip(db):
     portfolio = FakeLivePortfolio()
-    portfolio.live_ask_cents = 50.0  # gross edge 0.55 - 0.50 = 5 points
+    portfolio.live_ask_cents = 54.0  # 0.55 - 0.54 - fee < 0
     seed_open(db, [decision()])
     lane.run_once(db, portfolio, NOW)
     row = db.db[lane.ORDERS][0]
     assert row["skip_reason"] == "edge_below_bar_at_live_ask"
     assert portfolio.placed == []
-    assert row["live_ask"] == 0.5  # kept so skips can be compared with fills
+    assert row["live_ask"] == 0.54  # kept so skips can be compared with fills
 
 
 def test_unreadable_book_skip(db):
@@ -491,16 +491,15 @@ def _seed_filled(db, n, fill_price):
         created_at="2026-11-22T15:00:00+00:00") for i in range(n)])
 
 
-def test_gate1_halts_on_mean_slippage_above_2c(db):
+def test_gate1_reports_slippage_but_never_halts(db):
     _seed_filled(db, 50, 0.43)  # +3c over the frozen 40c
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    assert summary["gate1"] == "halt"
-    assert summary["halted"] == "execution_gate"
+    assert summary["gate1"] == "pass"
+    assert "halted" not in summary
     state = {r["key"]: r["value"] for r in db.db[lane.STATE_TABLE]}
     assert state["gate1"]["mean_slippage_cents"] == 3.0
-    assert state["halt"]["reason"] == "execution_gate"
-    assert any(a["evidence"]["event"] == "gate1_halt" for a in alerts(db))
+    assert "halt" not in state
 
 
 def test_gate1_passes_at_1c(db):
@@ -824,13 +823,12 @@ class OneStateWriteDB(DB):
         return q
 
 
-def test_failed_gate_and_halt_land_in_one_write():
+def test_gate1_lands_in_one_write():
     db = OneStateWriteDB()
     _seed_filled(db, 50, 0.43)
     lane.run_once(db, FakeLivePortfolio(), NOW)
     state = {r["key"]: r["value"] for r in db.db[lane.STATE_TABLE]}
-    assert state["gate1"]["result"] == "halt"
-    assert state["halt"]["reason"] == "execution_gate"
+    assert state["gate1"]["result"] == "pass"
 
 
 def test_edge_gate_pass_and_unlock_land_in_one_write():
@@ -994,7 +992,7 @@ def test_gate_waits_on_provisional_rows_then_evaluates(db):
         {"order_id": "ord-p", "count_fp": "1.00", "yes_price_dollars": "0.4300",
          "fee_cost": "0.0200"}]
     summary = lane.run_once(db, portfolio, NOW)
-    assert summary["gate1"] == "halt" and "gate_waiting" not in summary
+    assert summary["gate1"] == "pass" and "gate_waiting" not in summary
 
 
 def test_provisional_row_corrected_from_historical_fill(db):
