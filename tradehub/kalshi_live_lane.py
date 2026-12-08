@@ -265,14 +265,38 @@ def _update(supa, row: dict, patch: dict) -> None:
     (supa.table(ORDERS).update(patch).eq("id", row["id"]).execute())
 
 
-def _balance_usd(portfolio) -> float | None:
+def _balance_usd(portfolio) -> tuple[float, dict[int, float]] | None:
+    """(account total, cash per exchange index). Kalshi splits cash by
+    exchange (balance_breakdown); an order is paid only from its market's
+    exchange, so the total can read $13 while the oil exchange holds 2c
+    (Dec 7-8, 2026: every crossable order refused insufficient_balance)."""
     try:
         got = portfolio.get_balance()
     except Exception:  # noqa: BLE001 -- a dead read is a skip, not a crash
         return None
     if not got or got.get("balance") is None:
         return None
-    return float(got["balance"]) / 100.0
+    by_exchange: dict[int, float] = {}
+    for b in got.get("balance_breakdown") or []:
+        try:
+            by_exchange[int(b["exchange_index"])] = float(b["balance"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return float(got["balance"]) / 100.0, by_exchange
+
+
+def _exchange_balance(portfolio, ticker: str, total: float,
+                      by_exchange: dict[int, float]) -> float:
+    """Cash on the ticker's exchange. Without a breakdown it is the total
+    (the old single-balance account); with one, an unreadable market
+    index reads 0 -- spendable cash is never guessed upward."""
+    if not by_exchange:
+        return total
+    try:
+        market = (portfolio.get_market_data(ticker) or {}).get("market") or {}
+        return by_exchange.get(int(market["exchange_index"]), 0.0)
+    except Exception:  # noqa: BLE001
+        return 0.0
 
 
 # -- lane state (halts and gates persist; they are never auto-lifted) ---------
@@ -1091,13 +1115,16 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
         summary["halted"] = halt.get("reason")
         return summary
 
-    balance = _balance_usd(portfolio)
-    if balance is None:
+    read = _balance_usd(portfolio)
+    if read is None:
         summary["errors"].append("balance unavailable; placements paused this pass")
         summary["balance_unavailable"] = True
         return summary
+    balance, by_exchange = read
     summary["balance"] = balance
-    _set_state(supa, state, {"balance": {"usd": balance, "at": _iso(now)}})
+    _set_state(supa, state, {"balance": {
+        "usd": balance, "at": _iso(now),
+        "by_exchange": {str(k): v for k, v in by_exchange.items()}}})
     if balance < FLOOR_USD:
         _halt(supa, state, "floor", now)
         summary["halted"] = "floor"
@@ -1165,13 +1192,16 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
             "client_order_id": f"kl-{d['ticker']}",
         }
 
-        def skip(status: str, reason: str, live_ask: float | None = None) -> None:
+        sizing_balance = balance  # the market's exchange cash once read
+
+        def skip(status: str, reason: str, live_ask: float | None = None,
+                 alert: bool = True) -> None:
             # The live ask is kept on skips too: without it the skipped decisions can't be compared
             # with the filled ones (how far the price had moved when the edge was gone).
             row = {**base_row, "contracts_requested": 0,
                    "contracts_filled": 0, "status": status,
                    "skip_reason": reason, "live_ask": live_ask,
-                   "balance_at_sizing": balance}
+                   "balance_at_sizing": sizing_balance}
             try:
                 supa.table(ORDERS).insert(row).execute()
             except Exception:  # noqa: BLE001 -- a racing pass claimed it
@@ -1179,6 +1209,8 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
             by_key[(d["series"], d["target"])] = row
             summary["skipped_cap" if status == "skipped_cap"
                     else "skipped_no_depth"] += 1
+            if not alert:
+                return
             _alert(supa, target=d["target"], event=f"skip:{reason}",
                    title=f"Kalshi live skip: {d['ticker']} ({reason})",
                    body=(f"The live lane skipped {d['ticker']} "
@@ -1199,7 +1231,26 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
             skip("skipped_no_depth", "edge_below_bar_at_live_ask", price)
             continue
 
-        contracts = size_contracts(balance, price, stage3)
+        sizing_balance = _exchange_balance(portfolio, d["ticker"],
+                                           balance, by_exchange)
+        if sizing_balance < FLOOR_USD:
+            # Not the sticky floor halt: moving cash onto the exchange
+            # fixes it, and the account-level floor above still halts.
+            skip("skipped_cap", "exchange_balance_low", price, alert=False)
+            day = now.astimezone(ET).date().isoformat()
+            _alert(supa, target=f"exchange-balance:{day}",
+                   event="exchange_balance_low",
+                   title="Kalshi live pilot: oil exchange cash too low",
+                   body=(f"{d['ticker']}'s exchange holds "
+                         f"${sizing_balance:.2f} of the ${balance:.2f} "
+                         f"balance (floor ${FLOOR_USD:.2f}). Orders there "
+                         "are skipped until cash is moved onto that "
+                         "exchange in Kalshi. Real money account."),
+                   evidence={"ticker": d["ticker"],
+                             "exchange_balance": sizing_balance,
+                             "balance": balance})
+            continue
+        contracts = size_contracts(sizing_balance, price, stage3)
         contracts = min(contracts, max_per_order(),
                         max_contracts_per_day() - contracts_today)
         if contracts < 1:
@@ -1219,14 +1270,14 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
                 continue
         window = open_by_window.setdefault(d["close_time"],
                                            {"contracts": 0, "cost": 0.0})
-        if balance < STAGE3_BALANCE:
+        if sizing_balance < STAGE3_BALANCE:
             if window["contracts"] + contracts > WINDOW_CAP_CONTRACTS:
                 contracts = WINDOW_CAP_CONTRACTS - window["contracts"]
                 if contracts < 1:
                     skip("skipped_cap", "window_cap")
                     continue
         else:
-            room_w = WINDOW_CAP_PCT * balance - window["cost"]
+            room_w = WINDOW_CAP_PCT * sizing_balance - window["cost"]
             if contracts * reserve > room_w:
                 contracts = int(room_w // reserve) if reserve > 0 else 0
                 if contracts < 1:
@@ -1237,7 +1288,7 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
 
         claim = {**base_row, "contracts_requested": contracts,
                  "contracts_filled": 0, "live_ask": price,
-                 "balance_at_sizing": balance, "status": "pending"}
+                 "balance_at_sizing": sizing_balance, "status": "pending"}
         try:
             data = supa.table(ORDERS).insert(claim).execute().data
             row = (data or [None])[0] or claim
