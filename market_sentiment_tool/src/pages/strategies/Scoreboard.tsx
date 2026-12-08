@@ -28,7 +28,10 @@ export interface BoardModel { version: string; label: string; series: string; tr
                               /** [ET day, trades, cents a contract summed] per day; absent on old payloads. */
                               daily?: [string, number, number][] }
 interface BoardAccuracy { minute: number; windows: number; model_brier: number; market_brier: number;
-                          diff_lo: number; diff_hi: number; skill_pct: number | null; read: string }
+                          diff_lo: number; diff_hi: number; skill_pct: number | null; read: string;
+                          /** [ET day, windows, Kalshi Brier minus model Brier]: above 0 = the model was
+                           * more accurate that day. Absent on old payloads. */
+                          daily?: [string, number, number][] }
 interface BoardCard { series: string; commodity: string; models: BoardModel[]; pooled?: boolean;
                       /** Model vs Kalshi on every settled window (not just trades); absent on old payloads. */
                       accuracy?: BoardAccuracy | null }
@@ -95,7 +98,7 @@ interface Row { id: string; name: string; where: string; what: string; status: S
                 tooNew: boolean;
                 /** Oil's main rule only: the same rule scored at the price Kalshi showed at order time. */
                 real?: ServedTrial;
-                models: { commodity: string; m: BoardModel }[] }
+                models: { commodity: string; m: BoardModel; acc?: BoardAccuracy | null }[] }
 
 const STATUS_RANK: Record<Status, number> = { Propose: 0, Testing: 1, Dropped: 2 };
 const chance = (m: BoardModel) => m.edge?.p_edge ?? -1;
@@ -105,9 +108,9 @@ const rowOrder = (a: Row, b: Row) =>
 /** The board folded to the main rule's row per market and one row per test. WTI and Brent are one
  * market, oil, wherever the pooled card has the rule. A test's figures are its best market's. */
 export function scoreRows(board: Board | null | undefined, others: ServedTrial[] = []): { main: Row[]; tests: Row[] } {
-  const by = new Map<string, { commodity: string; m: BoardModel }[]>();
+  const by = new Map<string, Row["models"]>();
   for (const c of board?.commodities ?? []) {
-    for (const m of c.models) by.set(m.version, [...(by.get(m.version) ?? []), { commodity: marketName(c.commodity), m }]);
+    for (const m of c.models) by.set(m.version, [...(by.get(m.version) ?? []), { commodity: marketName(c.commodity), m, acc: c.accuracy }]);
   }
   const row = (id: string, name: string, where: string, lead: BoardModel, models: Row["models"]): Row => ({
     id, name, where, what: RULES[lead.version]?.[1] ?? "A 15-minute paper test", lead, models,
@@ -198,11 +201,12 @@ function ScoreRow({ r }: { r: Row }) {
             </p>
           )}
           <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {r.models.map(({ commodity, m: x }) => (
+            {r.models.map(({ commodity, m: x, acc }) => (
               <section key={x.series} aria-label={`${commodity} record`} className="rounded-md border border-slate-800 px-3 py-2">
                 <h4 className="text-sm font-semibold text-slate-100">{commodity}</h4>
                 <BoardModelRow m={x} spark={false} />
                 <RuleRecord m={x} />
+                {acc?.daily && <ModelVsKalshi acc={acc} />}
               </section>
             ))}
           </div>
@@ -331,6 +335,41 @@ export function Scoreboard({ board, others, loading = false }: { board: Board | 
 // ------------------------------------------------------------ the full records
 
 const TIP = { background: "#0f172a", border: "1px solid #334155" };
+
+/** Is the model beating Kalshi lately: each day, how much more accurate the model's chance was than
+ * Kalshi's own price on every settled window (not just trades). Above 0, the model was better. */
+export function ModelVsKalshi({ acc }: { acc: BoardAccuracy }) {
+  const days = (acc.daily ?? []).map(([day, n, d]) => ({ day, n, d: d * 1000 }));
+  if (!days.length) return null;
+  const ahead = days.filter((x) => x.d > 0).length;
+  const last3 = days.slice(-3);
+  const recent = last3.reduce((a, x) => a + x.d * x.n, 0) / Math.max(1, last3.reduce((a, x) => a + x.n, 0));
+  return (
+    <div className="mt-3 border-t border-slate-800/70 pt-2">
+      <p className="flex flex-wrap items-baseline gap-x-3 text-xs tabular-nums text-slate-400">
+        <span className="text-sm font-medium text-slate-100">Model vs Kalshi's price</span>
+        <span>model better on {ahead} of {days.length} days</span>
+        <span>last 3 days <span className={toneOf(recent > 0 ? 1 : -1)}>{recent > 0 ? "model better" : "Kalshi better"}</span></span>
+      </p>
+      <div className="mt-1 h-24" role="img" aria-label={`Model vs Kalshi by day: model better on ${ahead} of ${days.length} days`}>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={days} margin={{ top: 4, right: 6, bottom: 0, left: 0 }}>
+            <XAxis dataKey="day" tickFormatter={(d: string) => d.slice(5)} stroke="#64748b" fontSize={11} minTickGap={24} />
+            <YAxis stroke="#64748b" fontSize={11} width={44} tickFormatter={(v: number) => v.toFixed(0)} />
+            <Tooltip contentStyle={TIP} cursor={{ fill: "#1e293b" }}
+                     formatter={(v: number, _n: string, p: { payload?: { n: number } }) =>
+                       [`${v > 0 ? "model" : "Kalshi"} better by ${Math.abs(v).toFixed(1)} over ${p.payload?.n ?? "—"} windows`, "Day"]} />
+            <ReferenceLine y={0} stroke="#475569" />
+            <Bar dataKey="d" isAnimationActive={false}>
+              {days.map((x) => <Cell key={x.day} fill={x.d >= 0 ? "#34d399" : "#fb7185"} fillOpacity={0.85} />)}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <p className="text-[11px] text-slate-500">Every settled window at minute {acc.minute}, accuracy gap ×1000 (Brier). Above 0: the model beat Kalshi's price that day</p>
+    </div>
+  );
+}
 
 /** The open view's full record: the simulated account trade by trade with its axes, the
  * figures behind it, and each day's result. Paper, ¢ and $ as the board scores them. */

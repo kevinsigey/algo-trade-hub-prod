@@ -189,6 +189,8 @@ def test_window_accuracy_scores_every_window_against_the_market_mid():
     assert acc["windows"] == 200
     assert (acc["model_brier"], acc["market_brier"]) == (0.04, 0.25)
     assert acc["read"] == "model better" and acc["skill_pct"] == 84.0
+    assert len(acc["daily"]) == 10 and acc["daily"][0][:2] == ["2026-11-14", 20]
+    assert acc["daily"][0][2] == 0.21  # Kalshi .25 minus model .04: above 0, the model better
 
 
 def test_shrink_survives_zero_variance():
