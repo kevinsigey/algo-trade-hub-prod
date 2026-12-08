@@ -24,8 +24,8 @@ TABLE = "news_energy_articles"
 VIEW = "news_features_15m"
 RETENTION = timedelta(days=60)
 BACKFILL_FILES = 8  # 2 hours: a missed or late pass catches up
-LASTUPDATE = "http://data.gdeltproject.org/gdeltv2/lastupdate.txt"
-GKG_URL = "http://data.gdeltproject.org/gdeltv2/{}.gkg.csv.zip"
+LASTUPDATE = "https://data.gdeltproject.org/gdeltv2/lastupdate.txt"
+GKG_URL = "https://data.gdeltproject.org/gdeltv2/{}.gkg.csv.zip"
 
 THEMES = re.compile(r"ECON_OILPRICE|ENV_OIL|ENV_NATURALGAS|ECON_GASOLINEPRICE|FUEL_PRICES|ENV_FOSSILFUELS|"
                     r"ECON_ENERGY_PRICES|ENV_COAL|TAX_FNCACT_OPEC|ECON_OPEC")
@@ -85,8 +85,15 @@ def parse_line(line: str, seen_at: str) -> dict | None:
             "direction": direction(title) if strict else None}
 
 
+MAX_ZIP = 50 << 20      # GKG zips run ~6 MB
+MAX_UNZIPPED = 400 << 20  # and unzip to ~20 MB: anything far past that is refused, not inflated
+
+
 def _get(url: str) -> bytes:
-    return urllib.request.urlopen(url, timeout=90).read()
+    raw = urllib.request.urlopen(url, timeout=90).read(MAX_ZIP + 1)
+    if len(raw) > MAX_ZIP:
+        raise ValueError("download over size cap")
+    return raw
 
 
 def latest_stamp(get=_get) -> datetime:
@@ -97,7 +104,10 @@ def latest_stamp(get=_get) -> datetime:
 def file_rows(stamp: datetime, seen_at: str, get=_get) -> list[dict]:
     raw = get(GKG_URL.format(stamp.strftime("%Y%m%d%H%M%S")))
     z = zipfile.ZipFile(io.BytesIO(raw))
-    with z.open(z.namelist()[0]) as fh:
+    member = z.infolist()[0]
+    if member.file_size > MAX_UNZIPPED:
+        raise ValueError("unzipped size over cap")
+    with z.open(member) as fh:
         rows = {}
         for line in io.TextIOWrapper(fh, encoding="utf-8", errors="replace"):
             r = parse_line(line.rstrip("\n"), seen_at)
