@@ -248,6 +248,57 @@ const nice = (v: string) => v.replace(/_/g, " ");
 
 type Order = KalshiLivePilot["orders"][number];
 
+/** Why an order did not fill, in words: the exchange's error code for a
+ * refused order (insufficient balance), else the lane's skip reason. */
+export function missReason(o: Order): string {
+  const code = /"code":"([a-z_]+)"/.exec(o.last_error ?? "")?.[1];
+  if (o.status === "failed") return `refused: ${nice(code ?? o.skip_reason ?? "error")}`;
+  return nice(o.skip_reason ?? o.status);
+}
+
+/** Every order that did not fill, counted by reason, biggest first. */
+export function missCounts(orders: Order[]): { reason: string; n: number }[] {
+  const by = new Map<string, number>();
+  for (const o of orders) by.set(missReason(o), (by.get(missReason(o)) ?? 0) + 1);
+  return [...by].map(([reason, n]) => ({ reason, n })).sort((a, b) => b.n - a.n);
+}
+
+function MissesView({ misses }: { misses: Order[] }) {
+  const counts = missCounts(misses);
+  return (
+    <div className="space-y-3">
+      <ul className="grid gap-x-6 gap-y-1 text-xs tabular-nums sm:grid-cols-2">
+        {counts.map((c) => (
+          <li key={c.reason} className="flex justify-between gap-2 border-b border-slate-800/70 py-1">
+            <span className="text-slate-200">{c.reason}</span>
+            <span className="text-slate-400">{c.n} · {Math.round((100 * c.n) / misses.length)}%</span>
+          </li>
+        ))}
+      </ul>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[44rem] text-xs tabular-nums">
+          <thead><tr className="text-left text-slate-500">
+            {["Time", "Market", "Side", "Reason"].map((h) => <th key={h} scope="col" className="pb-1 pr-2 font-medium">{h}</th>)}
+            {["Decided at", "Live ask"].map((h) => <th key={h} scope="col" className="pb-1 pr-2 text-right font-medium">{h}</th>)}
+          </tr></thead>
+          <tbody>
+            {misses.map((o, i) => (
+              <tr key={String(o.id ?? `${o.ticker}-${i}`)} className="border-t border-slate-800/70" title={o.last_error ?? undefined}>
+                <td className="py-1 pr-2 text-slate-400">{et(o.created_at)}</td>
+                <td className="py-1 pr-2 font-semibold text-white">{o.ticker}</td>
+                <td className="py-1 pr-2 text-slate-200">{o.side.toUpperCase()}</td>
+                <td className="py-1 pr-2 text-slate-200">{missReason(o)}</td>
+                <td className="py-1 pr-2 text-right text-slate-200">{cents(o.frozen_quote)}</td>
+                <td className="py-1 pr-2 text-right text-slate-200">{cents(o.live_ask)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 /** "KXBRENT15M-26NOV250130-30" + side + fill -> "Brent 15m · 01:30 · YES 30¢". */
 export function marketName(o: Order): string {
   const m = /^KX([A-Z]+)(\d+[MH])?$/.exec(o.series ?? "");
@@ -310,12 +361,13 @@ export function KalshiMain({ k, open: open_ }: { k: KalshiRead; open?: "performa
   const gate = p.gates;
   const curve = pnlCurve(orders);
   const fills = orders.filter((o) => o.contracts_filled > 0);
+  const misses = orders.filter((o) => o.contracts_filled <= 0 && o.status !== "pending");
   const won = fills.filter((o) => o.pnl != null && o.pnl > 0).length;
   const lost = fills.filter((o) => o.pnl != null && o.pnl <= 0).length;
   const open = fills.filter((o) => o.pnl == null).length;
   const settledPnl = curve.length ? curve[curve.length - 1].cum : null;
   return (
-    <div className="grid flex-1 gap-2 lg:grid-cols-2">
+    <div className="grid flex-1 gap-2 lg:grid-cols-3">
       <DashCard title="Performance" value={signed(p.pnl_since_start)} valueClass={tone(p.pnl_since_start)}
                 sub="P&L since start" meta={<span className={REAL_MONEY_BADGE}>REAL MONEY</span>}
                 hint="The live pilot's scoreboard: P&L, fills and the two gates it must clear"
@@ -361,6 +413,15 @@ export function KalshiMain({ k, open: open_ }: { k: KalshiRead; open?: "performa
           </p>
         )}
         {fills.length > PEEK && <p className="mt-1 text-xs text-slate-400">Show all {fills.length}</p>}
+      </DashCard>
+      <DashCard title="Didn't fill" value={misses.length}
+                sub={orders.length ? `${pct(misses.length / orders.length)} of ${orders.length} orders` : "—"}
+                hint="Orders that were skipped, missed or refused, counted by reason. Open for every one."
+                detailTitle={`Didn't fill · ${misses.length}`}
+                detail={misses.length ? <MissesView misses={misses} /> : undefined}>
+        <PeekRows empty="Every order filled." rows={missCounts(misses).slice(0, PEEK).map((c) => ({
+          key: c.reason, label: c.reason, value: c.n, valueClass: "text-slate-300",
+        }))} />
       </DashCard>
     </div>
   );
