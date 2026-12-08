@@ -28,6 +28,7 @@ minute keeps --interval.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from datetime import UTC, datetime
@@ -36,7 +37,7 @@ from tradehub.core.env import load_local_env
 from tradehub.core.kalshi_live_portfolio import KalshiLivePortfolio
 from tradehub.core.supabase_client import get_client
 from tradehub.fifteen_candidates import LIVE_MINUTE
-from tradehub.kalshi_live_lane import run_once
+from tradehub.kalshi_live_lane import FAST_FILE, run_once
 
 
 def _arg_value(flag: str) -> float | None:
@@ -49,6 +50,14 @@ def _arg_value(flag: str) -> float | None:
 
 
 FAST_S = 1.0
+POLL_S = 0.25
+
+
+def _mtime() -> float | None:
+    try:
+        return os.stat(FAST_FILE).st_mtime
+    except OSError:
+        return None
 
 
 def sleep_for(interval: float, now: datetime) -> float:
@@ -70,6 +79,7 @@ def main() -> int:
     interval = _arg_value("--interval") or 8.0
     started = time.monotonic()
     while True:
+        seen = _mtime()
         try:
             summary = run_once(supa, portfolio, datetime.now(UTC))
         except Exception as exc:  # noqa: BLE001 -- one bad pass must not kill the loop
@@ -80,7 +90,12 @@ def main() -> int:
         wait = sleep_for(interval, datetime.now(UTC))
         if loop_s <= 0 or time.monotonic() - started + wait >= loop_s:
             return 0
-        time.sleep(wait)
+        # Fast decisions (2026-12-08): wake as soon as the recorder publishes one.
+        left = wait
+        while left > 1e-9 and _mtime() == seen:
+            step = min(POLL_S, left)
+            time.sleep(step)
+            left -= step
 
 
 if __name__ == "__main__":

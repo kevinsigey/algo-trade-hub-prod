@@ -106,6 +106,8 @@ def _seams(monkeypatch):
     handed in per test through the fake DB."""
     monkeypatch.setattr(lane, "raw_open_decisions",
                         lambda supa, now, **kw: list(supa.db.get("_open", [])))
+    monkeypatch.setattr(lane, "fast_open_decisions",
+                        lambda supa, now, **kw: list(supa.db.get("_open", [])))
     monkeypatch.setattr(journal_store, "fetch_settlements",
                         lambda supa, targets: dict(supa.db.get("_settled", {})))
     monkeypatch.setattr(kalshi_demo, "_tracked_decisions", lambda supa: {})
@@ -1080,6 +1082,7 @@ def test_provisional_row_combines_fills_split_across_endpoints(db):
 
 
 _REAL_RAW_OPEN = lane.raw_open_decisions  # the autouse seam patches it per test
+_REAL_FAST_OPEN = lane.fast_open_decisions
 
 
 def test_paused_series_get_no_new_live_decisions(monkeypatch):
@@ -1376,3 +1379,38 @@ def test_confirm_shadow_keeps_the_raw_rules_decisions(monkeypatch):
     assert _REAL_RAW_OPEN(None, now) == []                       # side50 refuses
     (d,) = _REAL_RAW_OPEN(None, now, side50=False)               # raw rule buys
     assert d["side"] == "yes"
+
+
+def test_fast_decisions_are_the_recorders_fresh_side50_buys(tmp_path):
+    import json
+    path = tmp_path / "side50_live.json"
+    ns = lambda s: int((NOW.timestamp() - s) * 1e9)
+    row = lambda tk, series, age: {"ticker": tk, "series": series, "side": "no", "p": 0.31,
+                                   "cost": 0.6, "decided_ns": ns(age),
+                                   "close_time": "2026-11-23T17:15:00+00:00"}
+    path.write_text(json.dumps({"decisions": [row("KXWTI15M-A", WTI, 3), row("KXBRENT15M-B", BRENT, 16),
+                                              row("KXNATGAS15M-C", GAS, 1)]}))
+    got = _REAL_FAST_OPEN(None, NOW, path=str(path))
+    assert [(d["ticker"], d["target"], d["side"], d["cost"], d["model_prob"]) for d in got] == [
+        ("KXWTI15M-A", "kalshi:KXWTI15M-A", "no", 0.6, 0.31)]          # stale and paused dropped
+    path.write_text("{not json")
+    assert _REAL_FAST_OPEN(None, NOW, path=str(path)) == []
+    assert _REAL_FAST_OPEN(None, NOW, path=str(tmp_path / "missing")) == []
+
+
+def test_recorder_publishes_open_decisions_atomically(tmp_path):
+    import json
+    import time as _time
+    from types import SimpleNamespace
+
+    from tradehub.scripts import tick_recorder
+    sh = object.__new__(tick_recorder.Shadow)
+    sh._published, sh.live_path = set(), str(tmp_path / "side50_live.json")
+    future = datetime.fromtimestamp(_time.time() + 600, timezone.utc).strftime("%y%b%d%H%M").upper()
+    tk = f"KXWTI15M-{future}-00"
+    sh.live = SimpleNamespace(study=SimpleNamespace(decided={
+        tk: {"series": WTI, "side": "yes", "p": 0.7, "cost": 0.55, "decided_ns": 1},
+        "KXWTI15M-20JAN010000-00": {"series": WTI, "side": "yes", "p": 0.7, "cost": 0.5, "decided_ns": 1}}))
+    sh.publish()
+    rows = json.loads((tmp_path / "side50_live.json").read_text())["decisions"]
+    assert [r["ticker"] for r in rows] == [tk]                     # closed window left out

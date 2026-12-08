@@ -381,6 +381,37 @@ def _alert(supa, *, target: str, event: str, title: str, body: str,
 PAUSED_SERIES = frozenset({"KXNATGAS15M"})
 
 
+# Kevin, 2026-12-08: the lane trades the side50 rule decided on live prices (the tick
+# recorder's stage 2 decisions, the same rule and model) instead of the minute-5 freeze.
+# A decision older than FAST_FRESHNESS is not sent; the send-time edge check is unchanged.
+FAST_FILE = os.path.join(os.environ.get("TICK_DIR", "/cache/ticks"), "side50_live.json")
+FAST_FRESHNESS = timedelta(seconds=15)
+
+
+def fast_open_decisions(supa, now: datetime, path: str | None = None) -> list[dict]:
+    """The recorder's open live-price side50 decisions, fresh ones only. An
+    unreadable file is no decisions: nothing is ever sent on a guess."""
+    import json
+    try:
+        with open(path or FAST_FILE) as fh:
+            rows = json.load(fh).get("decisions") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    out = []
+    for d in rows:
+        try:
+            decided = datetime.fromtimestamp(int(d["decided_ns"]) / 1e9, timezone.utc)
+            if not timedelta(0) <= now - decided <= FAST_FRESHNESS:
+                continue
+            out.append({"series": d["series"], "target": f"kalshi:{d['ticker']}",
+                        "ticker": d["ticker"], "side": d["side"], "cost": float(d["cost"]),
+                        "model_prob": round(float(d["p"]), 5),
+                        "frozen_at": _iso(decided), "close_time": d["close_time"]})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return [d for d in out if d["series"] not in PAUSED_SERIES]
+
+
 def raw_open_decisions(supa, now: datetime, *, side50: bool = True) -> list[dict]:
     """The RAW rule's buys for windows still open, from the same
     first-frozen reads the paper record uses: rule.pick (the gross
@@ -1176,7 +1207,7 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
             agg["contracts"] += n
             agg["cost"] += n * worst_payable(r)
 
-    decisions = [d for d in raw_open_decisions(supa, now)
+    decisions = [d for d in fast_open_decisions(supa, now)
                  if _dt(d["close_time"]) > now + CANCEL_BUFFER
                  and now - _dt(d["frozen_at"]) <= FRESHNESS
                  and (d["series"], d["target"]) not in by_key]
