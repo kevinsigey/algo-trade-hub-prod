@@ -54,7 +54,8 @@ FAST_S = 1.0
 def sleep_for(interval: float, now: datetime) -> float:
     """FAST_S in a window's freeze minute (LIVE_MINUTE) and the minute
     after, when frozen decisions land; the normal interval otherwise."""
-    return FAST_S if now.minute % 15 in (LIVE_MINUTE, LIVE_MINUTE + 1) else interval
+    fast = now.minute % 15 in (LIVE_MINUTE, LIVE_MINUTE + 1)
+    return min(FAST_S, interval) if fast else interval  # fast never slows a shorter interval
 
 
 def main() -> int:
