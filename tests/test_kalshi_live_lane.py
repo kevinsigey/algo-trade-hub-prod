@@ -862,10 +862,18 @@ class OneStateWriteDB(DB):
         return q
 
 
+def _no_balance_portfolio():
+    """Gates run after the sends since Dec 8: no balance read means the
+    gate's write is the pass's only state write."""
+    p = FakeLivePortfolio()
+    p.get_balance = lambda: None
+    return p
+
+
 def test_gate1_lands_in_one_write():
     db = OneStateWriteDB()
     _seed_filled(db, 50, 0.43)
-    lane.run_once(db, FakeLivePortfolio(), NOW)
+    lane.run_once(db, _no_balance_portfolio(), NOW)
     state = {r["key"]: r["value"] for r in db.db[lane.STATE_TABLE]}
     assert state["gate1"]["result"] == "pass"
 
@@ -874,7 +882,7 @@ def test_edge_gate_pass_and_unlock_land_in_one_write():
     db = OneStateWriteDB()
     db.db[lane.STATE_TABLE] = [{"key": "gate1", "value": {"result": "pass"}}]
     _seed_settled(db, 150, 0.05)
-    lane.run_once(db, FakeLivePortfolio(), NOW)
+    lane.run_once(db, _no_balance_portfolio(), NOW)
     state = {r["key"]: r["value"] for r in db.db[lane.STATE_TABLE]}
     assert state["gate2"]["result"] == "pass"
     assert state["stage3"]["unlocked"] is True
@@ -1452,3 +1460,22 @@ def test_run_once_stores_cash_plus_positions(db):
     state = {r["key"]: r["value"] for r in db.db[lane.STATE_TABLE]}
     assert state["value_history"]["points"][-1]["usd"] == 13.82
     assert state["balance"]["positions_usd"] == 0.16
+
+
+def test_orders_go_out_before_reconcile(db, monkeypatch):
+    """Dec 8: a fresh decision waited ~6 s behind settling the last
+    window's rows. The send now comes first; reconcile runs after it."""
+    calls = []
+    monkeypatch.setattr(lane, "_place", lambda *a, **k: calls.append("place") or a[5])
+    monkeypatch.setattr(lane, "_reconcile", lambda *a, **k: calls.append("reconcile"))
+    lane.run_once(db, FakeLivePortfolio(), NOW)
+    assert calls == ["place", "reconcile"]
+
+
+def test_reconcile_runs_even_when_placement_stops_early(db, monkeypatch):
+    calls = []
+    monkeypatch.setattr(lane, "_reconcile", lambda *a, **k: calls.append("reconcile"))
+    p = FakeLivePortfolio()
+    p.get_balance = lambda: None  # placement returns at the balance read
+    summary = lane.run_once(db, p, NOW)
+    assert summary.get("balance_unavailable") and calls == ["reconcile"]

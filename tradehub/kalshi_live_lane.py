@@ -1128,10 +1128,30 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
                evidence={"error": str(exc)[:300]})
         return summary
     rows = _select_all(supa, ORDERS)
+    try:
+        prod_keys = {(r["series"], r["target"], r.get("gate_version"))
+                     for r in _select(supa, PROD_FILLS, {},
+                                      order="created_at", desc=True,
+                                      limit=1000)}
+    except Exception as exc:  # noqa: BLE001
+        summary["errors"].append(f"prod keys: {exc}")
+        prod_keys = None
+    # Orders first (2026-12-08, Kevin): settling a just-closed window's rows
+    # takes seconds of exchange calls, and a fresh decision waited behind it
+    # (6.4 s on the 16:35 ET pair). A settle landing this pass is seen next pass.
+    try:
+        return _place(supa, portfolio, now, state, rows, summary, prod_keys, t0)
+    finally:
+        _settle(supa, portfolio, state, rows, now, summary, prod_keys)
+
+
+def _settle(supa, portfolio, state, rows, now, summary, prod_keys) -> None:
+    """The pass's bookkeeping, run after the sends: reconcile live rows,
+    evaluate the gates on them (a halt takes hold from the next pass),
+    settle the production-book observers, observe the confirm shadow."""
     _reconcile(supa, portfolio, rows, now, summary)
     _evaluate_gates(supa, state, [r for r in rows if r.get("lane") == LANE],
                     now, summary)
-
     # The production-book settle is shared with the demo lane's
     # observer rows; fail-soft, observation never breaks the pass.
     try:
@@ -1147,17 +1167,12 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
         kalshi_demo._settle_prod_fills(supa, tracked, now, summary)
     except Exception as exc:  # noqa: BLE001
         summary["errors"].append(f"prod settle: {exc}")
-    try:
-        prod_keys = {(r["series"], r["target"], r.get("gate_version"))
-                     for r in _select(supa, PROD_FILLS, {},
-                                      order="created_at", desc=True,
-                                      limit=1000)}
-    except Exception as exc:  # noqa: BLE001
-        summary["errors"].append(f"prod keys: {exc}")
-        prod_keys = None
-
     observe_confirm_shadow(supa, now, prod_keys, summary)
 
+
+def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[str, Any]:
+    """The pass's sends: halt, balance, floor and daily-stop checks, then
+    fresh fast decisions at the pilot's sizing."""
     halt = state.get("halt") or {}
     if halt.get("halted"):
         summary["halted"] = halt.get("reason")
