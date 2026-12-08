@@ -193,11 +193,18 @@ def side_prob(model_prob: Any, side: str) -> float | None:
     return p if side == "yes" else 1.0 - p
 
 
+def send_edge(p_side: float, price: float) -> float:
+    """The edge a send actually gets: the model's chance for the side,
+    minus the price, minus Kalshi's fee as charged (rounded up to the
+    cent on one contract). The side's own ask, never the other side's bid."""
+    return p_side - price - taker_fee_usd(1, price)
+
+
 def max_price(p_side: float) -> float:
     """The highest whole-cent price that still leaves an edge above
     SEND_MIN_EDGE after the taker fee (0.0 when none does)."""
     c = math.floor(p_side * 100 + 1e-9) / 100
-    while c > 0 and p_side - c - rule.fee(c) <= SEND_MIN_EDGE + 1e-9:
+    while c > 0 and send_edge(p_side, c) <= SEND_MIN_EDGE + 1e-9:
         c = round(c - 0.01, 2)
     return max(c, 0.0)
 
@@ -456,8 +463,8 @@ def _recross_quote(portfolio, d: dict) -> tuple[float, float] | None:
                             d.get("model_prob"))
     if cross is None:
         return None
-    price, edge = cross
-    if edge <= SEND_MIN_EDGE + 1e-9:
+    price, _ = cross
+    if send_edge(side_prob(d["model_prob"], d["side"]), price) <= SEND_MIN_EDGE + 1e-9:
         return None
     if _utcnow() >= _dt(d["close_time"]) - CANCEL_BUFFER:
         return None
@@ -1187,8 +1194,8 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
                  "edge_unmeasured" if d.get("model_prob") is None
                  else "live_ask_unavailable")
             continue
-        price, edge = cross
-        if edge <= SEND_MIN_EDGE + 1e-9:
+        price, _ = cross
+        if send_edge(side_prob(d["model_prob"], d["side"]), price) <= SEND_MIN_EDGE + 1e-9:
             skip("skipped_no_depth", "edge_below_bar_at_live_ask", price)
             continue
 

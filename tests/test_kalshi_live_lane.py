@@ -207,15 +207,17 @@ def test_places_one_contract_under_45(db):
 
 def test_limit_price_helper():
     # 2026-12-07: the ceiling is the price where the edge after the fee hits zero.
-    assert lane.max_price(0.55) == 0.53  # .55 - .53 - fee(.53) > 0; at .54 it is not
+    # Kalshi's fee as charged (rounded up to the cent): at .53 it is 2c, leaving no edge.
+    assert lane.max_price(0.55) == 0.52
     assert lane.limit_price(0.40, 0.55) == 0.41
-    assert lane.limit_price(0.53, 0.55) == 0.53  # ask + 1c would cross the zero-edge price
+    assert lane.limit_price(0.52, 0.55) == 0.52  # ask + 1c would cross the zero-edge price
+    assert lane.send_edge(0.55, 0.53) <= 1e-9 < lane.send_edge(0.55, 0.52)
 
 
 def test_limit_never_rounds_above_the_reserve():
     """The limit never sits above what a claim reserves (worst_payable)."""
     row = {"model_prob": 0.55, "side": "yes", "frozen_quote": 0.40}
-    assert lane.limit_price(0.60, 0.55) == lane.worst_payable(row) == 0.53
+    assert lane.limit_price(0.60, 0.55) == lane.worst_payable(row) == 0.52
     no_row = {"model_prob": 0.30, "side": "no", "frozen_quote": 0.40}
     assert lane.limit_price(0.90, 0.70) == lane.worst_payable(no_row) == lane.max_price(0.70)
 
@@ -416,11 +418,11 @@ def test_floor_halt_persists(db):
 
 def test_moved_price_still_buys_while_the_edge_is_positive(db):
     portfolio = FakeLivePortfolio()
-    portfolio.live_ask_cents = 52.0  # frozen 40c, live 52c: edge .55-.52-fee > 0
+    portfolio.live_ask_cents = 51.0  # frozen 40c, live 51c: edge .55-.51-2c > 0
     seed_open(db, [decision()])
     summary = lane.run_once(db, portfolio, NOW)
     assert summary["placed"] == 1
-    assert portfolio.placed[0]["limit_price_cents"] == 53
+    assert portfolio.placed[0]["limit_price_cents"] == 52
 
 
 def test_edge_below_bar_at_live_ask_skip(db):
