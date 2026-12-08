@@ -38,7 +38,25 @@ def test_weather_needs_five_headlines_seen_by_the_freeze():
 
 
 def test_registered_and_off_the_demo_lane():
-    assert [s.version for s in fc.RAW_SHADOWS][-2:] == ["side50-offhours-v1", "side50-news-weather-v1"]
+    assert [s.version for s in fc.RAW_SHADOWS][2:] == ["side50-offhours-v1", "side50-news-weather-v1",
+                                                        "side50-calm-only-v1", "side50-loud-only-v1"]
     assert PREREG == datetime(2026, 12, 9, tzinfo=UTC)
-    for s in (fc.OFF_HOURS, fc.NEWS_WEATHER):
+    for s in (fc.OFF_HOURS, fc.NEWS_WEATHER, fc.NEWS_CALM, fc.NEWS_LOUD):
         assert s.version not in fc.CANDIDATES
+
+
+def test_calm_and_loud_split_on_prior_hour_counts_seen_by_the_freeze():
+    row = [_fc("w", "2026-12-09T15:05:00+00:00", 0.70, 0.50, 0.48)]       # opens 15:00 UTC
+
+    def news(n, conflict=0, seen="2026-12-09T14:10:00+00:00"):
+        return ([{"t": "2026-12-09T14:00:00+00:00", "seen_at": seen, "topics": ["conflict"]}] * conflict
+                + [{"t": "2026-12-09T14:00:00+00:00", "seen_at": seen, "topics": []}] * (n - conflict))
+
+    def both(ns):
+        return tuple(fc.raw_decisions(s, row, {}, fc.WTI, PREREG, news=ns)[0]["reason"]
+                     for s in (fc.NEWS_CALM, fc.NEWS_LOUD))
+    assert both(news(44, 14)) == (None, "calm")
+    assert both(news(45)) == ("loud", None)
+    assert both(news(20, 15)) == ("loud", None)
+    assert both(news(45, seen="2026-12-09T15:06:00+00:00")) == (None, "calm")   # stored after the freeze
+    assert both(None) == ("no_news", "no_news")

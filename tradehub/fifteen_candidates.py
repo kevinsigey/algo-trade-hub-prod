@@ -501,11 +501,60 @@ def weather_skip_reason(d: dict) -> str | None:
     return None if n >= WEATHER_MIN_HEADLINES else "weather_light"
 
 
+# news spec N4 (docs/superpowers/specs/2026-12-08-side50-news-loud-calm-prereg.md): the study's
+# top quarter of prior hours over Nov 19-Dec 6 windows, either count makes the hour loud.
+LOUD_MIN_HEADLINES = 45
+LOUD_MIN_CONFLICT = 15
+
+
+def prior_hour_counts(news: list[dict] | None, opened: datetime, frozen_at: str) -> tuple[int, int] | None:
+    """(strict energy headlines, conflict ones) in buckets open-75m..open-15m stored by the freeze."""
+    if news is None:
+        return None
+    lo, hi = opened - timedelta(minutes=75), opened - timedelta(minutes=15)
+    froze = datetime.fromisoformat(str(frozen_at).replace("Z", "+00:00"))
+    n = c = 0
+    for a in news:
+        t = datetime.fromisoformat(str(a["t"]).replace("Z", "+00:00"))
+        seen = datetime.fromisoformat(str(a["seen_at"]).replace("Z", "+00:00"))
+        if lo <= t <= hi and seen <= froze:
+            n += 1
+            c += "conflict" in (a.get("topics") or [])
+    return n, c
+
+
+def _loud(d: dict) -> bool | None:
+    counts = d.get("prior_hour")
+    if counts is None:
+        return None
+    return counts[0] >= LOUD_MIN_HEADLINES or counts[1] >= LOUD_MIN_CONFLICT
+
+
+def calm_skip_reason(d: dict) -> str | None:
+    """Keep side50 buys after a calm prior hour (not loud)."""
+    if (why := side50_skip_reason(d)):
+        return why
+    loud = _loud(d)
+    return "no_news" if loud is None else ("loud" if loud else None)
+
+
+def loud_skip_reason(d: dict) -> str | None:
+    """Keep side50 buys after a loud prior hour: the mirror of calm-only."""
+    if (why := side50_skip_reason(d)):
+        return why
+    loud = _loud(d)
+    return "no_news" if loud is None else (None if loud else "calm")
+
+
 OFF_HOURS = RawShadow("side50-offhours-v1", "Side50 off-hours v1 (vs raw rule)",
                       SIDE50_PREREG_AT, offhours_skip_reason)
 NEWS_WEATHER = RawShadow("side50-news-weather-v1", "Side50 after weather news v1 (vs raw rule)",
                          SIDE50_PREREG_AT, weather_skip_reason)
-RAW_SHADOWS = (TREND, BIG_GAP, OFF_HOURS, NEWS_WEATHER)
+NEWS_CALM = RawShadow("side50-calm-only-v1", "Side50 after a calm news hour v1 (vs raw rule)",
+                      SIDE50_PREREG_AT, calm_skip_reason)
+NEWS_LOUD = RawShadow("side50-loud-only-v1", "Side50 after a loud news hour v1 (vs raw rule)",
+                      SIDE50_PREREG_AT, loud_skip_reason)
+RAW_SHADOWS = (TREND, BIG_GAP, OFF_HOURS, NEWS_WEATHER, NEWS_CALM, NEWS_LOUD)
 TREND_VERSION, TREND_PREREG_AT = TREND.version, TREND.prereg_at
 TREND_SERIES = RAW_SERIES
 
@@ -571,6 +620,7 @@ def raw_decisions(shadow: RawShadow, rows: list[dict], settled: dict[str, int], 
              "side": side, "cost": cost, "p": p,
              "yes_ask": pay.get("yes_ask"), "yes_bid": pay.get("yes_bid"),
              "weather_prior_hour": weather_prior_hour(news, opened, r["frozen_at"]),
+             "prior_hour": prior_hour_counts(news, opened, r["frozen_at"]),
              "p_now": p_now, "p_prev": p_prev,
              "outcome": outcome,
              "pnl": None if outcome is None
@@ -619,8 +669,9 @@ def raw_read(shadow: RawShadow, supa) -> dict[str, list[dict]]:
     if shadow.prereg_at is None:
         return {s: [] for s in RAW_SERIES}
     since = (shadow.prereg_at - timedelta(minutes=WINDOW_MINUTES)).isoformat()
-    news = _weather_news(supa, shadow.prereg_at - timedelta(hours=2)) \
-        if shadow is NEWS_WEATHER else None
+    news = (_weather_news(supa, shadow.prereg_at - timedelta(hours=2)) if shadow is NEWS_WEATHER
+            else _strict_news(supa, shadow.prereg_at - timedelta(hours=2))
+            if shadow in (NEWS_CALM, NEWS_LOUD) else None)
     out = {}
     for series, (name, version) in RAW_SERIES.items():
         rows = store.select_all(
@@ -641,6 +692,18 @@ def _weather_news(supa, since: datetime) -> list[dict] | None:
             supa, "news_energy_articles",
             lambda q: q.eq("strict", True).contains("topics", ["weather"]).gte("t", since.isoformat()),
             ("id",), columns="t,seen_at")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _strict_news(supa, since: datetime) -> list[dict] | None:
+    """Strict energy headlines since `since` (t, seen_at, topics); None on a failed read."""
+    from tradehub.journal import store
+    try:
+        return store.select_all(
+            supa, "news_energy_articles",
+            lambda q: q.eq("strict", True).gte("t", since.isoformat()),
+            ("id",), columns="t,seen_at,topics")
     except Exception:  # noqa: BLE001
         return None
 
