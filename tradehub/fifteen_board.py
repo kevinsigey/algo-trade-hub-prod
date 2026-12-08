@@ -188,7 +188,14 @@ def window_accuracy(rows: list[dict], minute: int = ACCURACY_MINUTE) -> dict[str
     lo, hi = edge_stats.band(n, diff, v)
     model = sum(m for _d, m, _k in items) / n
     market = sum(k for _d, _m, k in items) / n
+    days: dict[str, list] = {}
+    for day, m, k in items:
+        d = days.setdefault(day, [day, 0, 0.0])
+        d[1] += 1
+        d[2] += k - m
     return {"minute": minute, "windows": n, "model_brier": round(model, 4),
+            # [ET day, windows, Kalshi Brier minus model Brier, mean]: above 0 = the model was more accurate
+            "daily": [[d[0], d[1], round(d[2] / d[1], 4)] for _k, d in sorted(days.items())],
             "market_brier": round(market, 4), "diff_lo": round(lo, 4), "diff_hi": round(hi, 4),
             "skill_pct": round((1 - model / market) * 100, 1) if market else None,
             "read": ("model better" if hi < 0 else "Kalshi better" if lo > 0 else "no clear difference")}
@@ -197,7 +204,7 @@ def window_accuracy(rows: list[dict], minute: int = ACCURACY_MINUTE) -> dict[str
 POOLED = ("KXWTI15M", "KXBRENT15M")
 
 
-def pooled_oil(pool: dict[str, dict[str, tuple]]) -> dict[str, Any]:
+def pooled_oil(pool: dict[str, dict[str, tuple]], offsets: list[dict] | None = None) -> dict[str, Any]:
     """One card scoring each model on WTI and Brent together: the same
     rule on both oil markets, so twice the trades. Same-day trades share
     one cluster across the two markets (they move together), so the
@@ -216,7 +223,8 @@ def pooled_oil(pool: dict[str, dict[str, tuple]]) -> dict[str, Any]:
             row["paired_low95"] = None
             row["progress"]["legs"]["paired"] = row["progress"]["legs"]["low95"]
         models.append(row)
-    return {"series": "OIL", "commodity": "Oil (WTI + Brent)", "pooled": True, "models": models}
+    return {"series": "OIL", "commodity": "Oil (WTI + Brent)", "pooled": True, "models": models,
+            **({"accuracy": window_accuracy(offsets)} if offsets is not None else {})}
 
 
 def attach_edges(cards: list[dict]) -> None:
@@ -521,7 +529,7 @@ def board(supa) -> dict[str, Any]:
         scored = verdicts(supa, "fifteen")
     except Exception:  # noqa: BLE001 -- no verdicts reads as "recording"
         scored = {}
-    cards.append(pooled_oil(pool))
+    cards.append(pooled_oil(pool, [r for r in offsets if r["series"] in POOLED]))
     attach_edges(cards)
     return {"commodities": sort_board(cards), "account_start": ACCOUNT_START,
             "verdicts": scored,

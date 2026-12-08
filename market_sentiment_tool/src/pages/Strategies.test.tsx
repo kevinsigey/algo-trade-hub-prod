@@ -502,3 +502,14 @@ describe("RuleRecord", () => {
     expect(screen.getByRole("img", { name: /Result by day, 2 days/ })).toBeInTheDocument();
   });
 });
+
+describe("ModelVsKalshi", () => {
+  it("counts the days the model beat Kalshi and reads the last three", async () => {
+    const { ModelVsKalshi } = await import("@/pages/strategies/Scoreboard");
+    render(<ModelVsKalshi acc={{ minute: 5, windows: 300, model_brier: 0.19, market_brier: 0.19, diff_lo: -0.01, diff_hi: 0.01,
+      skill_pct: 0, read: "no clear difference",
+      daily: [["2026-12-01", 100, -0.009], ["2026-12-02", 100, -0.004], ["2026-12-03", 100, 0.008], ["2026-12-04", 100, 0.002]] }} />);
+    expect(screen.getByText("model better on 2 of 4 days")).toBeInTheDocument();
+    expect(screen.getByText("model better")).toBeInTheDocument();
+  });
+});
