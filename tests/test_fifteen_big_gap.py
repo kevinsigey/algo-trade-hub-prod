@@ -37,7 +37,7 @@ def test_decisions_use_the_frozen_cost():
 
 
 def test_registered_beside_trend_and_off_the_demo_lane():
-    assert [s.version for s in fc.RAW_SHADOWS] == ["oil-trend-agree-v1", "oil-big-gap-v1"]
+    assert [s.version for s in fc.RAW_SHADOWS][:2] == ["oil-trend-agree-v1", "oil-big-gap-v1"]
     assert fc.BIG_GAP.prereg_at == datetime(2026, 11, 24, 21, 0, tzinfo=UTC)
     assert fc.TREND.prereg_at == datetime(2026, 11, 24, 18, 0, tzinfo=UTC)
     assert fc.BIG_GAP.version not in fc.CANDIDATES

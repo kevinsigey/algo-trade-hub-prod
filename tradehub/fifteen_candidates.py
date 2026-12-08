@@ -462,7 +462,50 @@ TREND = RawShadow("oil-trend-agree-v1", "Trend-agree v1 (vs raw rule)",
 BIG_GAP = RawShadow("oil-big-gap-v1", "Big-gap v1 (vs raw rule)",
                     datetime(2026, 11, 24, 21, 0, tzinfo=UTC),
                     lambda d: gap_skip_reason(d["side"], d["p"], d["cost"]))
-RAW_SHADOWS = (TREND, BIG_GAP)
+
+
+# -- side50 sub-shadows (docs/superpowers/specs/2026-12-08-side50-news-offhours-prereg.md) --
+# Both start from the live lane's side50 pick (pick_net, side prob >= 0.50) at the frozen
+# quotes and keep a subset. Fixed before merge, from the windows opening at PREREG on.
+SIDE50_PREREG_AT = datetime(2026, 12, 9, 0, 0, tzinfo=UTC)
+WEATHER_MIN_HEADLINES = 5   # the study's top quarter (75th pct = 5, Nov 19-Dec 6 windows)
+ON_HOURS = (8, 17)          # ET weekday hours [8:00, 17:00) count as on-hours
+
+
+def side50_skip_reason(d: dict) -> str | None:
+    """None when the live lane's side50 rule buys this window on the same side."""
+    from tradehub import oil_fifteen_rule as rule
+    choice = rule.pick_net(d["p"], yes_ask=d.get("yes_ask"), yes_bid=d.get("yes_bid"))
+    if choice is None or choice[0] != d["side"]:
+        return "not_side50"
+    return None if (d["p"] if d["side"] == "yes" else 1 - d["p"]) >= 0.50 else "not_side50"
+
+
+def offhours_skip_reason(d: dict) -> str | None:
+    """Keep side50 buys whose window opens outside weekday 08:00-17:00 ET."""
+    if (why := side50_skip_reason(d)):
+        return why
+    et = datetime.fromisoformat(d["window_open"]).astimezone(_ET)
+    on = et.weekday() < 5 and ON_HOURS[0] <= et.hour < ON_HOURS[1]
+    return "on_hours" if on else None
+
+
+def weather_skip_reason(d: dict) -> str | None:
+    """Keep side50 buys after a prior hour with 5+ weather/natgas energy headlines
+    (GKG buckets open-75m..open-15m, only rows stored by the freeze)."""
+    if (why := side50_skip_reason(d)):
+        return why
+    n = d.get("weather_prior_hour")
+    if n is None:
+        return "no_news"
+    return None if n >= WEATHER_MIN_HEADLINES else "weather_light"
+
+
+OFF_HOURS = RawShadow("side50-offhours-v1", "Side50 off-hours v1 (vs raw rule)",
+                      SIDE50_PREREG_AT, offhours_skip_reason)
+NEWS_WEATHER = RawShadow("side50-news-weather-v1", "Side50 after weather news v1 (vs raw rule)",
+                         SIDE50_PREREG_AT, weather_skip_reason)
+RAW_SHADOWS = (TREND, BIG_GAP, OFF_HOURS, NEWS_WEATHER)
 TREND_VERSION, TREND_PREREG_AT = TREND.version, TREND.prereg_at
 TREND_SERIES = RAW_SERIES
 
@@ -477,8 +520,23 @@ def _floor15(iso: str) -> datetime:
     return t.replace(minute=t.minute - t.minute % int(WINDOW_MINUTES), second=0, microsecond=0)
 
 
+def weather_prior_hour(news: list[dict] | None, opened: datetime, frozen_at: str) -> int | None:
+    """Strict weather/natgas headlines in buckets open-75m..open-15m that were stored by the
+    freeze. None without a news read (the shadow then skips: no_news)."""
+    if news is None:
+        return None
+    lo, hi = opened - timedelta(minutes=75), opened - timedelta(minutes=15)
+    froze = datetime.fromisoformat(str(frozen_at).replace("Z", "+00:00"))
+    n = 0
+    for a in news:
+        t = datetime.fromisoformat(str(a["t"]).replace("Z", "+00:00"))
+        seen = datetime.fromisoformat(str(a["seen_at"]).replace("Z", "+00:00"))
+        n += lo <= t <= hi and seen <= froze
+    return n
+
+
 def raw_decisions(shadow: RawShadow, rows: list[dict], settled: dict[str, int], series: str,
-                  prereg_at: datetime | None = None) -> list[dict]:
+                  prereg_at: datetime | None = None, news: list[dict] | None = None) -> list[dict]:
     """Every raw-rule buy on one oil series from prereg_at on, each
     marked kept (action buy) or dropped (action skip, with its reason).
     `rows` are the series' journal forecasts (any order, any number of
@@ -511,6 +569,8 @@ def raw_decisions(shadow: RawShadow, rows: list[dict], settled: dict[str, int], 
              "window_open": opened.isoformat(),
              "close_time": (opened + timedelta(minutes=WINDOW_MINUTES)).isoformat(),
              "side": side, "cost": cost, "p": p,
+             "yes_ask": pay.get("yes_ask"), "yes_bid": pay.get("yes_bid"),
+             "weather_prior_hour": weather_prior_hour(news, opened, r["frozen_at"]),
              "p_now": p_now, "p_prev": p_prev,
              "outcome": outcome,
              "pnl": None if outcome is None
@@ -559,6 +619,8 @@ def raw_read(shadow: RawShadow, supa) -> dict[str, list[dict]]:
     if shadow.prereg_at is None:
         return {s: [] for s in RAW_SERIES}
     since = (shadow.prereg_at - timedelta(minutes=WINDOW_MINUTES)).isoformat()
+    news = _weather_news(supa, shadow.prereg_at - timedelta(hours=2)) \
+        if shadow is NEWS_WEATHER else None
     out = {}
     for series, (name, version) in RAW_SERIES.items():
         rows = store.select_all(
@@ -566,8 +628,21 @@ def raw_read(shadow: RawShadow, supa) -> dict[str, list[dict]]:
             lambda q, n=name, v=version: q.eq("forecaster", n).eq("forecaster_version", v)
             .gte("frozen_at", since), ("id",))
         settled = store.fetch_settlements(supa, [r["target"] for r in rows]) if rows else {}
-        out[series] = raw_decisions(shadow, rows, settled, series)
+        out[series] = raw_decisions(shadow, rows, settled, series, news=news)
     return out
+
+
+def _weather_news(supa, since: datetime) -> list[dict] | None:
+    """Strict weather/natgas headlines since `since` (t, seen_at only); None on a failed read,
+    so those windows skip as no_news instead of reading as a light hour."""
+    from tradehub.journal import store
+    try:
+        return store.select_all(
+            supa, "news_energy_articles",
+            lambda q: q.eq("strict", True).contains("topics", ["weather"]).gte("t", since.isoformat()),
+            ("id",), columns="t,seen_at")
+    except Exception:  # noqa: BLE001
+        return None
 
 
 trend_decisions = partial(raw_decisions, TREND)
