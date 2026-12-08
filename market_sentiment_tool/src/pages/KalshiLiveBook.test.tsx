@@ -43,16 +43,18 @@ function show(pilot: unknown) {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Kalshi live book", () => {
-  it("shows no curve, only the starts-after line, with fewer than 2 settled trades", async () => {
-    show(PILOT); // one settled order
-    expect(await screen.findByText("graph starts after 2 settled trades")).toBeInTheDocument();
+  it("headlines Performance with the account value (cash + open positions) and charts its curve", async () => {
+    show({ ...PILOT, positions_usd: 0.16, value_curve: [
+      { t: "2026-11-24T15:00:00Z", usd: 10.04 }, { t: "2026-12-08T19:30:00Z", usd: 10.41 }] });
+    expect(await screen.findByText("$10.41")).toBeInTheDocument();
+    expect(screen.getAllByRole("meter", { name: "Fill rate" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("meter", { name: "Edge gate" })).toHaveAttribute("aria-valuemax", "150");
   });
 
-  it("draws the curve from $0 with the end value labelled once 2 trades settle", async () => {
-    const second = { ...PILOT.orders[0], id: 9, pnl: -0.2, window_close: "2026-11-24T16:15:00Z" };
-    show({ ...PILOT, orders: [...PILOT.orders, second] });
-    expect(await screen.findByRole("img", { name: "Cumulative realized P&L, ending +$0.37" })).toBeInTheDocument();
-    expect(screen.getByText("$0")).toBeInTheDocument();
+  it("shows a dash, not a line, with fewer than 2 account-value points", async () => {
+    show({ ...PILOT, value_curve: [] });
+    expect((await screen.findAllByText("$10.25")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(1);
   });
 
   it("headlines Trades with the fill count and win/loss, lists only fills, skipped orders behind a toggle", async () => {

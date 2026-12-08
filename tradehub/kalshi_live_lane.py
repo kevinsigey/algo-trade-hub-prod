@@ -265,7 +265,7 @@ def _update(supa, row: dict, patch: dict) -> None:
     (supa.table(ORDERS).update(patch).eq("id", row["id"]).execute())
 
 
-def _balance_usd(portfolio) -> tuple[float, dict[int, float]] | None:
+def _balance_usd(portfolio) -> tuple[float, dict[int, float], float] | None:
     """(account total, cash per exchange index). Kalshi splits cash by
     exchange (balance_breakdown); an order is paid only from its market's
     exchange, so the total can read $13 while the oil exchange holds 2c
@@ -282,7 +282,23 @@ def _balance_usd(portfolio) -> tuple[float, dict[int, float]] | None:
             by_exchange[int(b["exchange_index"])] = float(b["balance"])
         except (KeyError, TypeError, ValueError):
             continue
-    return float(got["balance"]) / 100.0, by_exchange
+    positions = float(got.get("portfolio_value") or 0) / 100.0  # open positions at market
+    return float(got["balance"]) / 100.0, by_exchange, positions
+
+
+VALUE_HISTORY_MAX = 5000
+VALUE_HEARTBEAT = timedelta(hours=1)
+
+
+def _value_history(state: dict, value: float, now: datetime) -> list[dict] | None:
+    """The account value (cash + open positions) history with this read
+    appended, or None when nothing new: a point when the value moves by a
+    cent, else one an hour so a flat account still draws to now."""
+    hist = list((state.get("value_history") or {}).get("points") or [])
+    if hist and abs(hist[-1]["usd"] - value) < 0.005 and \
+            now - _dt(hist[-1]["at"]) < VALUE_HEARTBEAT:
+        return None
+    return (hist + [{"at": _iso(now), "usd": round(value, 2)}])[-VALUE_HISTORY_MAX:]
 
 
 def _exchange_balance(portfolio, ticker: str, total: float,
@@ -1152,11 +1168,14 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
         summary["errors"].append("balance unavailable; placements paused this pass")
         summary["balance_unavailable"] = True
         return summary
-    balance, by_exchange = read
+    balance, by_exchange, positions = read
     summary["balance"] = balance
-    _set_state(supa, state, {"balance": {
-        "usd": balance, "at": _iso(now),
-        "by_exchange": {str(k): v for k, v in by_exchange.items()}}})
+    values = {"balance": {
+        "usd": balance, "at": _iso(now), "positions_usd": positions,
+        "by_exchange": {str(k): v for k, v in by_exchange.items()}}}
+    if (hist := _value_history(state, balance + positions, now)) is not None:
+        values["value_history"] = {"points": hist}
+    _set_state(supa, state, values)
     if balance < FLOOR_USD:
         _halt(supa, state, "floor", now)
         summary["halted"] = "floor"
@@ -1542,6 +1561,24 @@ def fell_shadow(rows: list[dict]) -> dict:
             "verdict": {"promote": "propose", "drop": "kill"}.get(got, "recording")}
 
 
+# Before value_history (2026-12-08) the only balance record is the cash each order
+# sized on; from PR 679 that became the oil shard's cash, so only earlier rows count.
+VALUE_BACKFILL_UNTIL = datetime(2026, 12, 8, 17, 29, tzinfo=timezone.utc)
+
+
+def value_curve(rows: list[dict], state: dict) -> list[dict]:
+    """The live account's value over time, oldest first: cash at each order
+    before the recorded history began (cash only, no open positions), then
+    the recorded cash + open-positions points."""
+    hist = (state.get("value_history") or {}).get("points") or []
+    start = _dt(hist[0]["at"]) if hist else VALUE_BACKFILL_UNTIL
+    back = sorted(((_dt(r["created_at"]), float(r["balance_at_sizing"])) for r in rows
+                   if r.get("balance_at_sizing") is not None and r.get("created_at")
+                   and _dt(r["created_at"]) < min(start, VALUE_BACKFILL_UNTIL)))
+    pts = [{"t": _iso(t), "usd": round(v, 2)} for t, v in back]
+    return pts + [{"t": p["at"], "usd": p["usd"]} for p in hist]
+
+
 def build_scoreboard(supa, now: datetime) -> dict:
     """The live lane's scoreboard block for the Kalshi page: balance
     and P&L, fill rate and mean slippage against the frozen paper
@@ -1663,6 +1700,8 @@ def build_scoreboard(supa, now: datetime) -> dict:
           if i < 2000 or int(r.get("contracts_filled") or 0) > 0],
     }
     board["balance_at"] = (state.get("balance") or {}).get("at")
+    board["positions_usd"] = (state.get("balance") or {}).get("positions_usd")
+    board["value_curve"] = value_curve(all_rows, state)
     try:  # display only: a bad row never blanks the live scoreboard
         board["fell_shadow"] = fell_shadow(all_rows)
     except Exception:  # noqa: BLE001
