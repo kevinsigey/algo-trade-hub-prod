@@ -141,3 +141,10 @@ def test_live_run_polls_fast_in_freeze_minute():
     at = lambda m: datetime(2026, 12, 8, 14, m, 20, tzinfo=UTC)
     assert [sleep_for(8.0, at(m)) for m in (5, 6, 20, 21, 50)] == [FAST_S] * 5
     assert [sleep_for(8.0, at(m)) for m in (0, 4, 7, 19, 22, 59)] == [8.0] * 6
+
+
+def test_fast_poll_never_slows_a_shorter_interval():
+    from datetime import UTC, datetime
+
+    from tradehub.scripts.kalshi_live_run import sleep_for
+    assert sleep_for(0.1, datetime(2026, 12, 8, 14, 5, 20, tzinfo=UTC)) == 0.1
