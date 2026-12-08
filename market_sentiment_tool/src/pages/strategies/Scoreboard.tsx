@@ -349,7 +349,7 @@ export function ModelVsKalshi({ acc }: { acc: BoardAccuracy }) {
       <p className="flex flex-wrap items-baseline gap-x-3 text-xs tabular-nums text-slate-400">
         <span className="text-sm font-medium text-slate-100">Model vs Kalshi's price</span>
         <span>model better on {ahead} of {days.length} days</span>
-        <span>last 3 days <span className={toneOf(recent)}>{recent > 0 ? "model better" : "Kalshi better"}</span></span>
+        <span>last 3 days <span className={toneOf(recent > 0 ? 1 : -1)}>{recent > 0 ? "model better" : "Kalshi better"}</span></span>
       </p>
       <div className="mt-1 h-24" role="img" aria-label={`Model vs Kalshi by day: model better on ${ahead} of ${days.length} days`}>
         <ResponsiveContainer width="100%" height="100%">
