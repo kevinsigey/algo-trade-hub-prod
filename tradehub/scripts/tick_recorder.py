@@ -58,6 +58,7 @@ KALSHI_SERIES = ("KXWTI15M", "KXBRENT15M")
 KALSHI_CHANNELS = ["orderbook_delta", "ticker", "trade"]
 BOOK_LEVELS = 5
 KEEP_DAYS = 60
+LIVE_DECISIONS = "side50_live.json"  # read by kalshi_live_lane.fast_open_decisions
 RAW_KEEP_DAYS = 3
 RAW_FEEDS = ("kalshi",)
 FLUSH_SECONDS = 5
@@ -232,7 +233,28 @@ class Shadow:
         self.sink = Sink(root, "side50")
         self.live = LiveShadow(self.sink.write)
         self._last_err = 0.0
+        self._published: set[str] = set()
+        self.live_path = os.path.join(root, LIVE_DECISIONS)
         self.call(lambda: self.sink.event("warmed", hl_events=self.live.warm(Path(root), time.time_ns())))
+
+    def publish(self) -> None:
+        """The live lane's decision source (Kevin, 2026-12-08): every open side50
+        decision, rewritten atomically the moment a new one is made. Data only:
+        the lane re-checks the edge at the live ask before it sends anything."""
+        from tradehub.research.side50_live_price import close_of
+        decided = self.live.study.decided
+        if decided.keys() == self._published:
+            return
+        self._published = set(decided)
+        now = time.time_ns()
+        rows = [{"ticker": t, "series": d["series"], "side": d["side"], "p": d["p"],
+                 "cost": d["cost"], "decided_ns": d["decided_ns"], "close_time": c.isoformat()}
+                for t, d in decided.items()
+                if (c := close_of(t)) is not None and c.timestamp() * 1e9 > now]
+        tmp = self.live_path + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump({"written_ns": now, "decisions": rows}, fh)
+        os.replace(tmp, self.live_path)
 
     def call(self, fn, *args) -> None:
         try:
@@ -265,6 +287,7 @@ async def run_hl(sink: Sink, shadow: Shadow | None = None) -> None:
                         sink.write({"recv_ns": ns, "msg": kept})
                         if shadow:
                             shadow.call(shadow.live.on_hl, ns, kept)
+                            shadow.call(shadow.publish)
         except Exception as exc:  # noqa: BLE001 -- reconnect forever; the drop is recorded
             sink.event("disconnected", error=f"{type(exc).__name__}: {exc}"[:200])
         backoff = _backoff(backoff, time.monotonic() - up >= 60)
@@ -332,6 +355,7 @@ async def run_kalshi(sink: Sink, top_sink: Sink, shadow: Shadow | None = None) -
                         top_sink.write({"recv_ns": ns, **top})
                         if shadow:
                             shadow.call(shadow.live.on_top, ns, top)
+                            shadow.call(shadow.publish)
         except Exception as exc:  # noqa: BLE001
             sink.event("disconnected", error=f"{type(exc).__name__}: {exc}"[:200])
         backoff = _backoff(backoff, time.monotonic() - up >= 60)
