@@ -395,6 +395,9 @@ def _alert(supa, *, target: str, event: str, title: str, body: str,
 # Pyth, and since Nov 10 gas lost 22 trades the perp said it won (1 the
 # other way). Open gas rows still settle; lift this when the basis is fixed.
 PAUSED_SERIES = frozenset({"KXNATGAS15M"})
+# Kevin, 2026-12-09: YES side only for now. Live NO fills won 4 of 18 on
+# Dec 8-9 (YES 8 of 10). The paper shadows keep scoring both sides.
+PAUSED_SIDES = frozenset({"no"})
 
 
 # Kevin, 2026-12-08: the lane trades the side50 rule decided on live prices (the tick
@@ -426,7 +429,8 @@ def fast_open_decisions(supa, now: datetime, path: str | None = None) -> list[di
                         "fast": True})
         except (KeyError, TypeError, ValueError):
             continue
-    return [d for d in out if d["series"] not in PAUSED_SERIES]
+    return [d for d in out if d["series"] not in PAUSED_SERIES
+            and d["side"] not in PAUSED_SIDES]
 
 
 def raw_open_decisions(supa, now: datetime, *, side50: bool = True) -> list[dict]:
