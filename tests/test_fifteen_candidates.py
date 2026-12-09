@@ -294,3 +294,20 @@ def test_silver_late_trades_silver_only_from_its_prereg():
     assert all(c.dial_for(s) is None for s in (fc.WTI, fc.BRENT, fc.GOLD, fc.NATGAS, fc.COPPER))
     assert c.prereg_at == datetime(2026, 12, 9, 1, tzinfo=UTC)
     assert c.band_family == fc.BOARD_FAMILY
+
+
+def test_favourites_trade_oil_sides_costing_50c_or_more():
+    from datetime import UTC, datetime
+
+    from tradehub import fifteen_candidates as fc
+    c = fc.CANDIDATES["v9-favourites-shadow"]
+    assert all(c.dial_for(s) is None for s in (fc.SILVER, fc.GOLD, fc.NATGAS, fc.COPPER))
+    assert c.prereg_at == datetime(2026, 12, 10, tzinfo=UTC)
+    assert c.band_family == fc.BOARD_FAMILY
+    row = lambda cost: {"offset_min": fc.LIVE_MINUTE, "side": "no", "side_cost": cost, "prob_up": 0.2,
+                        "edge_net": 0.15, "outcome": 0, "pnl": 1 - cost}
+    for s in (fc.WTI, fc.BRENT):
+        assert fc.candidate_trade([row(0.55)], c, s)["side_cost"] == 0.55
+        assert fc.candidate_trade([row(0.50)], c, s) is not None
+        assert fc.candidate_trade([row(0.45)], c, s) is None       # long shot refused
+        assert fc.candidate_trade([{**row(0.6), "side_cost": None}], c, s) is None
