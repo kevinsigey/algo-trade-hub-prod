@@ -1,0 +1,142 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+
+const auth = vi.hoisted(() => ({ status: "anon" as string }));
+vi.mock("@/components/RequireAdmin", () => ({ sessionToken: async () => null, useAdminSession: () => auth.status }));
+vi.mock("@/pages/Ideas", () => ({ default: () => <div>every idea body</div> }));
+
+import StocksTab from "@/pages/lab/StocksTab";
+
+const cone = Array.from({ length: 60 }, (_, i) => ({ k: i + 1, p5: -2, p50: 0, p95: 2 }));
+const row = (n: number, over: Record<string, unknown> = {}) => ({
+  id: `idea-${n}`, idea_id: n, label: `Idea ${n}`, kind: "hold", book: ["main"], days: 24, return_pct: 1.5,
+  vs_bench: 0.4, vs_spy: 0.8, vs_qqq: -0.3, status: "on_track", under_days: 0, cone, live: [0.1, 0.4],
+  hindsight: true, claim: null, critic: null, since: "2026-11-03", as_of: "2026-12-08", spec: `/ideas/${n}`, ...over,
+});
+const BOARD = {
+  as_of: "2026-12-08T23:00:00+00:00", stale: false,
+  counts: { on_track: 4, lagging: 5, broken: 1, trials_recording: 3, filing_n: null, filing_needed: null },
+  board: [row(57, { status: "broken", under_days: 11, return_pct: -11.8 }), row(1), row(2), row(3), row(4), row(5),
+          row(6, { status: "waiting", days: 0, return_pct: null, live: [] }), row(7, { vs_qqq: null })],
+  trials: [{ id: "weekend-fade", name: "Weekend fade", n: 1, needed: 40, unit: "forward trades", status: "recording",
+             score: -0.53, score_label: "mean % / trade", source: "hub" }],
+  filings: [], graveyard: [{ id: "idea-59", label: "Oil baskets", why: "killed", at: "2026-11-20" }],
+};
+const CURVE = { curve: [{ t: "2026-11-01", portfolio_pct: 0, spy_pct: 0, qqq_pct: 0 },
+                        { t: "2026-11-02", portfolio_pct: 1, spy_pct: 0.5, qqq_pct: 0.7 }] };
+
+function serve(board: unknown = BOARD) {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const body = url.includes("/api/lab/stocks/idea-57")
+      ? { ...row(57, { status: "broken", under_days: 11 }), daily: [{ day: "2026-12-08", ret: -0.01, bench: 0, spy: 0, qqq: 0 }] }
+      : url.includes("/api/lab/stocks") ? board : url.includes("/api/portfolio") ? CURVE : {};
+    return new Response(JSON.stringify(body), { status: 200 });
+  }));
+}
+const show = () => render(<MemoryRouter><StocksTab /></MemoryRouter>);
+const board = () => screen.findByRole("region", { name: "Stock ideas on paper" });
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); auth.status = "anon"; });
+
+describe("Strategy Lab Stocks tab", () => {
+  it("shows at most 5 board rows and a Show all", async () => {
+    serve(); show();
+    const list = await board();
+    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+    expect(within(list).getByRole("button", { name: "Show all 8" })).toBeInTheDocument();
+  });
+
+  it("broken row shows the rose chip with its days under the range", async () => {
+    serve(); show();
+    expect(within(await board()).getByText("Broken 11/10d")).toHaveClass("text-rose-300");
+  });
+
+  it("waiting idea shows record-starts text, not 0%", async () => {
+    serve(); show();
+    fireEvent.click(within(await board()).getByRole("button", { name: "Show all 8" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Record starts next trading day")).toBeInTheDocument();
+  });
+
+  it("missing vs QQQ shows —", async () => {
+    serve(); show();
+    fireEvent.click(within(await board()).getByRole("button", { name: "Show all 8" }));
+    const cells = within(await screen.findByRole("dialog")).getByRole("row", { name: /Idea 7/ });
+    expect(within(cells).getAllByText("—").length).toBeGreaterThan(0);
+  });
+
+  it("stale payload shows its as-of and stale", async () => {
+    serve({ ...BOARD, stale: true }); show();
+    expect(await screen.findByText(/as of Dec 8 · stale/)).toBeInTheDocument();
+  });
+
+  it("dates the board by its data, not by when the job ran", async () => {
+    serve({ ...BOARD, as_of: "2026-12-11T23:00:00+00:00", data_as_of: "2026-12-08", stale: true }); show();
+    expect(await screen.findByText(/as of Dec 8 · stale/)).toBeInTheDocument();
+  });
+
+  it("an idea the job could not read says so", async () => {
+    serve({ ...BOARD, board: [row(9, { status: "pending", error: "RuntimeError" })] }); show();
+    fireEvent.click(within(await board()).getByRole("button", { name: /Open Idea 9/ }));
+    expect(await screen.findByText(/Not read tonight: RuntimeError/)).toBeInTheDocument();
+  });
+
+  it("the graveyard opens to every removed idea", async () => {
+    const graveyard = Array.from({ length: 7 }, (_, i) => ({ id: `idea-${100 + i}`, label: `Gone ${i}`, why: "untracked", at: null }));
+    serve({ ...BOARD, graveyard }); show();
+    const card = await screen.findByRole("region", { name: "Graveyard" });
+    fireEvent.click(within(card).getByRole("button", { name: "Open Graveyard" }));
+    expect(within(await screen.findByRole("dialog")).getByText("Gone 6")).toBeInTheDocument();
+  });
+
+  it("the All ideas card shows no borrowed count", async () => {
+    serve(); show();
+    const card = await screen.findByRole("region", { name: "All ideas" });
+    expect(within(card).queryByText("8")).toBeNull();
+  });
+
+  it("row click opens the full view with what it is, how it's going, what it needs", async () => {
+    serve(); show();
+    fireEvent.click(within(await board()).getByRole("button", { name: /Open Idea 57/ }));
+    const dialog = await screen.findByRole("dialog");
+    for (const h of ["What it is", "How it's going", "What it needs"])
+      expect(within(dialog).getByRole("heading", { name: h })).toBeInTheDocument();
+    expect(within(dialog).getByText("Hindsight-selected")).toBeInTheDocument();
+    await waitFor(() => expect(within(dialog).getByText("2026-12-08")).toBeInTheDocument());
+  });
+
+  it("carries no dollar figures for a visitor", async () => {
+    serve(); show();
+    await board();
+    expect((document.body.textContent ?? "").split("$1M").join("")).not.toMatch(/\$\d/);  // "$1M" is the book's name
+  });
+
+  it("keeps every old Ideas view one click away", async () => {
+    serve(); show();
+    fireEvent.click(await screen.findByRole("button", { name: "Open All ideas" }));
+    expect(await screen.findByText("every idea body")).toBeInTheDocument();
+  });
+
+  it("shows trials and the graveyard", async () => {
+    serve(); show();
+    expect(within(await screen.findByRole("region", { name: "Trials" })).getByText("Weekend fade")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Graveyard" })).getByText("Oil baskets")).toBeInTheDocument();
+  });
+
+  it("says when the board has not been built yet", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "not built" }), { status: 503 })));
+    show();
+    expect(await screen.findByText(/not been built yet/)).toBeInTheDocument();
+  });
+});
+
+describe("a payload without a board", () => {
+  it("reads as not built instead of crashing", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })));
+    show();
+    expect(await screen.findByText(/not been built yet/)).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+});

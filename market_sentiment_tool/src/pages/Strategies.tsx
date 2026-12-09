@@ -488,7 +488,8 @@ function LabeledBars({ groups, height = 36 }: { groups: { label: string; bars: {
  * One scoreboard (Kevin, 2026-12-03): three live cards, then every 15-minute rule in one table on one
  * scale, judged by the same band (pages/strategies/Scoreboard), then everything else behind a click.
  */
-export default function Strategies() {
+/** `embedded`: drawn inside Strategy Lab's Prediction markets tab, which owns the page title. */
+export default function Strategies({ embedded = false }: { embedded?: boolean } = {}) {
   const portfolio = useJson<{ scoreboard?: { return_pct: number | null; ahead_pts: number | null };
                               curve?: { t: string; portfolio_pct: number; spy_pct: number }[] }>("/api/portfolio");
   const ideas = useJson<{ live_books?: string[] }[]>("/api/ideas");
@@ -1037,8 +1038,8 @@ export default function Strategies() {
 
   const RETIRED = new Set(["sniper", "gap-tracker"]);
   return (
-    <div className="mx-auto max-w-7xl px-4 py-3 sm:py-5 md:px-6">
-      <h1 className="text-xl font-bold sm:text-2xl tracking-tight text-white">Strategies</h1>
+    <div className={embedded ? "" : "mx-auto max-w-7xl px-4 py-3 sm:py-5 md:px-6"}>
+      {!embedded && <h1 className="text-xl font-bold sm:text-2xl tracking-tight text-white">Strategies</h1>}
       <section aria-label="Live" className="mt-3">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
           <PilotCard />

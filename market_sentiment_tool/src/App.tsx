@@ -16,12 +16,11 @@ import Weather from "@/pages/Weather";
 import { NoOrdersBanner } from "@/components/NoOrdersBanner";
 import Portfolio from "@/pages/Portfolio";
 import IdeaRecord from "@/pages/IdeaRecord";
-import Ideas from "@/pages/Ideas";
 import Login, { RecoveryRedirect } from "@/pages/Login";
 import { GoatCounterTracker } from "@/components/GoatCounterTracker";
 import Screening from "@/pages/Screening";
 import Deals from "@/pages/Deals";
-import Strategies from "@/pages/Strategies";
+import StrategyLab from "@/pages/StrategyLab";
 import Valuation from "@/pages/Valuation";
 import { RequireAdmin, useAdminSession } from "@/components/RequireAdmin";
 import { useApi } from "@/hooks/usePaperPortfolio";
@@ -40,7 +39,6 @@ import {
   HeartPulse,
   Landmark,
   LayoutDashboard,
-  Lightbulb,
   LineChart,
   ListFilter,
   Lock,
@@ -69,9 +67,8 @@ const NAV: { label: string; items: NavItem[] }[] = [
   { label: "Trading", items: [
     { to: "/", label: "Overview", icon: House, end: true },
     { to: "/portfolio", label: "Portfolio", icon: LayoutDashboard },
-    { to: "/strategies", label: "Strategies", icon: Target },
+    { to: "/strategies", label: "Strategy Lab", icon: Target },
     { to: "/valuation", label: "Guidance", icon: Scale },
-    { to: "/ideas", label: "Ideas", icon: Lightbulb },
   ] },
   { label: "Markets", items: [
     { to: "/oil", label: "Commodities", icon: Fuel, end: true },
@@ -383,13 +380,15 @@ function App() {
           <Route path="/" element={<Overview />} />
           <Route path="/portfolio" element={<Portfolio />} />
           <Route path="/portfolio/closed" element={<ClosedRedirect />} />
-          <Route path="/ideas" element={<Ideas />} />
-          <Route path="/strategies" element={<Strategies />} />
+          {/* Strategy Lab (2026-12-08): Ideas and Strategies are one page; /strategies keeps the URL the
+              shared global nav links to, and the old addresses land on the right tab. */}
+          <Route path="/strategies" element={<StrategyLab />} />
+          <Route path="/ideas" element={<Navigate to="/strategies?tab=stocks" replace />} />
           <Route path="/ideas/:id" element={<IdeaRecord />} />
           <Route path="/predictions" element={<Navigate to="/" replace />} />
           <Route path="/login" element={<Login />} />
-          <Route path="/workshop" element={<Navigate to="/ideas" replace />} />
-          <Route path="/agent" element={<Navigate to="/ideas" replace />} />
+          <Route path="/workshop" element={<Navigate to="/strategies?tab=stocks" replace />} />
+          <Route path="/agent" element={<Navigate to="/strategies?tab=stocks" replace />} />
           <Route path="/screening" element={<RequireAdmin><Screening /></RequireAdmin>} />
           <Route path="/deals" element={<RequireAdmin><Deals /></RequireAdmin>} />
           <Route path="/debates" element={<RequireAdmin><Navigate to="/valuation" replace /></RequireAdmin>} />
