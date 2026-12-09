@@ -95,3 +95,29 @@ def test_public_payload_has_no_dollars():
     _run()
     text = _get("/api/lab/stocks").text.lower()
     assert not any(k in text for k in ("usd", "equity", "notional", "market_value"))
+
+
+def test_stale_when_the_data_lags_though_the_job_ran(monkeypatch):
+    # ideas-shadow failed for days but stock_lab still ran tonight: the board is stale, by its data date.
+    _run(now=datetime(2026, 12, 11, 23, tzinfo=UTC))  # last shadow day is Dec 8
+    monkeypatch.setattr("tradehub.api.routers.lab._today", lambda: datetime(2026, 12, 11).date())
+    body = _get("/api/lab/stocks").json()
+    assert body["stale"] is True and body["data_as_of"] == "2026-12-08"
+
+
+def test_one_bad_idea_does_not_sink_the_run(monkeypatch):
+    real = stock_lab_run.store.shadow_days
+
+    def boom(supa, idea_id):
+        raise RuntimeError("db hiccup") if idea_id == 58 else real(supa, idea_id)
+    monkeypatch.setattr(stock_lab_run.store, "shadow_days", boom)
+    payload = _run()
+    row = payload["board"][0]
+    assert row["idea_id"] == 58 and row["status"] == "pending" and "db hiccup" in row["error"]
+
+
+def test_qqq_fetch_failure_leaves_vs_qqq_empty():
+    def no_prices(*_a, **_k):
+        raise OSError("yahoo down")
+    payload = stock_lab_run.run(NOW, _db(), ideas_fn=_ideas, closes=no_prices, trials_fn=lambda _s: [])
+    assert payload["board"][0]["vs_qqq"] is None and payload["board"][0]["vs_spy"] is not None

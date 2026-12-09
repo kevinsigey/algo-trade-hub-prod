@@ -72,6 +72,31 @@ describe("Strategy Lab Stocks tab", () => {
     expect(await screen.findByText(/as of Dec 8 · stale/)).toBeInTheDocument();
   });
 
+  it("dates the board by its data, not by when the job ran", async () => {
+    serve({ ...BOARD, as_of: "2026-12-11T23:00:00+00:00", data_as_of: "2026-12-08", stale: true }); show();
+    expect(await screen.findByText(/as of Dec 8 · stale/)).toBeInTheDocument();
+  });
+
+  it("an idea the job could not read says so", async () => {
+    serve({ ...BOARD, board: [row(9, { status: "pending", error: "RuntimeError: db hiccup" })] }); show();
+    fireEvent.click(within(await board()).getByRole("button", { name: /Open Idea 9/ }));
+    expect(await screen.findByText(/Not read tonight: RuntimeError: db hiccup/)).toBeInTheDocument();
+  });
+
+  it("the graveyard opens to every removed idea", async () => {
+    const graveyard = Array.from({ length: 7 }, (_, i) => ({ id: `idea-${100 + i}`, label: `Gone ${i}`, why: "untracked", at: null }));
+    serve({ ...BOARD, graveyard }); show();
+    const card = await screen.findByRole("region", { name: "Graveyard" });
+    fireEvent.click(within(card).getByRole("button", { name: "Open Graveyard" }));
+    expect(within(await screen.findByRole("dialog")).getByText("Gone 6")).toBeInTheDocument();
+  });
+
+  it("the All ideas card shows no borrowed count", async () => {
+    serve(); show();
+    const card = await screen.findByRole("region", { name: "All ideas" });
+    expect(within(card).queryByText("8")).toBeNull();
+  });
+
   it("row click opens the full view with what it is, how it's going, what it needs", async () => {
     serve(); show();
     fireEvent.click(within(await board()).getByRole("button", { name: /Open Idea 57/ }));

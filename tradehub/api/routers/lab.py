@@ -1,6 +1,6 @@
 """Strategy Lab stocks board: read-only, from the nightly "stock_lab"
 snapshot (tradehub/scripts/stock_lab_run.py). Percentages only, so public.
-A snapshot past one weekday is served with stale=true, never dropped."""
+A board whose data is past one weekday is served with stale=true."""
 
 from __future__ import annotations
 
@@ -30,7 +30,9 @@ def _payload() -> dict:
 @router.get("/api/lab/stocks", tags=["Strategy Lab"])
 def lab_stocks() -> dict:
     payload = _payload()
-    as_of = date.fromisoformat(str(payload["as_of"])[:10])
+    # Stale by the data's own date (the last shadow day), not by when the job ran: a job that runs on
+    # top of a failed ideas-shadow must not present old rows as live.
+    as_of = date.fromisoformat(str(payload.get("data_as_of") or payload["as_of"])[:10])
     stale = int(np.busday_count(as_of, _today())) > 1
     board = [{k: v for k, v in r.items() if k != "daily"} for r in payload["board"]]
     return {**payload, "board": board, "stale": stale}

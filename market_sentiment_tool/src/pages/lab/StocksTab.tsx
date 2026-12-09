@@ -43,7 +43,8 @@ function needs(r: BoardRow): string {
       : "Below the backtest middle. It is Broken only after 10 days in a row under the bottom 5%.";
     case "on_track": return "At or above the backtest middle. It stays while it is not 10 days under the bottom 5%.";
     case "waiting": return "Record starts next trading day.";
-    default: return "Range pending: this idea's run stored no backtest curve.";
+    default: return r.error ? `Not read tonight: ${r.error}. It is retried after the next close.`
+      : "Range pending: this idea's run stored no backtest curve.";
   }
 }
 
@@ -160,6 +161,9 @@ function BookGraph() {
   );
 }
 
+const graveRows = (g: LabBoard["graveyard"]) =>
+  g.map((x) => ({ key: x.id, label: x.label ?? x.id, aside: x.at ? day(x.at) : undefined, value: x.why, valueClass: "text-slate-500" }));
+
 /** The Stocks tab: every stock test on one board (docs/superpowers/specs/2026-12-08-strategy-lab-stocks-design.md). */
 export default function StocksTab() {
   const { data: raw, error } = useApi<LabBoard>("/api/lab/stocks");
@@ -174,13 +178,13 @@ export default function StocksTab() {
     <div className="space-y-2 sm:space-y-3">
       <BookGraph />
       {(error || raw) && !data && <p className="text-sm text-amber-300">The stock board has not been built yet; it is written after each close.</p>}
-      <p className="text-xs text-slate-500">as of {day(data?.as_of)}{data?.stale ? " · stale" : ""}</p>
+      <p className="text-xs text-slate-500">as of {day(data?.data_as_of ?? data?.as_of)}{data?.stale ? " · stale" : ""}</p>
       <div className="grid grid-cols-3 gap-2 sm:gap-3 lg:grid-cols-5">
         <DashCard title="On track" value={c ? String(c.on_track) : "—"} valueClass="text-emerald-300" sub="at or above backtest middle" />
         <DashCard title="Lagging" value={c ? String(c.lagging) : "—"} valueClass="text-amber-300" sub="below the middle" />
         <DashCard title="Broken" value={c ? String(c.broken) : "—"} valueClass={c?.broken ? "text-rose-300" : "text-white"} sub="10 days under the range" />
         <DashCard title="Trials recording" value={c ? String(c.trials_recording) : "—"} sub="graded per trade" />
-        <DashCard title="All ideas" value={rows.length ? String(rows.length) : "—"} sub="every idea, tested and removed"
+        <DashCard title="All ideas" value="Open" valueClass="text-slate-300" sub="every idea, tested and removed"
                   detail={<Ideas embedded />} detailTitle="Every idea" />
       </div>
 
@@ -221,10 +225,9 @@ export default function StocksTab() {
           }))} />
         </DashCard>
         <DashCard title="Filing reads" value="—" sub="classified stocks vs SPY and QQQ at +20 and +60 days" />
-        <DashCard title="Graveyard" meta={String(data?.graveyard?.length ?? "—")}>
-          <PeekRows empty="Nothing killed." rows={(data?.graveyard ?? []).slice(0, PEEK).map((g) => ({
-            key: g.id, label: g.label ?? g.id, value: g.why, valueClass: "text-slate-500",
-          }))} />
+        <DashCard title="Graveyard" meta={String(data?.graveyard?.length ?? "—")}
+                  detail={<PeekRows empty="Nothing removed." rows={graveRows(data?.graveyard ?? [])} />}>
+          <PeekRows empty="Nothing removed." rows={graveRows((data?.graveyard ?? []).slice(0, PEEK))} />
         </DashCard>
       </div>
 

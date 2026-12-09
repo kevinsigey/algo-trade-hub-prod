@@ -9,11 +9,14 @@ export interface BoardRow {
   claim: { holds: boolean | null; label: string; days?: number } | null;
   critic: Record<string, { recommendation: string; reasons?: string[] }> | null;
   since: string | null; as_of: string | null; spec: string | null; daily?: DailyRow[];
+  /** The job could not read this idea tonight (status is then "pending"). */
+  error?: string;
 }
 export interface LabTrial { id: string; name: string; n: number | null; needed: number; unit: string; status: string;
                             score: number | null; score_label: string | null; note?: string | null; source: string }
 export interface LabBoard {
-  as_of: string; stale: boolean;
+  /** as_of: when the job ran; data_as_of: the newest shadow day on the board, which dates it. */
+  as_of: string; data_as_of?: string | null; stale: boolean;
   counts: { on_track: number; lagging: number; broken: number; trials_recording: number;
             filing_n: number | null; filing_needed: number | null };
   board: BoardRow[]; trials: LabTrial[]; filings: unknown[];

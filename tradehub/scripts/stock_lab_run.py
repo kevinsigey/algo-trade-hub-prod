@@ -48,17 +48,23 @@ def _qqq(closes, start: date) -> dict[str, float]:
 
 def run(now: datetime, supa, *, ideas_fn=_default_ideas, closes=data.closes, trials_fn=_default_trials) -> dict:
     ideas = ideas_fn(supa)
-    specs, curves, shadow = {}, {}, {}
+    specs, curves, shadow, errors = {}, {}, {}, {}
     for idea in ideas:
         if not on_board(idea):
             continue
-        got = _anchored_run(supa, idea["id"])
-        specs[idea["id"]] = (got or {}).get("spec") or {}
-        curves[idea["id"]] = ((got or {}).get("result") or {}).get("curve") or []
-        shadow[idea["id"]] = sorted(store.shadow_days(supa, idea["id"]), key=lambda r: r["day"])
+        try:  # one idea failing never stops the others (same rule as ideas_shadow)
+            got = _anchored_run(supa, idea["id"])
+            specs[idea["id"]] = (got or {}).get("spec") or {}
+            curves[idea["id"]] = ((got or {}).get("result") or {}).get("curve") or []
+            shadow[idea["id"]] = sorted(store.shadow_days(supa, idea["id"]), key=lambda r: r["day"])
+        except Exception as exc:  # noqa: BLE001 -- shown on its row, retried tomorrow
+            errors[idea["id"]] = f"{type(exc).__name__}: {exc}"
     first = min((rows[0]["day"] for rows in shadow.values() if rows), default=None)
-    qqq = _qqq(closes, date.fromisoformat(first[:10])) if first else {}
-    payload = build_board(ideas, specs, curves, shadow, qqq, trials_fn(supa), now)
+    try:
+        qqq = _qqq(closes, date.fromisoformat(first[:10])) if first else {}
+    except Exception:  # noqa: BLE001 -- no QQQ tonight: vs QQQ reads as a dash
+        qqq = {}
+    payload = build_board(ideas, specs, curves, shadow, qqq, trials_fn(supa), now, errors)
     snapshots.write_snapshot(NAME, payload, now=now)
     return payload
 

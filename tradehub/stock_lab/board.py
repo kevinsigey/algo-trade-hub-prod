@@ -57,7 +57,10 @@ def on_board(idea: dict) -> bool:
 
 def build_board(ideas: list[dict], specs: dict[int, dict], curves: dict[int, list[dict]],
                 shadow: dict[int, list[dict]], qqq: dict[str, float], trials: list[dict],
-                now: datetime) -> dict:
+                now: datetime, errors: dict[int, str] | None = None) -> dict:
+    """`errors`: ideas the job could not read tonight; their rows say so (status pending) instead of
+    passing for a fresh record or dropping off the board."""
+    errors = errors or {}
     board, graveyard = [], []
     for idea in ideas:
         if idea.get("killed_at") or idea.get("untracked_at"):
@@ -65,8 +68,10 @@ def build_board(ideas: list[dict], specs: dict[int, dict], curves: dict[int, lis
             graveyard.append({"id": f"idea-{idea['id']}", "label": idea.get("title"), "why": why,
                               "at": idea.get("killed_at") or idea.get("untracked_at")})
         elif on_board(idea):
-            board.append(_row(idea, specs.get(idea["id"]) or {}, curves.get(idea["id"]),
-                              shadow.get(idea["id"]) or [], qqq))
+            row = _row(idea, specs.get(idea["id"]) or {}, curves.get(idea["id"]), shadow.get(idea["id"]) or [], qqq)
+            if idea["id"] in errors:
+                row.update(status="pending", error=errors[idea["id"]])
+            board.append(row)
     board.sort(key=lambda r: (_ORDER[r["status"]], -r["under_days"], -r["days"]))
     graveyard.sort(key=lambda g: g["at"] or "", reverse=True)
     stock_trials = sorted((dict(t, source="hub") for t in trials if t.get("id") in _TRIAL_IDS),
@@ -74,5 +79,6 @@ def build_board(ideas: list[dict], specs: dict[int, dict], curves: dict[int, lis
     counts = {s: sum(r["status"] == s for r in board) for s in ("on_track", "lagging", "broken")}
     counts["trials_recording"] = sum(t.get("status") == "recording" for t in stock_trials)
     counts["filing_n"] = counts["filing_needed"] = None  # phase 2
-    return {"as_of": now.isoformat(), "counts": counts, "board": board, "trials": stock_trials,
+    days = [str(r["as_of"])[:10] for r in board if r["days"]]
+    return {"as_of": now.isoformat(), "data_as_of": max(days, default=None), "counts": counts, "board": board, "trials": stock_trials,
             "filings": [], "graveyard": graveyard}
