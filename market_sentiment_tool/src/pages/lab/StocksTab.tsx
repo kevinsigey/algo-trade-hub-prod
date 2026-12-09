@@ -5,7 +5,7 @@ import { FullView } from "@/components/Panel";
 import { useApi } from "@/hooks/usePaperPortfolio";
 import Ideas from "@/pages/Ideas";
 import RangeChart from "@/pages/lab/RangeChart";
-import type { BoardRow, LabBoard, RangeStatus } from "@/pages/lab/types";
+import type { ClassificationGrade, FilingRow, BoardRow, LabBoard, RangeStatus } from "@/pages/lab/types";
 import { DashCard, Fig, PEEK, PeekRows, Segments, Spark } from "@/pages/portfolio/shared";
 
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}%`);
@@ -199,6 +199,36 @@ function BookGraph() {
   );
 }
 
+const isGrade = (f: FilingRow): f is ClassificationGrade => f.id === "classifications";
+
+const filingPeek = (f: FilingRow) => isGrade(f)
+  ? { key: f.id, label: f.name, aside: `${f.n_graded}/${f.needed}`,
+      value: f.spread_20 == null ? "—" : `${pct(f.spread_20)} at 20d`, valueClass: tone(f.spread_20) }
+  : { key: f.id, label: f.name, aside: f.n == null ? "—" : `${f.n}/${f.needed}`,
+      value: f.score == null ? f.status : f.score.toFixed(2), valueClass: "text-slate-400" };
+
+/** Filing reads in full: the classification spread with its band, then the two document trials. */
+function FilingDetail({ rows }: { rows: FilingRow[] }) {
+  const g = rows.find(isGrade);
+  return (
+    <div className="space-y-3 text-xs">
+      {g ? (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-1 tabular-nums sm:grid-cols-3">
+          <dt className="text-slate-500">Graded names</dt><dd>{g.n_graded} of {g.needed}</dd>
+          <dt className="text-slate-500">Improved − deteriorated, vs SPY at 20d</dt><dd className={tone(g.spread_20)}>{pct(g.spread_20)}</dd>
+          <dt className="text-slate-500">… at 60d</dt><dd className={tone(g.spread_60)}>{pct(g.spread_60)}</dd>
+          <dt className="text-slate-500">… vs QQQ at 20d</dt><dd className={tone(g.vs_qqq_20)}>{pct(g.vs_qqq_20)}</dd>
+          <dt className="text-slate-500">Band per name (bar {pct(g.pass_bar)})</dt>
+          <dd>{g.band ? `${pct(g.band[0])} to ${pct(g.band[1])}` : "—"} · {g.verdict}</dd>
+        </dl>
+      ) : <p className="text-slate-500">No classifications graded yet.</p>}
+      <PeekRows empty="" rows={rows.filter((f) => !isGrade(f)).map(filingPeek)} />
+      <p className="text-slate-500">Each improved or deteriorated read is graded from the first close after the print. The band reads the
+        per-name edge (improved long, deteriorated short) against the bar; it needs 5 print days before it shows.</p>
+    </div>
+  );
+}
+
 const graveRows = (g: LabBoard["graveyard"]) =>
   g.map((x) => ({ key: x.id, label: x.label ?? x.id, aside: x.at ? day(x.at) : undefined, value: x.why, valueClass: "text-slate-500" }));
 
@@ -259,12 +289,15 @@ export default function StocksTab() {
       <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
         <DashCard title="Trials">
           <PeekRows empty="No stock trials." rows={(data?.trials ?? []).slice(0, PEEK).map((t) => ({
-            key: t.id, label: t.name, aside: t.n == null ? "—" : `${t.n}/${t.needed}`,
+            key: t.id, label: [t.name, t.source === "muse" ? "Muse" : null, t.stale ? "stale" : null].filter(Boolean).join(" · "), aside: t.n == null ? "—" : `${t.n}/${t.needed}`,
             value: t.score == null ? t.status : `${t.score >= 0 ? "+" : "−"}${Math.abs(t.score).toFixed(2)}`,
             valueClass: t.score == null ? "text-slate-400" : tone(t.score),
           }))} />
         </DashCard>
-        <DashCard title="Filing reads" value="—" sub="classified stocks vs SPY and QQQ at +20 and +60 days" />
+        <DashCard title="Filing reads"
+                  detail={<FilingDetail rows={data?.filings ?? []} />}>
+          <PeekRows empty="No filing reads graded yet." rows={(data?.filings ?? []).slice(0, PEEK).map(filingPeek)} />
+        </DashCard>
         <DashCard title="Graveyard" meta={String(data?.graveyard?.length ?? "—")}
                   detail={<PeekRows empty="Nothing removed." rows={graveRows(data?.graveyard ?? [])} />}>
           <PeekRows empty="Nothing removed." rows={graveRows((data?.graveyard ?? []).slice(0, PEEK))} />

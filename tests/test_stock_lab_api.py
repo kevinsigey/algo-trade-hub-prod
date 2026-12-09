@@ -130,3 +130,69 @@ def test_job_loads_the_ideas_builder_in_a_fresh_interpreter():
     code = "from tradehub.scripts import stock_lab_run as s; assert callable(s._ideas_builder())"
     done = subprocess.run([_sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-400:]
+
+
+def test_list_strips_trial_series_detail_keeps_it(tmp_path, monkeypatch):
+    from tradehub import snapshots
+    monkeypatch.setenv(snapshots.DIR_ENV, str(tmp_path))
+    snapshots.write_snapshot("stock_lab", {"as_of": "2026-12-08T23:00:00+00:00", "data_as_of": "2026-12-08",
+                                           "counts": {}, "board": [], "filings": [], "graveyard": [],
+                                           "trials": [{"id": "uw-flow", "source": "muse", "series": [{"date": "2026-12-08", "value": 1.0}]}]})
+    monkeypatch.setattr("tradehub.api.routers.lab._today", lambda: datetime(2026, 12, 9).date())
+    assert "series" not in _get("/api/lab/stocks").json()["trials"][0]
+    assert _get("/api/lab/stocks/uw-flow").json()["series"] == [{"date": "2026-12-08", "value": 1.0}]
+
+
+def test_job_grades_filing_reads(monkeypatch):
+    import numpy as np
+    import pandas as pd
+    idx = pd.bdate_range("2026-06-01", periods=40)
+    up = np.r_[100.0, np.linspace(100, 103, 21), np.full(18, 103.0)]
+
+    def closes(tickers, start, **_):
+        return pd.DataFrame({t: (up if t == "UP" else np.full(40, 100.0)) for t in tickers}, index=idx)
+    db = _db()
+    db.db["forward_file_classifications"] = [
+        {"ticker": "UP", "classification": "improved", "as_of": "2026-06-01"},
+        {"ticker": "ZZ", "classification": "intact", "as_of": "2026-06-01"}]
+    payload = stock_lab_run.run(NOW, db, ideas_fn=_ideas, closes=closes, trials_fn=lambda _s: [])
+    f = payload["filings"][0]
+    assert f["id"] == "classifications" and f["n_graded"] == 1 and f["spread_20"] == pytest.approx(3.0)
+    assert payload["counts"]["filing_n"] == 1
+
+
+def test_filing_failure_leaves_the_board(monkeypatch):
+    monkeypatch.setattr(stock_lab_run, "_filing", lambda *a: (_ for _ in ()).throw(RuntimeError("db down")))
+    payload = _run()
+    assert payload["board"] and payload["counts"]["filing_n"] is None
+
+
+def _idx_closes(up_tickers=("UP",)):
+    import numpy as np
+    import pandas as pd
+    from tradehub.workshop.data import UnknownSymbol
+    idx = pd.bdate_range("2026-06-01", periods=40)
+    up = np.r_[100.0, np.linspace(100, 103, 21), np.full(18, 103.0)]
+
+    def closes(tickers, start, **_):
+        if "BAD" in tickers:
+            raise UnknownSymbol("no daily prices for BAD")
+        return pd.DataFrame({t: (up if t in up_tickers else np.full(40, 100.0)) for t in tickers}, index=idx)
+    return closes
+
+
+def test_one_unknown_ticker_does_not_stop_the_filing_grade():
+    db = _db()
+    db.db["forward_file_classifications"] = [
+        {"ticker": "UP", "classification": "improved", "as_of": "2026-06-01"},
+        {"ticker": "BAD", "classification": "improved", "as_of": "2026-06-01"}]
+    payload = stock_lab_run.run(NOW, db, ideas_fn=_ideas, closes=_idx_closes(), trials_fn=lambda _s: [])
+    assert payload["filings"][0]["n_graded"] == 1
+
+
+
+def test_detail_route_finds_a_filing_row():
+    snapshots.write_snapshot("stock_lab", {"as_of": "2026-12-08T23:00:00+00:00", "counts": {}, "board": [],
+                                           "trials": [], "graveyard": [],
+                                           "filings": [{"id": "valuation-debates", "name": "Valuation debates"}]})
+    assert _get("/api/lab/stocks/valuation-debates").status_code == 200

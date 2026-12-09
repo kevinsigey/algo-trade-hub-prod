@@ -17,6 +17,7 @@ from tradehub.stock_lab.registry import TRIAL_ENTRIES, workshop_entry
 
 _ORDER = {"broken": 0, "lagging": 1, "on_track": 2, "pending": 3, "waiting": 4}
 _TRIAL_IDS = [e.id for e in TRIAL_ENTRIES]
+FILING_TRIALS = ("valuation-debates", "band-crossing")
 
 
 def _vs(rows: list[dict], other: list[float | None]) -> float | None:
@@ -57,7 +58,8 @@ def on_board(idea: dict) -> bool:
 
 def build_board(ideas: list[dict], specs: dict[int, dict], curves: dict[int, list[dict]],
                 shadow: dict[int, list[dict]], qqq: dict[str, float], trials: list[dict],
-                now: datetime, errors: dict[int, str] | None = None) -> dict:
+                now: datetime, errors: dict[int, str] | None = None, muse: list[dict] | None = None,
+                filing: dict | None = None) -> dict:
     """`errors`: ideas the job could not read tonight; their rows say so (status pending) instead of
     passing for a fresh record or dropping off the board."""
     errors = errors or {}
@@ -74,11 +76,48 @@ def build_board(ideas: list[dict], specs: dict[int, dict], curves: dict[int, lis
             board.append(row)
     board.sort(key=lambda r: (_ORDER[r["status"]], -r["under_days"], -r["days"]))
     graveyard.sort(key=lambda g: g["at"] or "", reverse=True)
-    stock_trials = sorted((dict(t, source="hub") for t in trials if t.get("id") in _TRIAL_IDS),
-                          key=lambda t: _TRIAL_IDS.index(t["id"]))
+    # Debates and guidance read company documents: they sit with the classifications under Filing reads.
+    hub = sorted((dict(t, source="hub") for t in trials if t.get("id") in _TRIAL_IDS),
+                 key=lambda t: _TRIAL_IDS.index(t["id"]))
+    filings = ([{"id": "classifications", "name": "Classifications vs SPY", "source": "hub", **filing}] if filing else [])
+    filings += [t for t in hub if t["id"] in FILING_TRIALS]
+    stock_trials = [t for t in hub if t["id"] not in FILING_TRIALS] + list(muse or [])
     counts = {s: sum(r["status"] == s for r in board) for s in ("on_track", "lagging", "broken")}
     counts["trials_recording"] = sum(t.get("status") == "recording" for t in stock_trials)
-    counts["filing_n"] = counts["filing_needed"] = None  # phase 2
+    counts["filing_n"] = filing["n_graded"] if filing else None
+    counts["filing_needed"] = filing["needed"] if filing else None
     days = [str(r["as_of"])[:10] for r in board if r["days"]]
     return {"as_of": now.isoformat(), "data_as_of": max(days, default=None), "counts": counts, "board": board, "trials": stock_trials,
-            "filings": [], "graveyard": graveyard}
+            "filings": filings, "graveyard": graveyard}
+
+
+MUSE_STALE_WEEKDAYS = 2
+_MUSE_STATUS = {"running": "recording", "paused": "paused", "killed": "killed", "promoted": "promoted",
+                "complete": "complete"}
+
+
+def muse_trials(now: datetime) -> list[dict]:
+    """Muse's VM trials as board rows, from the snapshots its machine key pushes (plan task 7).
+    A snapshot whose as_of is past MUSE_STALE_WEEKDAYS weekdays is kept and marked stale, never dropped."""
+    import numpy as np
+
+    from tradehub import snapshots
+
+    rows = []
+    for path in sorted(snapshots.snapshot_dir().glob("muse_trial_*.json")):
+        env = snapshots.read_snapshot(path.stem, max_age_seconds=float("inf"), now=now)
+        p = (env or {}).get("payload")
+        if not isinstance(p, dict) or "trial_id" not in p:
+            continue
+        latest = p.get("latest") or {}
+        rows.append({
+            "id": p["trial_id"], "name": p.get("name") or p["trial_id"], "source": "muse",
+            "status": _MUSE_STATUS.get(p.get("status"), p.get("status")),
+            "n": p.get("obs_count"), "needed": p.get("obs_target"), "unit": "observations",
+            "sessions": [p.get("sessions_done"), p.get("sessions_target")],
+            "score": latest.get("value"), "score_label": latest.get("detail"),
+            "stats": p.get("stats") or {}, "gates": p.get("gates") or {}, "as_of": p.get("as_of"),
+            "series": p.get("series") or [],
+            "stale": bool(np.busday_count(str(p.get("as_of"))[:10], now.date().isoformat()) > MUSE_STALE_WEEKDAYS),
+        })
+    return rows

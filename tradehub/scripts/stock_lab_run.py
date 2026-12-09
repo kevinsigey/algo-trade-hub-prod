@@ -15,8 +15,10 @@ import json
 import sys
 from datetime import UTC, date, datetime, timedelta
 
+import pandas as pd
+
 from tradehub import snapshots
-from tradehub.stock_lab.board import build_board, on_board
+from tradehub.stock_lab.board import build_board, muse_trials, on_board
 from tradehub.workshop import data
 from tradehub.workshop import store
 
@@ -54,6 +56,36 @@ def _qqq(closes, start: date) -> dict[str, float]:
     return {d.strftime("%Y-%m-%d"): float(v) for d, v in rets.items()}
 
 
+def _filing(supa, closes, now: datetime) -> dict | None:
+    """The forward-file classifications graded vs SPY/QQQ (plan task 9). None when there are none yet."""
+    from tradehub.stock_lab.filings import grade_classifications
+    from tradehub.valuation import classifications
+
+    rows, page = [], 1000
+    while True:  # PostgREST caps a read at 1000 rows: page through, or the grade runs on a partial set
+        got = (supa.table(classifications.TABLE).select("ticker,classification,as_of,recorded_at")
+               .range(len(rows), len(rows) + page - 1).execute().data or [])
+        rows += got
+        if len(got) < page:
+            break
+    rows = [r for r in rows if r.get("classification") in ("improved", "deteriorated")]
+    if not rows:
+        return grade_classifications([], pd.DataFrame(columns=["SPY", "QQQ"]), now.date())
+    start = min(date.fromisoformat(str(r["as_of"])[:10]) for r in rows) - timedelta(days=10)
+    names = sorted({str(r["ticker"]).upper() for r in rows})
+    try:
+        frame = closes(names + ["SPY", "QQQ"], start)
+    except data.UnknownSymbol:
+        # One delisted or mistyped name must not stop the grade every night: read names one by one.
+        frame = closes(["SPY", "QQQ"], start)
+        for t in names:
+            try:
+                frame = frame.join(closes([t], start)[[t]], how="left")
+            except data.UnknownSymbol:
+                print(f"stock_lab: filing reads skip {t}: no prices", flush=True)
+    return grade_classifications(rows, frame, now.date())
+
+
 def run(now: datetime, supa, *, ideas_fn=_default_ideas, closes=data.closes, trials_fn=_default_trials) -> dict:
     ideas = ideas_fn(supa)
     specs, curves, shadow, errors = {}, {}, {}, {}
@@ -74,7 +106,13 @@ def run(now: datetime, supa, *, ideas_fn=_default_ideas, closes=data.closes, tri
         qqq = _qqq(closes, date.fromisoformat(first[:10])) if first else {}
     except Exception:  # noqa: BLE001 -- no QQQ tonight: vs QQQ reads as a dash
         qqq = {}
-    payload = build_board(ideas, specs, curves, shadow, qqq, trials_fn(supa), now, errors)
+    try:
+        filing = _filing(supa, closes, now)
+    except Exception as exc:  # noqa: BLE001 -- the board still builds; the card reads as a dash
+        print(f"stock_lab: filing reads not graded: {type(exc).__name__}: {exc}", flush=True)
+        filing = None
+    payload = build_board(ideas, specs, curves, shadow, qqq, trials_fn(supa), now, errors, muse=muse_trials(now),
+                          filing=filing)
     snapshots.write_snapshot(NAME, payload, now=now)
     return payload
 
