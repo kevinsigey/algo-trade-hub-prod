@@ -61,13 +61,29 @@ def _filing(supa, closes, now: datetime) -> dict | None:
     from tradehub.stock_lab.filings import grade_classifications
     from tradehub.valuation import classifications
 
-    rows = supa.table(classifications.TABLE).select("ticker,classification,as_of").execute().data or []
+    rows, page = [], 1000
+    while True:  # PostgREST caps a read at 1000 rows: page through, or the grade runs on a partial set
+        got = (supa.table(classifications.TABLE).select("ticker,classification,as_of,recorded_at")
+               .range(len(rows), len(rows) + page - 1).execute().data or [])
+        rows += got
+        if len(got) < page:
+            break
     rows = [r for r in rows if r.get("classification") in ("improved", "deteriorated")]
     if not rows:
         return grade_classifications([], pd.DataFrame(columns=["SPY", "QQQ"]), now.date())
     start = min(date.fromisoformat(str(r["as_of"])[:10]) for r in rows) - timedelta(days=10)
-    tickers = sorted({str(r["ticker"]).upper() for r in rows} | {"SPY", "QQQ"})
-    return grade_classifications(rows, closes(tickers, start), now.date())
+    names = sorted({str(r["ticker"]).upper() for r in rows})
+    try:
+        frame = closes(names + ["SPY", "QQQ"], start)
+    except data.UnknownSymbol:
+        # One delisted or mistyped name must not stop the grade every night: read names one by one.
+        frame = closes(["SPY", "QQQ"], start)
+        for t in names:
+            try:
+                frame = frame.join(closes([t], start)[[t]], how="left")
+            except data.UnknownSymbol:
+                print(f"stock_lab: filing reads skip {t}: no prices", flush=True)
+    return grade_classifications(rows, frame, now.date())
 
 
 def run(now: datetime, supa, *, ideas_fn=_default_ideas, closes=data.closes, trials_fn=_default_trials) -> dict:

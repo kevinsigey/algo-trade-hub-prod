@@ -40,8 +40,20 @@ def _spread(calls: list[tuple[int, float]]) -> float | None:
     return (float(np.mean(up)) if up else 0.0) - (float(np.mean(dn)) if dn else 0.0)
 
 
+def latest_calls(rows: list[dict]) -> list[dict]:
+    """The store is append-only: a retried POST or a same-day correction adds a row. One call per
+    (ticker, day), the latest recorded -- the same rule band_crossing.t1_classification reads by."""
+    best: dict[tuple[str, str], dict] = {}
+    for r in rows:
+        key = (str(r.get("ticker") or "").upper(), str(r.get("as_of"))[:10])
+        if key not in best or str(r.get("recorded_at") or "") >= str(best[key].get("recorded_at") or ""):
+            best[key] = r
+    return list(best.values())
+
+
 def grade_classifications(rows: list[dict], closes: pd.DataFrame, today: date) -> dict:
     closes = closes[closes.index <= pd.Timestamp(today)]
+    rows = latest_calls(rows)
     g20, g60, q20, signed = [], [], [], []
     for r in rows:
         sign = _SIGN.get(str(r.get("classification")))

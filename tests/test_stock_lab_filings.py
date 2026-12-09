@@ -33,10 +33,10 @@ def test_grade_needs_20_days():
 
 def test_spread_sign():
     # Entry is the first close after the print: as_of IDX[0] -> entry IDX[1], +20 -> IDX[21].
-    closes = _closes(UP=_ramp(3), DN=_ramp(-1))
+    closes = _closes(UP=_ramp(3), DN=_ramp(-1), MID=_ramp(9))
     rows = [{"ticker": "UP", "classification": "improved", "as_of": str(IDX[0].date())},
             {"ticker": "DN", "classification": "deteriorated", "as_of": str(IDX[0].date())},
-            {"ticker": "UP", "classification": "intact", "as_of": str(IDX[0].date())}]  # intact is not graded
+            {"ticker": "MID", "classification": "intact", "as_of": str(IDX[0].date())}]  # intact is not graded
     out = grade_classifications(rows, closes, IDX[-1].date())
     assert out["n_graded"] == 2
     assert out["spread_20"] == pytest.approx(4.0, abs=1e-9)
@@ -78,3 +78,14 @@ def test_board_puts_document_reads_under_filings():
     assert [t["id"] for t in out["trials"]] == ["weekend-fade"]
     assert out["counts"]["filing_n"] == 7 and out["counts"]["filing_needed"] == 40
     assert out["counts"]["trials_recording"] == 1
+
+
+def test_a_corrected_or_retried_call_counts_once():
+    # Append-only store: a retry, then a same-day correction. Only the latest row for (ticker, day) counts.
+    closes = _closes(UP=_ramp(3))
+    day = str(IDX[0].date())
+    rows = [{"ticker": "UP", "classification": "improved", "as_of": day, "recorded_at": "2026-06-01T10:00:00Z"},
+            {"ticker": "UP", "classification": "improved", "as_of": day, "recorded_at": "2026-06-01T10:00:05Z"},
+            {"ticker": "UP", "classification": "deteriorated", "as_of": day, "recorded_at": "2026-06-01T12:00:00Z"}]
+    out = grade_classifications(rows, closes, IDX[-1].date())
+    assert out["n_graded"] == 1 and out["spread_20"] == pytest.approx(-3.0, abs=1e-9)

@@ -205,7 +205,7 @@ const filingPeek = (f: FilingRow) => isGrade(f)
   ? { key: f.id, label: f.name, aside: `${f.n_graded}/${f.needed}`,
       value: f.spread_20 == null ? "—" : `${pct(f.spread_20)} at 20d`, valueClass: tone(f.spread_20) }
   : { key: f.id, label: f.name, aside: f.n == null ? "—" : `${f.n}/${f.needed}`,
-      value: f.score == null ? f.status : String(f.score), valueClass: "text-slate-400" };
+      value: f.score == null ? f.status : f.score.toFixed(2), valueClass: "text-slate-400" };
 
 /** Filing reads in full: the classification spread with its band, then the two document trials. */
 function FilingDetail({ rows }: { rows: FilingRow[] }) {

@@ -42,7 +42,7 @@ def lab_stocks() -> dict:
 @router.get("/api/lab/stocks/{entry_id}", tags=["Strategy Lab"])
 def lab_stock(entry_id: str) -> dict:
     payload = _payload()
-    for group in ("board", "trials", "graveyard"):
+    for group in ("board", "trials", "filings", "graveyard"):
         for row in payload.get(group, []):
             if row.get("id") == entry_id:
                 return {**row, "group": group, "as_of": row.get("as_of") or payload["as_of"]}
