@@ -128,6 +128,24 @@ describe("Strategy Lab Stocks tab", () => {
     expect(within(card).getByText("Weekend fade")).toBeInTheDocument();
   });
 
+  it("filing reads card shows n/needed and spread", async () => {
+    serve({ ...BOARD, counts: { ...BOARD.counts, filing_n: 7, filing_needed: 40 },
+      filings: [
+        { id: "classifications", name: "Classifications vs SPY", source: "hub", n_graded: 7, needed: 40, spread_20: 1.234,
+          spread_60: null, vs_qqq_20: -0.5, band: null, verdict: "too early", pass_bar: 0.5, unit: "%" },
+        { id: "valuation-debates", name: "Valuation debates", source: "hub", n: 3, needed: 30, status: "recording",
+          score: 0.67, score_label: "pass rate" }] });
+    show();
+    const card = await screen.findByRole("region", { name: "Filing reads" });
+    expect(within(card).getByText("7/40")).toBeInTheDocument();
+    expect(within(card).getByText("+1.2% at 20d")).toBeInTheDocument();
+    expect(within(card).getByText("Valuation debates")).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "Open Filing reads" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/too early/)).toBeInTheDocument();
+    expect(within(dialog).getByText("−0.5%")).toBeInTheDocument();
+  });
+
   it("the All ideas card shows no borrowed count", async () => {
     serve(); show();
     const card = await screen.findByRole("region", { name: "All ideas" });
