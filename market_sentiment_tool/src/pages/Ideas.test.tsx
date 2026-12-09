@@ -457,11 +457,11 @@ describe("Ideas, signed in as the owner (the old Workshop list)", () => {
 });
 
 describe("Workshop routes", () => {
-  it("/workshop lands on Ideas and the nav has no Workshop entry", async () => {
+  it("/workshop lands on Strategy Lab's Stocks tab and the nav has no Workshop entry", async () => {
     serveRoutes({ "/api/ideas": [] });
     window.history.pushState({}, "", "/workshop");
     await act(async () => { render(<App />); });
-    expect(await screen.findByRole("heading", { name: "Ideas" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Strategy Lab" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^workshop$/i })).not.toBeInTheDocument();
   });
 

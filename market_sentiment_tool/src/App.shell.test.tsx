@@ -200,7 +200,7 @@ describe("the Admin group behind its lock (step 14)", () => {
     expect(within(rail).queryByRole("link", { name: /^screening$/i })).toBeNull();
     expect(within(rail).queryByRole("link", { name: /^health$/i })).toBeNull();
     // The public groups are untouched by the lock.
-    expect(within(rail).getByRole("link", { name: /^strategies$/i })).toHaveAttribute("href", "/strategies");
+    expect(within(rail).getByRole("link", { name: /^strategy lab$/i })).toHaveAttribute("href", "/strategies");
   });
 });
 

@@ -451,7 +451,8 @@ function ToneCard() {
   );
 }
 
-export default function Ideas() {
+/** `embedded`: drawn inside a Strategy Lab full view, which owns the title. */
+export default function Ideas({ embedded = false }: { embedded?: boolean } = {}) {
   const session = useAdminSession();
   const admin = session === "admin";
   const to = (id: number) => `/ideas/${id}`;
@@ -515,12 +516,14 @@ export default function Ideas() {
       }));
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-5 md:px-6">
+    <div className={embedded ? "" : "mx-auto max-w-7xl px-4 py-5 md:px-6"}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Ideas</h1>
-          <p className="mt-1 text-sm text-slate-400">What still passes leads. Everything removed stays on the record.</p>
-        </div>
+        {!embedded && (
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-white">Ideas</h1>
+            <p className="mt-1 text-sm text-slate-400">What still passes leads. Everything removed stays on the record.</p>
+          </div>
+        )}
         {admin && (
           <button type="button" onClick={() => setNewOpen(true)} aria-haspopup="dialog"
                   className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-sm font-medium text-emerald-300 hover:bg-emerald-500/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400">

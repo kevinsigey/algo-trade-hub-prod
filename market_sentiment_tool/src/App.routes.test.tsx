@@ -206,11 +206,13 @@ describe("the sidebar link and the route agree", () => {
     expect(screen.queryByRole("link", { name: /^models$/i })).not.toBeInTheDocument();
   });
 
-  it("resolves /ideas to the public Ideas record", async () => {
+  it("sends /ideas to Strategy Lab's Stocks tab", async () => {
     await renderAppAt("/ideas");
 
-    expect(screen.getByRole("heading", { name: "Ideas", level: 1 })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /^ideas$/i })).toHaveAttribute("href", "/ideas");
+    expect(window.location.pathname).toBe("/strategies");
+    expect(window.location.search).toBe("?tab=stocks");
+    expect(screen.getByRole("heading", { name: "Strategy Lab", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^strategy lab$/i })).toHaveAttribute("href", "/strategies");
   });
 
   it("resolves /journal to the prediction journal", async () => {
