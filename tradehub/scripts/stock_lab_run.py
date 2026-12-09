@@ -18,6 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 import pandas as pd
 
 from tradehub import snapshots
+from tradehub.stock_lab import books
 from tradehub.stock_lab.board import build_board, muse_trials, on_board
 from tradehub.workshop import data
 from tradehub.workshop import store
@@ -114,6 +115,10 @@ def run(now: datetime, supa, *, ideas_fn=_default_ideas, closes=data.closes, tri
     payload = build_board(ideas, specs, curves, shadow, qqq, trials_fn(supa), now, errors, muse=muse_trials(now),
                           filing=filing)
     snapshots.write_snapshot(NAME, payload, now=now)
+    try:  # Broken ideas: paper orders off and an alert (plan task 10). Never stops the board.
+        payload["demoted"] = [list(m) for m in books.apply_demotions(supa, payload["board"])]
+    except Exception as exc:  # noqa: BLE001
+        print(f"stock_lab: demotions not run: {type(exc).__name__}: {exc}", flush=True)
     return payload
 
 
