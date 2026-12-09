@@ -182,12 +182,15 @@ The random idea sweeps are renamed from "Lab" to "sweep" in visible copy (titles
 - Snapshots rather than tables, so there is no migration.
 - Visible copy renames "Lab" sweeps to "sweep".
 
-## Open for Kevin (does not block phase 1)
+## Decided by Kevin later on 2026-12-08 (paper books only; phase 3 of the plan)
 
-- **Broken as a real exit:** phase 1 only *shows* Broken. Making the autotrader actually drop a Broken idea
-  from its book changes trading behaviour, so it waits for Kevin's go.
-- **Book roles:** splitting $1M into the hold book and Main into the active-plays book is a portfolio change,
-  separate from this page. See the session note.
+- **Book roles:** $1M is the hold book (hold, wrap and ballast ideas judged by the range). Main is the active
+  book (timed, per-trade and options plays).
+- **Demote failing ideas:** a Broken idea is switched off its book (closing its shares) with an alert.
+  Passing ideas raise an alert; promoting a hold idea stays Kevin's go-live tap until a pass rule for holds is
+  preregistered.
+- **Muse:** the running trials stay on Muse and feed the hub until their checkpoints. New trials start in the
+  hub.
 
 ## Settled after the builder check (Claude's calls, checked against code and live data 2026-12-08)
 
