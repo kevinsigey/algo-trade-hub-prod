@@ -44,7 +44,8 @@ def _row(idea: dict, spec: dict, curve: list[dict] | None, days: list[dict], qqq
         "claim": live_meta.get("claim"), "critic": idea.get("critic") or None,
         "since": days[0]["day"] if days else None, "as_of": days[-1]["day"] if days else live_meta.get("as_of"),
         "spec": entry.spec,
-        "daily": [{k: r.get(k) for k in ("day", "ret", "bench", "spy")} for r in days],
+        "daily": [{**{k: r.get(k) for k in ("day", "ret", "bench", "spy")}, "qqq": qqq.get(str(r["day"])[:10])}
+                  for r in days],
     }
 
 

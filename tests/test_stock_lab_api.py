@@ -83,6 +83,7 @@ def test_entry_detail_has_daily():
     _run()
     body = _get("/api/lab/stocks/idea-58").json()
     assert [d["day"] for d in body["daily"]] == ["2026-12-07", "2026-12-08"]
+    assert body["daily"][0]["qqq"] == pytest.approx(0.02)
 
 
 def test_entry_detail_404_unknown():
