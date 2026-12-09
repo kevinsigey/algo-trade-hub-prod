@@ -78,9 +78,9 @@ describe("Strategy Lab Stocks tab", () => {
   });
 
   it("an idea the job could not read says so", async () => {
-    serve({ ...BOARD, board: [row(9, { status: "pending", error: "RuntimeError: db hiccup" })] }); show();
+    serve({ ...BOARD, board: [row(9, { status: "pending", error: "RuntimeError" })] }); show();
     fireEvent.click(within(await board()).getByRole("button", { name: /Open Idea 9/ }));
-    expect(await screen.findByText(/Not read tonight: RuntimeError: db hiccup/)).toBeInTheDocument();
+    expect(await screen.findByText(/Not read tonight: RuntimeError/)).toBeInTheDocument();
   });
 
   it("the graveyard opens to every removed idea", async () => {

@@ -113,7 +113,7 @@ def test_one_bad_idea_does_not_sink_the_run(monkeypatch):
     monkeypatch.setattr(stock_lab_run.store, "shadow_days", boom)
     payload = _run()
     row = payload["board"][0]
-    assert row["idea_id"] == 58 and row["status"] == "pending" and "db hiccup" in row["error"]
+    assert row["idea_id"] == 58 and row["status"] == "pending" and row["error"] == "RuntimeError"
 
 
 def test_qqq_fetch_failure_leaves_vs_qqq_empty():

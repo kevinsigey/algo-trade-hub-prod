@@ -57,8 +57,10 @@ def run(now: datetime, supa, *, ideas_fn=_default_ideas, closes=data.closes, tri
             specs[idea["id"]] = (got or {}).get("spec") or {}
             curves[idea["id"]] = ((got or {}).get("result") or {}).get("curve") or []
             shadow[idea["id"]] = sorted(store.shadow_days(supa, idea["id"]), key=lambda r: r["day"])
-        except Exception as exc:  # noqa: BLE001 -- shown on its row, retried tomorrow
-            errors[idea["id"]] = f"{type(exc).__name__}: {exc}"
+        except Exception as exc:  # noqa: BLE001 -- retried tomorrow
+            # Full text to the job log only; the public row gets the class name (no DB detail leaks).
+            print(f"stock_lab: idea {idea['id']} not read: {type(exc).__name__}: {exc}", flush=True)
+            errors[idea["id"]] = type(exc).__name__
     first = min((rows[0]["day"] for rows in shadow.values() if rows), default=None)
     try:
         qqq = _qqq(closes, date.fromisoformat(first[:10])) if first else {}
