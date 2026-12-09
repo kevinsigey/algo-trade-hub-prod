@@ -283,3 +283,14 @@ def test_table_shadows_are_announced_from_their_band_once(scorer, monkeypatch, c
     assert [(a["version"], a["event"]) for a in alerts] == [("v2-blend-shadow", "eligible")]
     report = {c["version"]: c for c in json.loads(capsys.readouterr().out)["candidates"]}
     assert report["oil-big-gap-v1"] == {"version": "oil-big-gap-v1", "killed": True, "scored": False}
+
+
+def test_silver_late_trades_silver_only_from_its_prereg():
+    from datetime import UTC, datetime
+
+    from tradehub import fifteen_candidates as fc
+    c = fc.CANDIDATES["v8-silver-late-shadow"]
+    assert c.dial_for(fc.SILVER) == fc._LATE
+    assert all(c.dial_for(s) is None for s in (fc.WTI, fc.BRENT, fc.GOLD, fc.NATGAS, fc.COPPER))
+    assert c.prereg_at == datetime(2026, 12, 9, 1, tzinfo=UTC)
+    assert c.band_family == fc.BOARD_FAMILY

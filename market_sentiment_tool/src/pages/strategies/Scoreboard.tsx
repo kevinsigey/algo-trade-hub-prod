@@ -52,6 +52,7 @@ const RULES: Record<string, [name: string, what: string]> = {
   "v4-per-commodity-shadow": ["Best minute per market", "Each market at its own best minute and bar"],
   "v4-side50-shadow": ["Model favors the side", "Oil buys only on sides the model gives 50%+"],
   "v7-side50-late-shadow": ["Model favors the side, 1 min late", "The same oil rule, bought a minute late at the real ask"],
+  "v8-silver-late-shadow": ["Silver, late entry", "Silver only, entering at minutes 11–13; scored fresh from Dec 9"],
   "v4-spread3-shadow": ["Wide quotes only", "Oil buys only when the quote is 3¢+ wide"],
   "oil-trend-agree-v1": ["Agrees with last move", "Oil trades only when they agree with the last 15-minute move"],
   "oil-big-gap-v1": ["15-point gap or more", "Oil buys only when the model's gap is 15+ points"],

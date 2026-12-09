@@ -157,6 +157,7 @@ GAS_MOVE_GATE = 0.5
 GAS_PREREG_AT = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
 GAS_BAND_FAMILY = 2             # the prereg's own family: these two candidates
 SIDE50_LATE_PREREG_AT = datetime(2026, 12, 2, 0, 0, tzinfo=UTC)
+SILVER_LATE_PREREG_AT = datetime(2026, 12, 9, 1, 0, tzinfo=UTC)
 _N = __import__("statistics").NormalDist()
 
 
@@ -224,6 +225,13 @@ CANDIDATES.update({
         per_series={s: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, min_side_prob=0.50, late_min=1)
                     for s in (WTI, BRENT)},
         prereg_at=SIDE50_LATE_PREREG_AT, band_family=BOARD_FAMILY),
+    # Silver alone at minutes 11-13 (Kevin, 2026-12-08; prereg
+    # docs/superpowers/specs/2026-12-08-silver-late-prereg.md): the
+    # dropped late-entry rule's best market, scored fresh. Picked as the
+    # best of the board, so its band is widened for the whole board.
+    "v8-silver-late-shadow": Candidate(
+        default=None, per_series={SILVER: _LATE},
+        prereg_at=SILVER_LATE_PREREG_AT, band_family=BOARD_FAMILY),
 })
 
 
