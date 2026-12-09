@@ -5,10 +5,11 @@ the app in main.py includes this router, so every path is unchanged.
 
 import datetime as _dt
 import logging
+import math
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from tradehub.api.dependencies import get_supabase
 
@@ -638,7 +639,7 @@ def machine_record_classification(body: _ClassificationIn,
 
 
 class _TrialLatest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     date: _dt.date
     value: float | None = None
     detail: str | None = Field(default=None, max_length=500)
@@ -651,14 +652,15 @@ class _TrialGates(BaseModel):
 
 
 class _TrialPoint(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     date: _dt.date
     value: float
 
 
 class _TrialSnapshotIn(BaseModel):
-    """A Muse VM trial's whole state (Strategy Lab plan task 7): sent in full each run, stored as is."""
-    model_config = ConfigDict(extra="forbid")
+    """A Muse VM trial's whole state (Strategy Lab plan task 7): sent in full each run, stored as is.
+    No NaN or infinity anywhere: a stored one would break the public board's JSON every night."""
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     trial_id: str = Field(pattern=r"^[a-z0-9-]{3,40}$")
     name: str = Field(min_length=1, max_length=120)
@@ -672,6 +674,21 @@ class _TrialSnapshotIn(BaseModel):
     latest: _TrialLatest
     gates: _TrialGates
     series: list[_TrialPoint] = Field(max_length=2000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_raw_non_finite(cls, data):
+        # A NaN/inf left in the request makes the 422 itself unencodable (a 500). Turn each into its
+        # name as a string: the float fields then refuse it with an ordinary, JSON-safe 422.
+        def clean(v):
+            if isinstance(v, float) and not math.isfinite(v):
+                return str(v)
+            if isinstance(v, dict):
+                return {k: clean(x) for k, x in v.items()}
+            if isinstance(v, list):
+                return [clean(x) for x in v]
+            return v
+        return clean(data)
 
 
 @router.post("/api/v1/lab/trial-snapshot", tags=["Machine API"], status_code=201)

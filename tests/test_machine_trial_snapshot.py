@@ -79,3 +79,20 @@ def test_board_includes_muse_trial_and_marks_stale(env):
     board = build_board([], {}, {}, {}, {}, [], datetime(2026, 12, 9, 23, tzinfo=UTC), muse=rows)
     assert [t["id"] for t in board["trials"]] == ["retest-short", "uw-flow"]
     assert board["counts"]["trials_recording"] == 2
+
+
+@pytest.mark.parametrize("raw", [
+    '"stats": {"mean_r": NaN}', '"stats": {"mean_r": Infinity}',
+    '"latest": {"date": "2026-12-08", "value": NaN, "detail": null}',
+    '"series": [{"date": "2026-12-08", "value": -Infinity}]',
+])
+def test_non_finite_numbers_422_nothing_stored(env, raw):
+    # A NaN stored in the snapshot would break the public board's JSON every night (security review).
+    import json
+    c, client, tmp = env
+    key = raw.split(":")[0].strip('"')
+    base = json.dumps({k: v for k, v in BODY.items() if k != key})
+    resp = client.post(URL, headers={**_key(c), "Content-Type": "application/json"},
+                       content=base[:-1] + ", " + raw + "}")
+    assert resp.status_code == 422, resp.text
+    assert not list(tmp.glob("muse_trial_*"))
