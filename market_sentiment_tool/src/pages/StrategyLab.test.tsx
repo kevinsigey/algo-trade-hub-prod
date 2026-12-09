@@ -12,20 +12,25 @@ afterEach(cleanup);
 const at = (url: string) => render(<MemoryRouter initialEntries={[url]}><StrategyLab /></MemoryRouter>);
 
 describe("Strategy Lab", () => {
-  it("renders Stocks by default under one Strategy Lab heading", () => {
+  it("opens on Prediction markets under one Strategy Lab heading (Kevin, 2026-12-08)", () => {
     at("/strategies");
     expect(screen.getByRole("heading", { name: "Strategy Lab", level: 1 })).toBeInTheDocument();
+    expect(screen.getByText("markets body true")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Prediction markets" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("?tab=stocks renders the stock board", () => {
+    at("/strategies?tab=stocks");
     expect(screen.getByText("stocks body")).toBeInTheDocument();
   });
 
-  it("?tab=markets renders the existing Strategies content, embedded", () => {
-    at("/strategies?tab=markets");
-    expect(screen.getByText("markets body true")).toBeInTheDocument();
-  });
-
-  it("switches tabs from the control", () => {
+  it("switches tabs from the control, which sits with the title", () => {
     at("/strategies");
-    fireEvent.click(screen.getByRole("button", { name: "Prediction markets" }));
-    expect(screen.getByText("markets body true")).toBeInTheDocument();
+    const title = screen.getByRole("heading", { name: "Strategy Lab", level: 1 });
+    const control = screen.getByRole("group", { name: "Strategy Lab tab" });
+    expect(title.parentElement).toBe(control.parentElement);
+    fireEvent.click(screen.getByRole("button", { name: "Stocks" }));
+    expect(screen.getByText("stocks body")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stocks" })).toHaveAttribute("aria-pressed", "true");
   });
 });
