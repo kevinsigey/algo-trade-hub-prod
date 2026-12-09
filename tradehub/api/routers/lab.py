@@ -35,7 +35,8 @@ def lab_stocks() -> dict:
     as_of = date.fromisoformat(str(payload.get("data_as_of") or payload["as_of"])[:10])
     stale = int(np.busday_count(as_of, _today())) > 1
     board = [{k: v for k, v in r.items() if k != "daily"} for r in payload["board"]]
-    return {**payload, "board": board, "stale": stale}
+    trials = [{k: v for k, v in t.items() if k != "series"} for t in payload.get("trials", [])]
+    return {**payload, "board": board, "trials": trials, "stale": stale}
 
 
 @router.get("/api/lab/stocks/{entry_id}", tags=["Strategy Lab"])

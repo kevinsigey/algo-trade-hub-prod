@@ -13,7 +13,8 @@ export interface BoardRow {
   error?: string;
 }
 export interface LabTrial { id: string; name: string; n: number | null; needed: number; unit: string; status: string;
-                            score: number | null; score_label: string | null; note?: string | null; source: string }
+                            score: number | null; score_label: string | null; note?: string | null; source: string;
+                            /** Muse trials: past 2 weekdays since its last push. */ stale?: boolean }
 export interface LabBoard {
   /** as_of: when the job ran; data_as_of: the newest shadow day on the board, which dates it. */
   as_of: string; data_as_of?: string | null; stale: boolean;

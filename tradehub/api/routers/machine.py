@@ -3,7 +3,9 @@
 the app in main.py includes this router, so every path is unchanged.
 """
 
+import datetime as _dt
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -633,6 +635,64 @@ def machine_record_classification(body: _ClassificationIn,
     return {"recorded": recorded,
             "current": band_crossing.t1_classification(supabase,
                                                        row["ticker"])}
+
+
+class _TrialLatest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    date: _dt.date
+    value: float | None = None
+    detail: str | None = Field(default=None, max_length=500)
+
+
+class _TrialGates(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    promote: str = Field(max_length=500)
+    kill: str = Field(max_length=500)
+
+
+class _TrialPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    date: _dt.date
+    value: float
+
+
+class _TrialSnapshotIn(BaseModel):
+    """A Muse VM trial's whole state (Strategy Lab plan task 7): sent in full each run, stored as is."""
+    model_config = ConfigDict(extra="forbid")
+
+    trial_id: str = Field(pattern=r"^[a-z0-9-]{3,40}$")
+    name: str = Field(min_length=1, max_length=120)
+    status: Literal["running", "paused", "killed", "promoted", "complete"]
+    as_of: _dt.date
+    sessions_done: int = Field(ge=0)
+    sessions_target: int = Field(ge=0)
+    obs_count: int = Field(ge=0)
+    obs_target: int = Field(ge=0)
+    stats: dict[str, float | None] = Field(max_length=40)
+    latest: _TrialLatest
+    gates: _TrialGates
+    series: list[_TrialPoint] = Field(max_length=2000)
+
+
+@router.post("/api/v1/lab/trial-snapshot", tags=["Machine API"], status_code=201)
+def machine_trial_snapshot(body: _TrialSnapshotIn, authorization: str | None = Header(None),
+                           supabase=Depends(get_supabase)):
+    """Store one Muse trial's snapshot (`trials:write` scope; rate-limited and audited like every machine
+    route). The nightly stock_lab job lists it on the Strategy Lab board with source "muse". Paper research
+    only: nothing here places or sizes an order."""
+    from tradehub import snapshots
+    from tradehub.api import machine_api, machine_keys
+
+    if supabase is None:
+        raise HTTPException(status_code=503, detail="database unavailable")
+    route = "POST /api/v1/lab/trial-snapshot"
+    key = machine_api.authenticate(supabase, authorization)
+    machine_api.check_rate_limit(key)
+    machine_api.require_scope(supabase, key, "trials:write", route)
+    snapshots.write_snapshot(f"muse_trial_{body.trial_id}", body.model_dump(mode="json"))
+    machine_keys.record_event(supabase, key["id"], route, "stored",
+                              detail=f"{body.trial_id} {body.as_of} {len(body.series)} points")
+    return {"stored": body.trial_id, "as_of": body.as_of.isoformat()}
 
 
 class _ForecastCardIn(BaseModel):

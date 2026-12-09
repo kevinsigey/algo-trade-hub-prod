@@ -130,3 +130,14 @@ def test_job_loads_the_ideas_builder_in_a_fresh_interpreter():
     code = "from tradehub.scripts import stock_lab_run as s; assert callable(s._ideas_builder())"
     done = subprocess.run([_sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-400:]
+
+
+def test_list_strips_trial_series_detail_keeps_it(tmp_path, monkeypatch):
+    from tradehub import snapshots
+    monkeypatch.setenv(snapshots.DIR_ENV, str(tmp_path))
+    snapshots.write_snapshot("stock_lab", {"as_of": "2026-12-08T23:00:00+00:00", "data_as_of": "2026-12-08",
+                                           "counts": {}, "board": [], "filings": [], "graveyard": [],
+                                           "trials": [{"id": "uw-flow", "source": "muse", "series": [{"date": "2026-12-08", "value": 1.0}]}]})
+    monkeypatch.setattr("tradehub.api.routers.lab._today", lambda: datetime(2026, 12, 9).date())
+    assert "series" not in _get("/api/lab/stocks").json()["trials"][0]
+    assert _get("/api/lab/stocks/uw-flow").json()["series"] == [{"date": "2026-12-08", "value": 1.0}]

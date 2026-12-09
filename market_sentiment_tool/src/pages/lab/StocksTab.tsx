@@ -259,7 +259,7 @@ export default function StocksTab() {
       <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
         <DashCard title="Trials">
           <PeekRows empty="No stock trials." rows={(data?.trials ?? []).slice(0, PEEK).map((t) => ({
-            key: t.id, label: t.name, aside: t.n == null ? "—" : `${t.n}/${t.needed}`,
+            key: t.id, label: [t.name, t.source === "muse" ? "Muse" : null, t.stale ? "stale" : null].filter(Boolean).join(" · "), aside: t.n == null ? "—" : `${t.n}/${t.needed}`,
             value: t.score == null ? t.status : `${t.score >= 0 ? "+" : "−"}${Math.abs(t.score).toFixed(2)}`,
             valueClass: t.score == null ? "text-slate-400" : tone(t.score),
           }))} />

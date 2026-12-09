@@ -118,6 +118,16 @@ describe("Strategy Lab Stocks tab", () => {
     expect(within(await screen.findByRole("dialog")).getByText("Gone 6")).toBeInTheDocument();
   });
 
+  it("a Muse trial says where it comes from and when it is stale", async () => {
+    serve({ ...BOARD, trials: [...BOARD.trials,
+      { id: "uw-flow", name: "UW flow", n: 9, needed: 60, unit: "observations", status: "recording",
+        score: 0.4, score_label: null, source: "muse", stale: true }] });
+    show();
+    const card = await screen.findByRole("region", { name: "Trials" });
+    expect(within(card).getByText("UW flow · Muse · stale")).toBeInTheDocument();
+    expect(within(card).getByText("Weekend fade")).toBeInTheDocument();
+  });
+
   it("the All ideas card shows no borrowed count", async () => {
     serve(); show();
     const card = await screen.findByRole("region", { name: "All ideas" });

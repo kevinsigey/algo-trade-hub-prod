@@ -16,7 +16,7 @@ import sys
 from datetime import UTC, date, datetime, timedelta
 
 from tradehub import snapshots
-from tradehub.stock_lab.board import build_board, on_board
+from tradehub.stock_lab.board import build_board, muse_trials, on_board
 from tradehub.workshop import data
 from tradehub.workshop import store
 
@@ -74,7 +74,7 @@ def run(now: datetime, supa, *, ideas_fn=_default_ideas, closes=data.closes, tri
         qqq = _qqq(closes, date.fromisoformat(first[:10])) if first else {}
     except Exception:  # noqa: BLE001 -- no QQQ tonight: vs QQQ reads as a dash
         qqq = {}
-    payload = build_board(ideas, specs, curves, shadow, qqq, trials_fn(supa), now, errors)
+    payload = build_board(ideas, specs, curves, shadow, qqq, trials_fn(supa), now, errors, muse=muse_trials(now))
     snapshots.write_snapshot(NAME, payload, now=now)
     return payload
 
