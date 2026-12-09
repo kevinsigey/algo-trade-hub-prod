@@ -618,7 +618,8 @@ def gate_check(spec: IdeaSpec, frame: pd.DataFrame, data_end: date, size_pct: fl
     new data exists; only a complete absence of new data still waits."""
     new = frame[frame.index > pd.Timestamp(data_end)]
     reasons: list[str] = []
-    per = None if size_pct is None else size_pct * max(spec.hold_weights().values(), default=0)
+    biggest = max(spec.hold_weights().values(), default=1 / max(len(spec.short), 1))  # shorts-only: equal shares
+    per = None if size_pct is None else size_pct * biggest
     size_ok = None if per is None else per <= MAX_POSITION_PCT
     if size_ok is False:
         reasons.append(f"each position would be {per:.0f}% of the account; the limit is {MAX_POSITION_PCT}%")

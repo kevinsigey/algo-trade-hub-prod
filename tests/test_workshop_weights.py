@@ -58,3 +58,10 @@ def test_gate_sizes_the_largest_position():
     assert engine.MAX_POSITION_PCT == 25
     assert eq["size_ok"] is True and w["size_ok"] is False
     assert "36%" in w["reasons"][-1] or any("36%" in r for r in w["reasons"])
+
+
+def test_gate_sizes_a_shorts_only_idea_by_equal_shares():
+    frame = pd.DataFrame({"ret": [0.0], "bench": [0.0], "spy": [0.0], "on": [True]},
+                         index=[pd.Timestamp("2030-01-02")])
+    g = engine.gate_check(_spec(hold=[], short=["AAA", "BBB"]), frame, pd.Timestamp("2029-12-31").date(), 60)
+    assert g["size_ok"] is False  # 30% each
