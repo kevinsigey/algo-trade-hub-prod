@@ -2,9 +2,8 @@ import { useSearchParams } from "react-router-dom";
 
 import Strategies from "@/pages/Strategies";
 import StocksTab from "@/pages/lab/StocksTab";
-import { Segments } from "@/pages/portfolio/shared";
 
-const TABS = ["stocks", "markets"] as const;
+const TABS = ["markets", "stocks"] as const;
 type Tab = (typeof TABS)[number];
 const TAB_LABEL: Record<Tab, string> = { stocks: "Stocks", markets: "Prediction markets" };
 
@@ -15,7 +14,8 @@ const TAB_LABEL: Record<Tab, string> = { stocks: "Stocks", markets: "Prediction 
  */
 export default function StrategyLab() {
   const [params, setParams] = useSearchParams();
-  const tab: Tab = params.get("tab") === "markets" ? "markets" : "stocks";
+  // Opens on Prediction markets (Kevin, 2026-12-08); /ideas and old links land on ?tab=stocks.
+  const tab: Tab = params.get("tab") === "stocks" ? "stocks" : "markets";
   const pick = (t: Tab) => {
     const next = new URLSearchParams(params);
     next.set("tab", t);
@@ -23,9 +23,17 @@ export default function StrategyLab() {
   };
   return (
     <div className="mx-auto max-w-7xl px-4 py-3 sm:py-5 md:px-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">Strategy Lab</h1>
-        <Segments label="Strategy Lab tab" options={TABS} value={tab} onChange={pick} render={(t) => TAB_LABEL[t]} />
+        {/* The tab switch sits with the title, in a box, the current tab lit (Kevin, 2026-12-08). */}
+        <div role="group" aria-label="Strategy Lab tab" className="flex rounded-lg border border-slate-700 bg-slate-950/60 p-0.5">
+          {TABS.map((t) => (
+            <button key={t} type="button" aria-pressed={t === tab} onClick={() => pick(t)}
+                    className={`rounded-md px-3 py-1 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 ${t === tab ? "bg-slate-700 font-semibold text-white ring-1 ring-emerald-400/60" : "text-slate-400 hover:text-white"}`}>
+              {TAB_LABEL[t]}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="mt-2">{tab === "markets" ? <Strategies embedded /> : <StocksTab />}</div>
     </div>

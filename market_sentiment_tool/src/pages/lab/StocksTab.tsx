@@ -112,11 +112,49 @@ function Detail({ row, onClose }: { row: BoardRow; onClose: () => void }) {
   );
 }
 
-function AllRows({ rows, onOpen }: { rows: BoardRow[]; onOpen: (r: BoardRow) => void }) {
+/** Board sorting (Kevin, 2026-12-08). "status" is the server's order: Broken first, then most days under. */
+type SortKey = "label" | "kind" | "days" | "return_pct" | "vs_spy" | "vs_qqq" | "status";
+type Sort = { key: SortKey; dir: "asc" | "desc" };
+const COLS: [SortKey, string][] = [["label", "Idea"], ["kind", "Kind"], ["days", "Days"], ["return_pct", "Return"],
+  ["vs_spy", "vs SPY"], ["vs_qqq", "vs QQQ"], ["status", "Status"]];
+const TEXT_KEYS: SortKey[] = ["label", "kind", "status"];  // first click A→Z / server order; numbers start best first
+
+function sortRows(rows: BoardRow[], { key, dir }: Sort): BoardRow[] {
+  const at = new Map(rows.map((r, i) => [r.id, i]));
+  const val = (r: BoardRow): number | string | null =>
+    key === "status" ? at.get(r.id)! : key === "label" ? r.label : key === "kind" ? KIND[r.kind] : r[key];
+  return [...rows].sort((a, b) => {
+    const x = val(a), y = val(b);
+    if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;  // blanks last either way
+    const c = typeof x === "string" ? x.localeCompare(String(y)) : x - (y as number);
+    return dir === "asc" ? c : -c;
+  });
+}
+
+const nextSort = (s: Sort, key: SortKey): Sort =>
+  s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: TEXT_KEYS.includes(key) ? "asc" : "desc" };
+
+function SortHead({ col, label, sort, onSort, as: Tag = "span" }: {
+  col: SortKey; label: string; sort: Sort; onSort: (k: SortKey) => void; as?: "span" | "th";
+}) {
+  const on = sort.key === col;
+  return (
+    <Tag aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : "none"} className="text-left font-normal">
+      <button type="button" onClick={() => onSort(col)} aria-label={`Sort by ${label}`}
+              className={`hover:text-white ${on ? "text-slate-200" : ""}`}>
+        {label}{on ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}
+      </button>
+    </Tag>
+  );
+}
+
+function AllRows({ rows, onOpen, sort, onSort }: {
+  rows: BoardRow[]; onOpen: (r: BoardRow) => void; sort: Sort; onSort: (k: SortKey) => void;
+}) {
   return (
     <table className="w-full text-xs tabular-nums">
       <thead className="text-left text-slate-500">
-        <tr><th className="py-1">Idea</th><th>Kind</th><th>Days</th><th>Return</th><th>vs SPY</th><th>vs QQQ</th><th>Status</th></tr>
+        <tr>{COLS.map(([k, l]) => <SortHead key={k} as="th" col={k} label={l} sort={sort} onSort={onSort} />)}</tr>
       </thead>
       <tbody className="divide-y divide-slate-800 text-slate-300">
         {rows.map((r) => (
@@ -171,7 +209,9 @@ export default function StocksTab() {
   const [open, setOpen] = useState<BoardRow | null>(null);
   const [all, setAll] = useState(false);
   const [ideas, setIdeas] = useState(false);
-  const rows = data?.board ?? [];
+  const [sort, setSort] = useState<Sort>({ key: "status", dir: "asc" });
+  const onSort = (k: SortKey) => setSort((s) => nextSort(s, k));
+  const rows = sortRows(data?.board ?? [], sort);
   const c = data?.counts;
 
   return (
@@ -196,7 +236,7 @@ export default function StocksTab() {
           )}
         </div>
         <div className="mt-1 hidden grid-cols-[minmax(0,1fr)_3.5rem_2.5rem_4rem_4rem_4rem_8.5rem_5rem] gap-2 text-[11px] text-slate-500 sm:grid">
-          <span>Idea</span><span>Kind</span><span>Days</span><span>Return</span><span>vs SPY</span><span>vs QQQ</span><span>Status</span><span>Range</span>
+          {COLS.map(([k, l]) => <SortHead key={k} col={k} label={l} sort={sort} onSort={onSort} />)}<span>Range</span>
         </div>
         <ul className="divide-y divide-slate-800/70 text-xs tabular-nums">
           {rows.slice(0, PEEK).map((r) => (
@@ -233,7 +273,7 @@ export default function StocksTab() {
 
       {all && (
         <FullView title="Stock ideas on paper" onClose={() => setAll(false)}>
-          <AllRows rows={rows} onOpen={(r) => setOpen(r)} />
+          <AllRows rows={rows} onOpen={(r) => setOpen(r)} sort={sort} onSort={onSort} />
         </FullView>
       )}
       {open && <Detail row={open} onClose={() => setOpen(null)} />}

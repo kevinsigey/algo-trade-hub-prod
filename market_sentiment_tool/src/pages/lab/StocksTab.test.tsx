@@ -41,6 +41,33 @@ const board = () => screen.findByRole("region", { name: "Stock ideas on paper" }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); auth.status = "anon"; });
 
 describe("Strategy Lab Stocks tab", () => {
+  it("sorts the board by a metric, best first, then flips on a second click; blanks stay last", async () => {
+    serve({ ...BOARD, board: [row(1, { return_pct: 1 }), row(2, { return_pct: 5 }), row(3, { return_pct: null }),
+                              row(4, { return_pct: -3 })] });
+    show();
+    const list = await board();
+    const order = () => within(list).getAllByRole("button", { name: /^Open Idea/ }).map((b) => b.textContent);
+    expect(order()).toEqual(["Idea 1", "Idea 2", "Idea 3", "Idea 4"]);  // server order: status
+    fireEvent.click(within(list).getByRole("button", { name: /Sort by Return/ }));
+    expect(order()).toEqual(["Idea 2", "Idea 1", "Idea 4", "Idea 3"]);
+    expect(within(list).getByRole("button", { name: /Sort by Return/ }).closest("[aria-sort]")).toHaveAttribute("aria-sort", "descending");
+    fireEvent.click(within(list).getByRole("button", { name: /Sort by Return/ }));
+    expect(order()).toEqual(["Idea 4", "Idea 1", "Idea 2", "Idea 3"]);
+  });
+
+  it("the sorted order picks which 5 show and carries into Show all", async () => {
+    serve(); show();
+    const list = await board();
+    fireEvent.click(within(list).getByRole("button", { name: /Sort by Return/ }));
+    fireEvent.click(within(list).getByRole("button", { name: /Sort by Return/ }));  // worst first
+    expect(within(list).getAllByRole("button", { name: /^Open Idea/ })[0]).toHaveTextContent("Idea 57");
+    fireEvent.click(within(list).getByRole("button", { name: "Show all 8" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getAllByRole("row")[1]).toHaveAccessibleName("Idea 57");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Sort by Days/ }));
+    expect(within(dialog).getAllByRole("row").at(-1)).toHaveAccessibleName("Idea 6");  // 0 days last
+  });
+
   it("shows at most 5 board rows and a Show all", async () => {
     serve(); show();
     const list = await board();
