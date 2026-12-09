@@ -25,7 +25,7 @@ export interface LabBoard {
 }
 
 /** Filing reads (plan task 9): the classifications grade, plus the debates and guidance trials as served. */
-export interface ClassificationGrade { id: "classifications"; name: string; source: string; n_graded: number; needed: number;
+export interface ClassificationGrade { id: string; name: string; source: string; n_graded: number; needed: number;
   spread_20: number | null; spread_60: number | null; vs_qqq_20: number | null; band: [number, number] | null;
   verdict: string; pass_bar: number; unit: string }
 export type FilingRow = ClassificationGrade | (LabTrial & { id: string });

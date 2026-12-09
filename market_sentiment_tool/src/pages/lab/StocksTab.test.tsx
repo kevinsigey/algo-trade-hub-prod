@@ -133,6 +133,8 @@ describe("Strategy Lab Stocks tab", () => {
       filings: [
         { id: "classifications", name: "Classifications vs SPY", source: "hub", n_graded: 7, needed: 40, spread_20: 1.234,
           spread_60: null, vs_qqq_20: -0.5, band: null, verdict: "too early", pass_bar: 0.5, unit: "%" },
+        { id: "classifications-free", name: "Free model (NVIDIA) vs SPY", source: "hub", n_graded: 2, needed: 40,
+          spread_20: null, spread_60: null, vs_qqq_20: null, band: null, verdict: "too early", pass_bar: 0.5, unit: "%" },
         { id: "valuation-debates", name: "Valuation debates", source: "hub", n: 3, needed: 30, status: "recording",
           score: 0.6666666666666666, score_label: "pass rate" }] });
     show();
@@ -143,8 +145,9 @@ describe("Strategy Lab Stocks tab", () => {
     expect(within(card).getByText("0.67")).toBeInTheDocument();  // scores are rounded
     fireEvent.click(within(card).getByRole("button", { name: "Open Filing reads" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/too early/)).toBeInTheDocument();
+    expect(within(dialog).getAllByText(/too early/)).toHaveLength(2);  // one per classifier
     expect(within(dialog).getByText("−0.5%")).toBeInTheDocument();
+    expect(within(dialog).getByRole("heading", { name: "Free model (NVIDIA) vs SPY" })).toBeInTheDocument();
   });
 
   it("the All ideas card shows no borrowed count", async () => {
