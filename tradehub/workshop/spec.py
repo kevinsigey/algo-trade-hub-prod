@@ -188,6 +188,9 @@ class IdeaSpec(BaseModel):
     exits: Exits = Field(default_factory=Exits)
     portfolio: Portfolio | None = None
     options: list[OptionLeg] = Field(default_factory=list, max_length=2)  # 2-leg cap (Kevin, 2026-10-31)
+    # Per-holding sizes for a long-only idea (Kevin, 2026-12-08: thesis buckets hold unequal sizes). Relative
+    # numbers, normalised to sum to 1, one per held ticker; None = equal weight. Rebalanced daily in the test.
+    weights: dict[str, float] | None = None
 
     @field_validator("hold", "short")
     @classmethod
@@ -218,6 +221,27 @@ class IdeaSpec(BaseModel):
                     raise ValueError("give either 'when' or 'rules', not both")
                 data["rules"] = {"enter": {"mode": "all", "conditions": [when]}}
         return data
+
+    @model_validator(mode="after")
+    def _weights_cover_hold(self) -> IdeaSpec:
+        if self.weights is None:
+            return self
+        w = {_ticker(k): float(v) for k, v in self.weights.items()}
+        if self.short or self.options:
+            raise ValueError("weights are for long-only ideas (no short or option legs)")
+        if set(w) != set(self.hold):
+            raise ValueError("weights need exactly one entry per held ticker")
+        if any(not (v > 0) for v in w.values()):
+            raise ValueError("every weight must be positive")
+        total = sum(w.values())
+        self.weights = {t: w[t] / total for t in self.hold}
+        return self
+
+    def hold_weights(self) -> dict[str, float]:
+        """Each held ticker's share of the idea's long side: the weights, else equal."""
+        if self.weights:
+            return dict(self.weights)
+        return {t: 1 / len(self.hold) for t in self.hold} if self.hold else {}
 
     @model_validator(mode="after")
     def _claim_needs_condition(self) -> IdeaSpec:

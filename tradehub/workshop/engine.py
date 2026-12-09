@@ -389,7 +389,10 @@ def _legs(spec: IdeaSpec, closes: pd.DataFrame, fred: dict[str, pd.Series],
                 extra = extra + contrib
                 n_pos += 1
     borrow = spec.borrow_bps_yr / 1e4 / DAYS * len(spec.short) / n_pos
-    held = ((hold_sum - short_sum + extra) / n_pos).to_numpy() - borrow
+    if spec.weights:  # long-only by validation: the weighted basket, rebalanced daily
+        held = (rets[spec.hold] * pd.Series(spec.hold_weights())).sum(axis=1).to_numpy()
+    else:
+        held = ((hold_sum - short_sum + extra) / n_pos).to_numpy() - borrow
     other = rets[spec.otherwise].to_numpy() if spec.otherwise != CASH else np.zeros(len(rets))
     return (rets.index, mask_all.iloc[1:].to_numpy(), held, other, rets[spec.benchmark].to_numpy(),
             rets["SPY"].to_numpy(), rets)
@@ -573,6 +576,8 @@ def target_and_reason(spec: IdeaSpec, closes: pd.DataFrame, fred: dict[str, pd.S
     _, mask, held, *_ = _legs(spec, padded, fred, div_yields)
     position, why, _ = _held(spec, mask, held, _legbars(spec, padded, fred))  # the morning after a stop, it's out
     if bool(position[-1]):
+        if spec.weights:
+            return _blend_weights(spec, spec.hold_weights()), ""
         n = len(spec.hold) + len(spec.short)
         return _blend_weights(spec, {**{t: 1 / n for t in spec.hold}, **{t: -1 / n for t in spec.short}}), ""
     # The reason names an exit only when the exit is what keeps it flat: the rule itself still says hold.
@@ -613,7 +618,8 @@ def gate_check(spec: IdeaSpec, frame: pd.DataFrame, data_end: date, size_pct: fl
     new data exists; only a complete absence of new data still waits."""
     new = frame[frame.index > pd.Timestamp(data_end)]
     reasons: list[str] = []
-    per = None if size_pct is None else size_pct / len(spec.hold)
+    biggest = max(spec.hold_weights().values(), default=1 / max(len(spec.short), 1))  # shorts-only: equal shares
+    per = None if size_pct is None else size_pct * biggest
     size_ok = None if per is None else per <= MAX_POSITION_PCT
     if size_ok is False:
         reasons.append(f"each position would be {per:.0f}% of the account; the limit is {MAX_POSITION_PCT}%")
@@ -701,7 +707,7 @@ def _ew_reference(spec: IdeaSpec, rets: pd.DataFrame) -> np.ndarray | None:
     shorts = list(dict.fromkeys(spec.short))
     if len(longs) + len(shorts) < 2:
         return None
-    if not shorts and spec.portfolio is None and len(longs) == len(spec.hold):
+    if not shorts and spec.portfolio is None and len(longs) == len(spec.hold) and not spec.weights:
         return None
     total = rets[longs].sum(axis=1) if longs else pd.Series(0.0, index=rets.index)
     if shorts:

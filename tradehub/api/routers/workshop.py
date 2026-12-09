@@ -813,7 +813,7 @@ def _play_check(supabase, idea: dict, spec_dict: dict, size_pct: float, book: st
     if spec.options:
         out["notes"].append("Option legs are model-priced and not in the share math.")
         # The rule may be out today; the structure is judged as if it were in.
-        full = {t: 1 / len(spec.hold) for t in spec.hold}
+        full = spec.hold_weights()
         out["structure_problems"] = option_structure_problems(spec.options, full, size_pct, equity, prices)
     return out
 
@@ -851,7 +851,7 @@ def _portfolio_activation_check(supabase, idea_id: int, spec_dict: dict,
         return None
     idea_weights = {}
     if spec.hold:
-        idea_weights.update({t: 1 / len(spec.hold) for t in spec.hold})
+        idea_weights.update(spec.hold_weights())
     if spec.short:
         idea_weights.update({t: -1 / len(spec.short) for t in spec.short})
     weights = _blend_weights(spec, idea_weights)
