@@ -1,0 +1,80 @@
+"""Rebuild the Strategy Lab stocks board and write the "stock_lab" snapshot.
+
+    python -m tradehub.scripts.stock_lab_run
+
+Weekdays after ideas-shadow (22:30 UTC) has appended the day. Reads the
+public idea rows, each board idea's anchored run (spec + stored backtest
+curve) and its shadow days, QQQ closes and the hub trials. One idea at a
+time, named columns where it matters (container memory limit). No orders,
+no table writes.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from datetime import UTC, date, datetime, timedelta
+
+from tradehub import snapshots
+from tradehub.stock_lab.board import build_board, on_board
+from tradehub.workshop import data
+from tradehub.workshop import store
+
+NAME = "stock_lab"
+
+
+def _default_ideas(supa) -> list[dict]:
+    from tradehub.api.routers.ideas import _build_ideas
+    return _build_ideas(supa, ())
+
+
+def _default_trials(supa) -> list[dict]:
+    from tradehub.api.routers.strategies import strategies_trials
+    return strategies_trials(supabase=supa)["trials"]
+
+
+def _anchored_run(supa, idea_id: int) -> dict | None:
+    got = store.get_idea(supa, idea_id)
+    row = (got or {}).get("idea") or {}
+    run_id = row.get("live_run_id") if row.get("live_at") else row.get("tracked_run_id")
+    return store.get_run(supa, run_id) if run_id else None
+
+
+def _qqq(closes, start: date) -> dict[str, float]:
+    frame = closes(["QQQ"], start - timedelta(days=10))
+    rets = frame["QQQ"].pct_change().dropna()
+    return {d.strftime("%Y-%m-%d"): float(v) for d, v in rets.items()}
+
+
+def run(now: datetime, supa, *, ideas_fn=_default_ideas, closes=data.closes, trials_fn=_default_trials) -> dict:
+    ideas = ideas_fn(supa)
+    specs, curves, shadow = {}, {}, {}
+    for idea in ideas:
+        if not on_board(idea):
+            continue
+        got = _anchored_run(supa, idea["id"])
+        specs[idea["id"]] = (got or {}).get("spec") or {}
+        curves[idea["id"]] = ((got or {}).get("result") or {}).get("curve") or []
+        shadow[idea["id"]] = sorted(store.shadow_days(supa, idea["id"]), key=lambda r: r["day"])
+    first = min((rows[0]["day"] for rows in shadow.values() if rows), default=None)
+    qqq = _qqq(closes, date.fromisoformat(first[:10])) if first else {}
+    payload = build_board(ideas, specs, curves, shadow, qqq, trials_fn(supa), now)
+    snapshots.write_snapshot(NAME, payload, now=now)
+    return payload
+
+
+def main() -> int:
+    from tradehub.core.env import load_local_env  # same bootstrap as ideas_shadow
+    from tradehub.core.supabase_client import get_client
+    load_local_env()
+    try:
+        payload = run(datetime.now(UTC), get_client())
+    except Exception as exc:  # noqa: BLE001
+        print(json.dumps({"stock_lab": "failed", "error": f"{type(exc).__name__}: {exc}"}))
+        return 1
+    print(json.dumps({"stock_lab": "ok", "board": len(payload["board"]), "counts": payload["counts"]}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

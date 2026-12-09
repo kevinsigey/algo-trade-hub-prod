@@ -34,7 +34,7 @@ def cone(curve: list[dict]) -> list[ConePoint]:
         return []
     idea = 1 + np.array([float(r["idea"]) for r in curve]) / 100
     bench = 1 + np.array([float(r["benchmark"]) for r in curve]) / 100
-    span = np.busday_count(curve[0]["t"][:10], curve[-1]["t"][:10])
+    span = float(np.busday_count(curve[0]["t"][:10], curve[-1]["t"][:10]))
     step = max(span / (len(curve) - 1), 1e-9)
     out: list[ConePoint] = []
     for k in range(1, HORIZON + 1):

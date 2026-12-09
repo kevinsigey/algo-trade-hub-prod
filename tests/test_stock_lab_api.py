@@ -1,0 +1,96 @@
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.workshop_fake import DB
+from tradehub import snapshots
+from tradehub.api import main
+from tradehub.scripts import stock_lab_run
+
+NOW = datetime(2026, 12, 8, 23, tzinfo=UTC)
+CURVE = [{"t": f"2020-{1 + i // 20:02d}-{1 + i % 20:02d}", "idea": 0.0, "benchmark": 0.0} for i in range(40)]
+
+
+@pytest.fixture(autouse=True)
+def snap_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv(snapshots.DIR_ENV, str(tmp_path))
+    return tmp_path
+
+
+def _db():
+    db = DB()
+    db.db["ideas"] = [{"id": 58, "title": "Chips", "live_at": "2026-11-02T15:00:00Z", "live_run_id": 7}]
+    db.db["idea_runs"] = [{"id": 7, "idea_id": 58, "variation": 1, "spec": {"rules": None, "options": []},
+                           "result": {"curve": CURVE}}]
+    db.db["idea_shadow_days"] = [{"idea_id": 58, "day": "2026-12-07", "ret": 0.01, "bench": 0.0, "spy": 0.0},
+                                 {"idea_id": 58, "day": "2026-12-08", "ret": 0.0, "bench": 0.0, "spy": 0.01}]
+    return db
+
+
+def _ideas(_supa):
+    return [{"id": 58, "title": "Chips", "status": "live", "live_books": ["main", "big"], "killed_at": None,
+             "untracked_at": None, "hindsight_selected": True, "critic": {"main": {"recommendation": "HOLD"}},
+             "live": {"as_of": "2026-12-08"}},
+            {"id": 59, "title": "Oil", "status": "killed", "killed_at": "2026-11-20T00:00:00Z", "live_books": []}]
+
+
+def _closes(tickers, start, **_):
+    import pandas as pd
+    return pd.DataFrame({"QQQ": [100.0, 102.0, 102.0]},
+                        index=pd.to_datetime(["2026-12-04", "2026-12-07", "2026-12-08"]))
+
+
+def _run(now=NOW):
+    return stock_lab_run.run(now, _db(), ideas_fn=_ideas, closes=_closes,
+                             trials_fn=lambda _s: [{"id": "leaps", "status": "recording", "n": 0, "needed": 4}])
+
+
+def _get(path, now=NOW, monkeypatch=None):
+    return TestClient(main.app).get(path)
+
+
+def test_run_writes_snapshot():
+    payload = _run()
+    env = snapshots.read_snapshot("stock_lab", max_age_seconds=10 ** 9)
+    assert env["payload"]["board"][0]["idea_id"] == 58 == payload["board"][0]["idea_id"]
+    row = payload["board"][0]
+    assert row["vs_qqq"] == pytest.approx((1.01 / 1.02 - 1) * 100) and row["status"] == "on_track"
+    assert payload["graveyard"][0]["id"] == "idea-59" and payload["trials"][0]["id"] == "leaps"
+
+
+def test_stocks_endpoint_reads_snapshot(monkeypatch):
+    _run()
+    monkeypatch.setattr("tradehub.api.routers.lab._today", lambda: NOW.date())
+    body = _get("/api/lab/stocks").json()
+    assert body["stale"] is False and body["board"][0]["id"] == "idea-58"
+    assert "daily" not in body["board"][0]
+
+
+def test_stocks_stale_snapshot_shown(monkeypatch):
+    _run()
+    monkeypatch.setattr("tradehub.api.routers.lab._today", lambda: datetime(2026, 12, 11).date())
+    r = _get("/api/lab/stocks")
+    assert r.status_code == 200 and r.json()["stale"] is True and r.json()["board"]
+
+
+def test_stocks_no_snapshot_is_503_with_message():
+    r = _get("/api/lab/stocks")
+    assert r.status_code == 503 and "not been built" in r.json()["detail"]
+
+
+def test_entry_detail_has_daily():
+    _run()
+    body = _get("/api/lab/stocks/idea-58").json()
+    assert [d["day"] for d in body["daily"]] == ["2026-12-07", "2026-12-08"]
+
+
+def test_entry_detail_404_unknown():
+    _run()
+    assert _get("/api/lab/stocks/idea-999").status_code == 404
+
+
+def test_public_payload_has_no_dollars():
+    _run()
+    text = _get("/api/lab/stocks").text.lower()
+    assert not any(k in text for k in ("usd", "equity", "notional", "market_value"))
