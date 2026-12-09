@@ -121,3 +121,12 @@ def test_qqq_fetch_failure_leaves_vs_qqq_empty():
         raise OSError("yahoo down")
     payload = stock_lab_run.run(NOW, _db(), ideas_fn=_ideas, closes=no_prices, trials_fn=lambda _s: [])
     assert payload["board"][0]["vs_qqq"] is None and payload["board"][0]["vs_spy"] is not None
+
+
+def test_job_loads_the_ideas_builder_in_a_fresh_interpreter():
+    # The cron runs the job alone, not inside the API app: the ideas router must import cleanly.
+    import subprocess
+    import sys as _sys
+    code = "from tradehub.scripts import stock_lab_run as s; assert callable(s._ideas_builder())"
+    done = subprocess.run([_sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-400:]

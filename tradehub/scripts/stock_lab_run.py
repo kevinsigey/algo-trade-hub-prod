@@ -23,8 +23,16 @@ from tradehub.workshop import store
 NAME = "stock_lab"
 
 
-def _default_ideas(supa) -> list[dict]:
+def _ideas_builder():
+    # Load the app first: routers.ideas imports api.main, which imports routers.ideas — entering the
+    # cycle from the router side (as a standalone cron does) fails with a partially initialised module.
+    from tradehub.api import main  # noqa: F401
     from tradehub.api.routers.ideas import _build_ideas
+    return _build_ideas
+
+
+def _default_ideas(supa) -> list[dict]:
+    _build_ideas = _ideas_builder()
     return _build_ideas(supa, ())
 
 
