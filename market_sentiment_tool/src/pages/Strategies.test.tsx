@@ -350,6 +350,21 @@ describe("Strategies", () => {
     expect(within(view).getByText(/Nothing stops by itself; Kevin decides\./)).toBeInTheDocument();
   });
 
+  it("opens each market's main row to every rule on that market, a dropped test marked as judged on all markets", async () => {
+    page({ account_start: 20, verdicts: { "v4-late-window-shadow": "killed" }, commodities: [
+      { series: "KXSILVER15M", commodity: "Silver", accuracy: null, models: [
+        boardModel("live", "Live rule", "KXSILVER15M", 126, 300, 2, edge(0.72)),
+        boardModel("v4-late-window-shadow", "x", "KXSILVER15M", 372, 100, 8.2, edge(0.98)),
+        boardModel("v4-edge20-shadow", "x", "KXSILVER15M", 6, 100, -11, edge(0.4))] },
+      { series: "KXGOLD15M", commodity: "Gold", models: [boardModel("v4-late-window-shadow", "x", "KXGOLD15M", 50, 100, -3, edge(0.2))] }] });
+    fireEvent.click(await screen.findByRole("button", { name: /^Main rule · Silver: / }));
+    const view = screen.getByRole("dialog", { name: "Main rule · Silver" });
+    const rules = within(view).getByRole("list", { name: "Rules on Silver" });
+    expect(rowNames(rules)).toEqual(["Late entry", "Main rule"]);
+    expect(rowLabels(rules)[0]).toMatch(/^Late entry, dropped on all markets: 372 trades, average \+8\.2¢, .*Dropped$/);
+    expect(within(view).getByText("1 too new to judge: 20¢ edge or more")).toBeInTheDocument();
+  });
+
   it("shows WTI and Brent as their own rows when there is no pooled oil card", async () => {
     const live = (series: string) => boardModel("live", "Live rule", series, 40, 300, 5, edge(series === "KXWTI15M" ? 0.9 : 0.8));
     page({ account_start: 20, commodities: [wti([live("KXWTI15M")]),

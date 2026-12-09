@@ -98,7 +98,9 @@ interface Row { id: string; name: string; where: string; what: string; status: S
                 tooNew: boolean;
                 /** Oil's main rule only: the same rule scored at the price Kalshi showed at order time. */
                 real?: ServedTrial;
-                models: { commodity: string; m: BoardModel; acc?: BoardAccuracy | null }[] }
+                models: { commodity: string; m: BoardModel; acc?: BoardAccuracy | null }[];
+                /** A main-rule row only: every rule scored on that market, this one included, ranked. */
+                market?: Row[] }
 
 const STATUS_RANK: Record<Status, number> = { Propose: 0, Testing: 1, Dropped: 2 };
 const chance = (m: BoardModel) => m.edge?.p_edge ?? -1;
@@ -117,13 +119,25 @@ export function scoreRows(board: Board | null | undefined, others: ServedTrial[]
     status: statusOf(lead, board?.verdicts), tooNew: lead.too_few || lead.edge === null,
   });
   const main: Row[] = [], tests: Row[] = [];
+  // Each market's own view (Kevin, 2026-12-08): every rule's figures on that market alone. A test's
+  // status is its lasting verdict, read across all its markets, so a dropped one says so.
+  const marketRows = (card: BoardCard) => card.models.map((m) => {
+    const r = row(`${card.series}-${m.version}`, m.version === "live" ? "Main rule" : ruleName(m), "", m,
+                  [{ commodity: marketName(card.commodity), m, acc: card.accuracy }]);
+    if (r.status === "Dropped" && (by.get(m.version)?.length ?? 0) > 1) r.where = "dropped on all markets";
+    return r;
+  }).sort((a, b) => chance(b.lead) - chance(a.lead) || b.lead.trades - a.lead.trades);  // by chance alone: a dropped rule can lead
+  const cardOf = (m: BoardModel) => board?.commodities.find((c) => c.models.includes(m));
   for (const [version, all] of by) {
     const pooled = all.some((x) => x.m.series === "OIL");
     const markets = all.filter((x) => !(pooled && (x.m.series === "KXWTI15M" || x.m.series === "KXBRENT15M")));
     if (version === "live") {
       for (const x of markets) {
-        main.push(row(`live-${x.m.series}`, x.commodity, "", x.m,
-                      x.m.series === "OIL" ? all.filter((y) => /^(OIL|KXWTI15M|KXBRENT15M)$/.test(y.m.series)) : [x]));
+        const r = row(`live-${x.m.series}`, x.commodity, "", x.m,
+                      x.m.series === "OIL" ? all.filter((y) => /^(OIL|KXWTI15M|KXBRENT15M)$/.test(y.m.series)) : [x]);
+        const card = cardOf(x.m);
+        if (card) r.market = marketRows(card);
+        main.push(r);
       }
       continue;
     }
@@ -170,7 +184,7 @@ function ScoreRow({ r }: { r: Row }) {
   const net = m.net_cents == null ? "—" : `${signed(m.net_cents)}¢`;
   const pct = m.edge?.p_edge == null ? "—" : `${Math.round(m.edge.p_edge * 100)}%`;
   const band = m.edge ? `${signed(m.edge.band_lo)}¢ to ${signed(m.edge.band_hi)}¢` : "—";
-  const full = m.version === "live" ? `Main rule · ${r.name}` : r.name;
+  const full = m.version === "live" && r.name !== "Main rule" ? `Main rule · ${r.name}` : r.name;
   return (
     <li>
       <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
@@ -190,6 +204,7 @@ function ScoreRow({ r }: { r: Row }) {
         <FullView title={full} onClose={() => setOpen(false)}>
           <p className="text-sm text-slate-300">{r.what}.</p>
           <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-400"><StatusChip status={r.status} /> {whyOf(r)}</p>
+          {r.market && <MarketRules commodity={r.name} rows={r.market} acc={r.models[0]?.acc} />}
           {m.version !== "live" && r.models.length > 1 && (
             <p className="mt-2 text-xs text-slate-500">The row shows {r.where}. The verdict reads all its markets together.</p>
           )}
@@ -213,6 +228,26 @@ function ScoreRow({ r }: { r: Row }) {
         </FullView>
       )}
     </li>
+  );
+}
+
+/** Every rule on one market, on the board's scale: tests too new to read fold into one line. */
+function MarketRules({ commodity, rows, acc }: { commodity: string; rows: Row[]; acc?: BoardAccuracy | null }) {
+  const shown = rows.filter((r) => !r.tooNew || r.lead.version === "live");
+  const fresh = rows.filter((r) => !shown.includes(r));
+  return (
+    <section aria-label={`Every rule on ${commodity}`} className="mt-3 overflow-hidden rounded-lg border border-slate-800">
+      <h3 className="px-3 pt-2 text-sm font-semibold text-white sm:px-4">Every rule on {commodity}
+        {acc && <span className="ml-2 text-xs font-normal text-slate-400">model vs Kalshi, {acc.windows.toLocaleString()} windows: {acc.read}</span>}
+      </h3>
+      <ColumnHeads />
+      <ul aria-label={`Rules on ${commodity}`} className="divide-y divide-slate-800/70">{shown.map((r) => <ScoreRow key={r.id} r={r} />)}</ul>
+      {fresh.length > 0 && (
+        <p className="border-t border-slate-800 px-3 py-1.5 text-xs text-slate-500 sm:px-4">
+          {fresh.length} too new to judge: {fresh.map((r) => r.name).join(", ")}
+        </p>
+      )}
+    </section>
   );
 }
 
