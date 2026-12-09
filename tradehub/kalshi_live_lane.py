@@ -19,7 +19,7 @@ Hard rules, all enforced here or in the client guard:
 - Hard ceilings in code: 5 contracts per order, 100 contracts per day,
   $25 notional per day. Env vars (KALSHI_LIVE_MAX_*) may lower them,
   never raise them.
-- A $2.00 settled loss in an ET session stops new orders for the
+- A $2.00 net settled loss in an ET session stops new orders for the
   session; a balance under $5.00 halts the lane until Kevin re-enables
   it; the 50-fill execution gate and the 150-trade edge gate halt it
   too. Halts are never lifted automatically -- the halt state lives in
@@ -81,7 +81,7 @@ STAGE3_BALANCE = 45.0        # stage-3 sizing starts at this balance
 STAGE3_PCT = 0.02            # ...at 2% of balance per decision
 WINDOW_CAP_CONTRACTS = 3     # under $45: contracts open in one window
 WINDOW_CAP_PCT = 0.05        # at $45+: window cost cap, share of balance
-DAILY_STOP_USD = 2.00        # settled session loss that stops new orders
+DAILY_STOP_USD = 2.00        # net settled session loss that stops new orders
 FLOOR_USD = 5.00             # balance below this halts the lane
 GATE1_FILLS = 50             # execution check at this many live fills
 GATE1_MAX_SLIPPAGE = 0.02    # ...halts if mean fill - frozen exceeds 2c
@@ -1210,8 +1210,9 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
     settled_today = [r for r in rows if r["status"] == "settled"
                      and _dt(r.get("settled_at") or r["window_close"])
                      .astimezone(ET).date() == session]
-    session_loss = sum(-float(r["pnl"]) for r in settled_today
-                       if (r.get("pnl") or 0) < 0)
+    # Net: the session's winners offset its losers (Kevin, 2026-12-08; it
+    # had summed losing trades only, which stopped a day down 29c).
+    session_loss = -sum(float(r.get("pnl") or 0) for r in settled_today)
     if session_loss >= DAILY_STOP_USD:
         summary["daily_stop"] = round(session_loss, 2)
         session = session.isoformat()
