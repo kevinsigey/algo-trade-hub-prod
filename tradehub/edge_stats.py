@@ -59,19 +59,21 @@ def cluster_stats(items: list[tuple[Hashable, float]]) -> tuple[int, float, floa
     return n, mean, v
 
 
-def _rho(alpha: float) -> float:
+def _rho(alpha: float, plan_sd: float = PLAN_SD) -> float:
     """Mixture scale making the band tightest at PLAN_N trades: minimise
     (1+r)*log((1+r)/(r*alpha^2)) over r = rho / V_plan (a fixed shape,
     so a coarse log grid is plenty)."""
     best = min((10 ** (i / 50 - 4) for i in range(301)),
                key=lambda r: (1 + r) * math.log((1 + r) / (r * alpha ** 2)))
-    return best * PLAN_SD ** 2 * PLAN_N
+    return best * plan_sd ** 2 * PLAN_N
 
 
-def band(n: int, mean: float, v: float, alpha: float = ALPHA) -> tuple[float, float]:
+def band(n: int, mean: float, v: float, alpha: float = ALPHA, *, plan_sd: float = PLAN_SD) -> tuple[float, float]:
     """Two-sided, approximately anytime-valid band on the per-contract mean:
-    |S_n - n*mu| <= sqrt((V+rho) * log((V+rho) / (rho*alpha^2)))."""
-    rho = _rho(alpha)
+    |S_n - n*mu| <= sqrt((V+rho) * log((V+rho) / (rho*alpha^2))).
+    `plan_sd` tunes the band to another kind's per-trade spread (stock trials, Strategy Lab plan task 8);
+    the default is the 15-minute board's."""
+    rho = _rho(alpha, plan_sd)
     half = math.sqrt((v + rho) * math.log((v + rho) / (rho * alpha ** 2))) / n
     return mean - half, mean + half
 
@@ -85,7 +87,7 @@ def verdict(lo: float, hi: float, min_edge: float = MIN_EDGE) -> str:
 
 
 def first_verdict(items: list[tuple[str, float]], family: int = 1,
-                  min_edge: float = MIN_EDGE, since: str = "") -> tuple[str, int | None]:
+                  min_edge: float = MIN_EDGE, since: str = "", *, plan_sd: float = PLAN_SD) -> tuple[str, int | None]:
     """The terminal band verdict over (ISO day, $/contract) trades: the band
     is read once at the end of each day, and the first day it clears decides,
     so later trades never reopen it. The newest day is still open and is not
@@ -99,7 +101,7 @@ def first_verdict(items: list[tuple[str, float]], family: int = 1,
         stats = cluster_stats([(d, x) for d, x in items if d <= day])
         if stats is None:
             continue
-        got = verdict(*band(*stats, ALPHA / max(family, 1)), min_edge)
+        got = verdict(*band(*stats, ALPHA / max(family, 1), plan_sd=plan_sd), min_edge)
         if got != "inconclusive":
             return got, stats[0]
     return "inconclusive", None
