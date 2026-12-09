@@ -59,3 +59,17 @@ def test_status_past_sixty_uses_trailing_window():
     live = [-5.0] * 10 + [-5.0] * 60  # deep hole early, level since: trailing 60-day excess is 0
     got = range_status(live, _cone(-1, 0, 1))
     assert got["status"] == "on_track" and got["k"] == 70 and got["pct"] == pytest.approx(0.0)
+
+
+def test_cone_spread_scales_with_square_root_of_time():
+    # Points 9 trading days apart; excess cycles +2%, 0, -2% per point. At k=9 one point is one window
+    # (spread ~ +/-2%); at k=1 the spread is sqrt(1/9) of that, not 1/9 (review, 2026-12-08).
+    idea, bench, level = [], [], 1.0
+    for i in range(80):
+        idea.append((level - 1) * 100)
+        bench.append(0.0)
+        level *= (1.02, 1.0, 1 / 1.02)[i % 3]
+    c = cone(_curve(idea, bench, every=9))
+    assert c[8]["p95"] == pytest.approx(2.0, abs=0.05)
+    assert c[0]["p95"] == pytest.approx(c[8]["p95"] / 3, abs=0.05)
+    assert c[0]["p5"] == pytest.approx(c[8]["p5"] / 3, abs=0.05)

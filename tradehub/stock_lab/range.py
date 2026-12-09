@@ -14,6 +14,7 @@ for a hindsight-picked idea its middle is optimistic.
 
 from __future__ import annotations
 
+import math
 from typing import TypedDict
 
 import numpy as np
@@ -40,9 +41,13 @@ def cone(curve: list[dict]) -> list[ConePoint]:
     for k in range(1, HORIZON + 1):
         m = min(max(1, round(k / step)), len(curve) - 1)
         excess = (idea[m:] / idea[:-m]) / (bench[m:] / bench[:-m]) - 1
-        scale = k / (m * step)  # put the window on k days when the points don't land on it
-        p5, p50, p95 = (float(v) * 100 * scale for v in np.percentile(excess, [5, 50, 95]))
-        out.append({"k": k, "p5": p5, "p50": p50, "p95": p95})
+        # Put the window on k days when the points don't land on it: drift scales with time, spread
+        # with its square root (a linear scale pinched the first two weeks' band to near zero).
+        scale = k / (m * step)
+        lo, mid, hi = (float(v) * 100 for v in np.percentile(excess, [5, 50, 95]))
+        root = math.sqrt(scale)
+        out.append({"k": k, "p5": mid * scale + (lo - mid) * root, "p50": mid * scale,
+                    "p95": mid * scale + (hi - mid) * root})
     return out
 
 
