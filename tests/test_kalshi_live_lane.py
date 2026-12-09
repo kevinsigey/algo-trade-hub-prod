@@ -402,6 +402,20 @@ def test_daily_stop_at_exactly_two_dollars(db):
     assert any(a["evidence"]["event"] == "daily_stop" for a in alerts(db))
 
 
+def test_daily_stop_nets_wins_against_losses(db):
+    # Dec 8: $2.46 of losing trades but winners left the day down 29c.
+    seed_rows(db, [
+        order_row(status="settled", pnl=-1.50, created_at="2026-11-23T15:00:00+00:00"),
+        order_row(status="settled", pnl=-0.96, target="kalshi:KXWTI15M-y", ticker="KXWTI15M-y",
+                  created_at="2026-11-23T15:30:00+00:00"),
+        order_row(status="settled", pnl=2.17, target="kalshi:KXWTI15M-z", ticker="KXWTI15M-z",
+                  created_at="2026-11-23T16:00:00+00:00"),
+    ])
+    seed_open(db, [decision()])
+    summary = lane.run_once(db, FakeLivePortfolio(), NOW)
+    assert "daily_stop" not in summary
+
+
 def test_floor_halt_persists(db):
     portfolio = FakeLivePortfolio(balance_cents=499)  # $4.99
     seed_open(db, [decision()])

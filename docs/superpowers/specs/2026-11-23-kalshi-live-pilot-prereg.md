@@ -44,6 +44,8 @@ the v4 family and the gated basis stay off the live lane.
 
 **Daily stop.** No new orders for the rest of the ET session once the
 session's settled live loss reaches **$2.00**.
+*Amendment, Kevin 2026-12-08:* the loss is the session's **net** settled P&L (winners offset
+losers). Until then the code summed losing trades only.
 
 **Floor halt.** If the balance falls below **$5.00**, the live lane halts
 until Kevin re-enables it.
