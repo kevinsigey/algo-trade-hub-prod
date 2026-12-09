@@ -199,7 +199,7 @@ function BookGraph() {
   );
 }
 
-const isGrade = (f: FilingRow): f is ClassificationGrade => f.id === "classifications";
+const isGrade = (f: FilingRow): f is ClassificationGrade => "n_graded" in f;
 
 const filingPeek = (f: FilingRow) => isGrade(f)
   ? { key: f.id, label: f.name, aside: `${f.n_graded}/${f.needed}`,
@@ -207,12 +207,14 @@ const filingPeek = (f: FilingRow) => isGrade(f)
   : { key: f.id, label: f.name, aside: f.n == null ? "—" : `${f.n}/${f.needed}`,
       value: f.score == null ? f.status : f.score.toFixed(2), valueClass: "text-slate-400" };
 
-/** Filing reads in full: the classification spread with its band, then the two document trials. */
+/** Filing reads in full: each classifier's spread with its band (Muse's, the free model's), then the document trials. */
 function FilingDetail({ rows }: { rows: FilingRow[] }) {
-  const g = rows.find(isGrade);
+  const grades = rows.filter(isGrade);
   return (
     <div className="space-y-3 text-xs">
-      {g ? (
+      {grades.length ? grades.map((g) => (
+        <section key={g.id} className="space-y-1">
+        <h4 className="font-medium text-slate-300">{g.name}</h4>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1 tabular-nums sm:grid-cols-3">
           <dt className="text-slate-500">Graded names</dt><dd>{g.n_graded} of {g.needed}</dd>
           <dt className="text-slate-500">Improved − deteriorated, vs SPY at 20d</dt><dd className={tone(g.spread_20)}>{pct(g.spread_20)}</dd>
@@ -221,7 +223,8 @@ function FilingDetail({ rows }: { rows: FilingRow[] }) {
           <dt className="text-slate-500">Band per name (bar {pct(g.pass_bar)})</dt>
           <dd>{g.band ? `${pct(g.band[0])} to ${pct(g.band[1])}` : "—"} · {g.verdict}</dd>
         </dl>
-      ) : <p className="text-slate-500">No classifications graded yet.</p>}
+        </section>
+      )) : <p className="text-slate-500">No classifications graded yet.</p>}
       <PeekRows empty="" rows={rows.filter((f) => !isGrade(f)).map(filingPeek)} />
       <p className="text-slate-500">Each improved or deteriorated read is graded from the first close after the print. The band reads the
         per-name edge (improved long, deteriorated short) against the bar; it needs 5 print days before it shows.</p>

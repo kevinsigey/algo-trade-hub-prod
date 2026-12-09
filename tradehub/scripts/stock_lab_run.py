@@ -57,18 +57,39 @@ def _qqq(closes, start: date) -> dict[str, float]:
     return {d.strftime("%Y-%m-%d"): float(v) for d, v in rets.items()}
 
 
-def _filing(supa, closes, now: datetime) -> dict | None:
-    """The forward-file classifications graded vs SPY/QQQ (plan task 9). None when there are none yet."""
-    from tradehub.stock_lab.filings import grade_classifications
-    from tradehub.valuation import classifications
-
+def _read_all(supa, table: str, cols: str) -> list[dict]:
     rows, page = [], 1000
     while True:  # PostgREST caps a read at 1000 rows: page through, or the grade runs on a partial set
-        got = (supa.table(classifications.TABLE).select("ticker,classification,as_of,recorded_at")
-               .range(len(rows), len(rows) + page - 1).execute().data or [])
+        got = (supa.table(table).select(cols).range(len(rows), len(rows) + page - 1).execute().data or [])
         rows += got
         if len(got) < page:
             break
+    return rows
+
+
+def _filing(supa, closes, now: datetime) -> dict | None:
+    """The forward-file classifications graded vs SPY/QQQ (plan task 9). None when there are none yet."""
+    from tradehub.valuation import classifications
+
+    return _grade(_read_all(supa, classifications.TABLE, "ticker,classification,as_of,recorded_at"), closes, now)
+
+
+def _free_filings(supa, closes, now: datetime) -> list[dict]:
+    """The free model's reads (free_reads.py), graded the same way: the test from its start, and the
+    backfill apart (a model may already know how those stocks moved)."""
+    from tradehub.stock_lab import free_reads
+
+    rows = [dict(r, recorded_at=r["created_at"]) for r in
+            _read_all(supa, free_reads.TABLE, "ticker,classification,as_of,backfill,created_at")]
+    return [{"id": "classifications-free", "name": "Free model (NVIDIA) vs SPY", "source": "hub",
+             **_grade([r for r in rows if not r["backfill"]], closes, now)},
+            {"id": "classifications-free-backfill", "name": "Free model, past filings (may know outcomes)",
+             "source": "hub", **_grade([r for r in rows if r["backfill"]], closes, now)}]
+
+
+def _grade(rows: list[dict], closes, now: datetime) -> dict:
+    from tradehub.stock_lab.filings import grade_classifications
+
     rows = [r for r in rows if r.get("classification") in ("improved", "deteriorated")]
     if not rows:
         return grade_classifications([], pd.DataFrame(columns=["SPY", "QQQ"]), now.date())
@@ -112,8 +133,13 @@ def run(now: datetime, supa, *, ideas_fn=_default_ideas, closes=data.closes, tri
     except Exception as exc:  # noqa: BLE001 -- the board still builds; the card reads as a dash
         print(f"stock_lab: filing reads not graded: {type(exc).__name__}: {exc}", flush=True)
         filing = None
+    try:
+        free = _free_filings(supa, closes, now)
+    except Exception as exc:  # noqa: BLE001 -- e.g. the table is not there yet: the rows are left out
+        print(f"stock_lab: free filing reads not graded: {type(exc).__name__}: {exc}", flush=True)
+        free = []
     payload = build_board(ideas, specs, curves, shadow, qqq, trials_fn(supa), now, errors, muse=muse_trials(now),
-                          filing=filing)
+                          filing=filing, free_filings=free)
     snapshots.write_snapshot(NAME, payload, now=now)
     try:  # Broken ideas: paper orders off and an alert (plan task 10). Never stops the board.
         payload["demoted"] = [list(m) for m in books.apply_demotions(supa, payload["board"])]

@@ -105,4 +105,18 @@ UNIVERSE: dict[str, str] = {
     "WFC": "0000072971",
     "WMT": "0000104169",
     "XOM": "0002115436",
+    # Added 2026-12-09 (Kevin: cover the names we hold and Muse reads): the paper books' single
+    # stocks outside the S&P 100, and Muse's print-log names. FNV and NBIS file 6-Ks, not 8-Ks,
+    # so the 8-K item 2.02 reader cannot see them and they are left out.
+    "APTV": "0001521332",
+    "CME": "0001156375",
+    "ETN": "0001551182",
+    "SPGI": "0000064040",
+    "VICI": "0001705696",
+    "CEG": "0001868275",
+    "CRWV": "0001769628",
+    "KKR": "0001404912",
+    "OXY": "0000797468",
+    "RKLB": "0001819994",
+    "TTWO": "0000946581",
 }

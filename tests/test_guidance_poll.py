@@ -16,7 +16,8 @@ INDEX = (FX / "index.html").read_text()
 
 
 def test_universe():
-    assert 95 <= len(UNIVERSE) <= 101
+    assert 106 <= len(UNIVERSE) <= 112  # S&P 100 plus the held and Muse names (2026-12-09)
+    assert UNIVERSE["CEG"] == "0001868275" and "FNV" not in UNIVERSE  # FNV files 6-Ks
     assert all(len(c) == 10 and c.isdigit() for c in UNIVERSE.values())
     assert UNIVERSE["AAPL"] == "0000320193"
     assert UNIVERSE["MSFT"] == "0000789019"

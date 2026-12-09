@@ -59,7 +59,7 @@ def on_board(idea: dict) -> bool:
 def build_board(ideas: list[dict], specs: dict[int, dict], curves: dict[int, list[dict]],
                 shadow: dict[int, list[dict]], qqq: dict[str, float], trials: list[dict],
                 now: datetime, errors: dict[int, str] | None = None, muse: list[dict] | None = None,
-                filing: dict | None = None) -> dict:
+                filing: dict | None = None, free_filings: list[dict] | None = None) -> dict:
     """`errors`: ideas the job could not read tonight; their rows say so (status pending) instead of
     passing for a fresh record or dropping off the board."""
     errors = errors or {}
@@ -80,6 +80,7 @@ def build_board(ideas: list[dict], specs: dict[int, dict], curves: dict[int, lis
     hub = sorted((dict(t, source="hub") for t in trials if t.get("id") in _TRIAL_IDS),
                  key=lambda t: _TRIAL_IDS.index(t["id"]))
     filings = ([{"id": "classifications", "name": "Classifications vs SPY", "source": "hub", **filing}] if filing else [])
+    filings += list(free_filings or [])
     filings += [t for t in hub if t["id"] in FILING_TRIALS]
     stock_trials = [t for t in hub if t["id"] not in FILING_TRIALS] + list(muse or [])
     counts = {s: sum(r["status"] == s for r in board) for s in ("on_track", "lagging", "broken")}
