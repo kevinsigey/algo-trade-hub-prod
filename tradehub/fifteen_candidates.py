@@ -71,6 +71,9 @@ class Dial:
     fill_checked: bool = False
     min_side_prob: float | None = None
     min_spread: float | None = None
+    # Favourites only (2026-12-09): refuse a trade whose side costs less
+    # than this at the decision (the long-shot end lost on oil).
+    min_cost: float | None = None
     # A row rewrite run before every check (#633): returns the row the
     # candidate would have seen -- its own side, edge and pnl -- or None
     # when it cannot trade that row.
@@ -158,6 +161,7 @@ GAS_PREREG_AT = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
 GAS_BAND_FAMILY = 2             # the prereg's own family: these two candidates
 SIDE50_LATE_PREREG_AT = datetime(2026, 12, 2, 0, 0, tzinfo=UTC)
 SILVER_LATE_PREREG_AT = datetime(2026, 12, 9, 1, 0, tzinfo=UTC)
+FAVOURITES_PREREG_AT = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
 _N = __import__("statistics").NormalDist()
 
 
@@ -232,6 +236,14 @@ CANDIDATES.update({
     "v8-silver-late-shadow": Candidate(
         default=None, per_series={SILVER: _LATE},
         prereg_at=SILVER_LATE_PREREG_AT, band_family=BOARD_FAMILY),
+    # Oil favourites only (Kevin, 2026-12-09; prereg
+    # docs/superpowers/specs/2026-12-09-oil-favourites-prereg.md): the
+    # live dial, buying only a side that costs 50c or more. Picked from a
+    # price-level read of the board's oil rows, so the band is board-wide.
+    "v9-favourites-shadow": Candidate(
+        default=None,
+        per_series={s: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, min_cost=0.50) for s in (WTI, BRENT)},
+        prereg_at=FAVOURITES_PREREG_AT, band_family=BOARD_FAMILY),
 })
 
 
@@ -265,6 +277,10 @@ def _filters_ok(row: dict, dial: Dial) -> bool:
             return False
         side_prob = float(prob_up) if row.get("side") == "yes" else 1.0 - float(prob_up)
         if side_prob < dial.min_side_prob:
+            return False
+    if dial.min_cost is not None:
+        cost = row.get("side_cost")
+        if cost is None or float(cost) < dial.min_cost:
             return False
     if dial.min_spread is not None:
         bid, ask = row.get("yes_bid"), row.get("yes_ask")
