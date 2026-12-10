@@ -102,12 +102,34 @@ function ConfirmShadowLine({ shadow }: { shadow: NonNullable<KalshiLivePilot["co
   );
 }
 
+/** Which rule placed an order: every row carries the lane it was placed under. */
+const LANE_RULES: Record<string, string> = {
+  "live-raw-v1": "Raw (Nov 24–30)",
+  "live-side50-v1": "Side50 (Dec 5–10)",
+  "live-trend-v1": "Trend-agree (Dec 10–)",
+};
+export const ruleOf = (lane?: string | null) => (lane ? LANE_RULES[lane] ?? lane : "—");
+
+/** Fills and settled P&L per rule, in first-seen order. */
+export function byRule(orders: KalshiLivePilot["orders"]): { rule: string; fills: number; settled: number; pnl: number }[] {
+  const out = new Map<string, { rule: string; fills: number; settled: number; pnl: number }>();
+  for (const o of orders) {
+    if (o.contracts_filled <= 0) continue;
+    const r = ruleOf(o.lane);
+    const row = out.get(r) ?? { rule: r, fills: 0, settled: 0, pnl: 0 };
+    row.fills += 1;
+    if (o.pnl != null) { row.settled += 1; row.pnl += o.pnl; }
+    out.set(r, row);
+  }
+  return [...out.values()];
+}
+
 export function OrdersTable({ orders }: { orders: KalshiLivePilot["orders"] }) {
   return (
     <div className="mt-3 overflow-x-auto">
       <table className="w-full min-w-[56rem] text-xs tabular-nums">
         <thead><tr className="text-left text-slate-500">
-          {["Time", "Market", "Side", "Status"].map((h) => <th key={h} scope="col" className="pb-1 pr-2 font-medium">{h}</th>)}
+          {["Time", "Rule", "Market", "Side", "Status"].map((h) => <th key={h} scope="col" className="pb-1 pr-2 font-medium">{h}</th>)}
           {["Contracts", "Paper price", "Fill", "Slippage", "Latency"].map((h) => <th key={h} scope="col" className="pb-1 pr-2 text-right font-medium">{h}</th>)}
           <th scope="col" className="pb-1 pr-2 font-medium">Outcome</th>
           <th scope="col" className="pb-1 text-right font-medium">P&amp;L</th>
@@ -118,6 +140,7 @@ export function OrdersTable({ orders }: { orders: KalshiLivePilot["orders"] }) {
             return (
               <tr key={String(o.id ?? o.ticker)} className="border-t border-slate-800/70">
                 <td className="py-1 pr-2 text-slate-400">{et(o.created_at)}</td>
+                <td className="py-1 pr-2 text-slate-300">{ruleOf(o.lane)}</td>
                 <td className="py-1 pr-2 font-semibold text-white">{o.ticker}</td>
                 <td className="py-1 pr-2 text-slate-200">{o.side.toUpperCase()}</td>
                 <td className="py-1 pr-2 text-slate-200">
@@ -155,6 +178,15 @@ export function TradesView({ orders }: { orders: KalshiLivePilot["orders"] }) {
         {fills.length} trades · {settled.length} settled · P&amp;L{" "}
         <span className={`font-semibold ${tone(settled.length ? total : null)}`}>{settled.length ? signed(total) : "—"}</span>
       </p>
+      {byRule(orders).length > 1 && (
+        <ul className="text-xs tabular-nums text-slate-400">
+          {byRule(orders).map((r) => (
+            <li key={r.rule}>
+              {r.rule}: {r.fills} trades · <span className={tone(r.settled ? r.pnl : null)}>{r.settled ? signed(r.pnl) : "—"}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {fills.length ? <OrdersTable orders={fills} /> : <p className="text-xs text-slate-400">No fills yet.</p>}
       {other.length > 0 && (
         <div>

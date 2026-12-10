@@ -47,6 +47,12 @@ DELAYS_S = (0.2, 0.5, 1.0, 3.0, 7.0)
 PRIMARY_DELAY = 1.0
 START = datetime(2026, 11, 30, 4, 0, tzinfo=UTC)
 MIN_ELAPSED_S, MIN_LEFT_S = 90.0, 120.0
+# Trend-agree (Kevin, 2026-12-10; amendment docs/superpowers/specs/2026-12-10-live-pilot-trend-agree-amendment.md):
+# the raw rule (rule.pick, the gross 10-point bar) from the minute-5 freeze on, kept only when the
+# side agrees with the last 15 minutes' move (m15 = ln(mid now / mid 15 minutes ago); YES needs
+# m15 > 0, NO needs m15 < 0) -- oil-trend-agree-v1, decided live instead of at the journal freeze.
+TREND_ELAPSED_S = 300.0
+KINDS = ("side50", "trend")
 SIGMA_MINUTES = 90
 MIN_SIDE_PROB = 0.50
 MAX_SLIPPAGE = 0.03
@@ -116,10 +122,18 @@ def kalshi_events(root: Path, start_ns: int) -> Iterator[tuple[int, int, str, di
             yield rec["recv_ns"], 1, "k", rec
 
 
+def trend_skip(side: str, now: float | None, before: float | None) -> str | None:
+    """The trend-agree gate: None keeps the side (it agrees with m15), else why not."""
+    from tradehub.fifteen_candidates import trend_skip_reason
+    return trend_skip_reason(side, now, before)
+
+
 class Study:
     """The event-driven state machine. Feed it events in recv_ns order."""
 
-    def __init__(self, delays=DELAYS_S):
+    def __init__(self, delays=DELAYS_S, kind: str = "side50"):
+        assert kind in KINDS, kind
+        self.kind = kind
         self.delays = delays
         self.mid: dict[str, float] = {}
         self.minute_mid: dict[str, dict[int, float]] = {c: {} for c in COINS.values()}
@@ -225,7 +239,7 @@ class Study:
         close_ns = close.timestamp() * NS
         elapsed = (now_ns - (close_ns - 15 * 60 * NS)) / NS
         left = (close_ns - now_ns) / NS
-        if elapsed < MIN_ELAPSED_S or left < MIN_LEFT_S:
+        if elapsed < (TREND_ELAPSED_S if self.kind == "trend" else MIN_ELAPSED_S) or left < MIN_LEFT_S:
             return
         if rule.in_halt(datetime.fromtimestamp(now_ns / NS, UTC).isoformat()):
             return
@@ -236,12 +250,23 @@ class Study:
         if p is None:
             self.no_read += 1
             return
-        choice = rule.pick_net(p, yes_ask=b.get("ask"), yes_bid=b.get("bid"))
-        if choice is None:
-            return
-        side, cost, edge = choice
-        if (p if side == "yes" else 1 - p) < MIN_SIDE_PROB:
-            return
+        if self.kind == "trend":
+            picked = rule.pick(p, yes_ask=b.get("ask"), yes_bid=b.get("bid"))
+            if picked is None:
+                return
+            side, cost = picked
+            edge = (p if side == "yes" else 1 - p) - cost
+            coin = COINS[series_of(ticker)]
+            before = self.minute_mid[coin].get(now_ns // (60 * NS) - 15)
+            if trend_skip(side, self.mid.get(coin), before) is not None:
+                return
+        else:
+            choice = rule.pick_net(p, yes_ask=b.get("ask"), yes_bid=b.get("bid"))
+            if choice is None:
+                return
+            side, cost, edge = choice
+            if (p if side == "yes" else 1 - p) < MIN_SIDE_PROB:
+                return
         self.decided[ticker] = {"ticker": ticker, "series": series_of(ticker), "side": side,
                                 "p": round(p, 5), "cost": cost, "edge": round(edge, 4),
                                 "decided_ns": now_ns, "elapsed_s": round(elapsed, 1), "sends": {}}
@@ -272,8 +297,8 @@ class LiveShadow:
     WARMUP_NS = 95 * 60 * NS
     TICK_NS = NS   # housekeeping at most once a second
 
-    def __init__(self, write, delays=DELAYS_S):
-        self.study = Study(delays)
+    def __init__(self, write, delays=DELAYS_S, kind: str = "side50"):
+        self.study = Study(delays, kind)
         self.write = write
         self.emitted: set[str] = set()
         self._next_tick = 0

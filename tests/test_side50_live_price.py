@@ -137,3 +137,30 @@ def test_read_lane_skips_junk_lines(tmp_path):
     p = tmp_path / "lane.jsonl"
     p.write_text('Welcome to Ubuntu\n{"ticker": "X"}\n\n[1]\n')
     assert s.read_lane(p) == [{"ticker": "X"}]
+
+
+def test_trend_rule_waits_for_minute_five_and_needs_the_15_minute_move_to_agree():
+    ev, px = warmup()
+    ev.append(k(OPEN_NS + 1 * NS, 0.48, 0.50))
+    ev.append(hl(OPEN_NS + 100 * NS, px * 1.004))          # the side50 rule would fire here
+    st = s.run(sorted(ev, key=lambda e: (e[0], e[1])), s.Study(kind="trend"))
+    assert TK not in st.decided                              # the trend rule waits for minute 5
+    ev += [hl(OPEN_NS + t * NS, px * 1.004) for t in range(110, 320, 10)]   # a steady feed to minute 5+
+    st = s.run(sorted(ev, key=lambda e: (e[0], e[1])), s.Study(kind="trend"))
+    d = st.decided[TK]
+    assert d["side"] == "yes" and d["cost"] == 0.5 and d["elapsed_s"] >= s.TREND_ELAPSED_S
+    assert s.trend_skip("yes", 81.0, 80.0) is None and s.trend_skip("no", 79.0, 80.0) is None
+    assert s.trend_skip("yes", 79.0, 80.0) == "disagrees" and s.trend_skip("no", 81.0, 80.0) == "disagrees"
+    assert s.trend_skip("yes", 80.0, None) == "no_m15"
+
+
+def test_trend_rule_refuses_a_side_against_the_move():
+    ev, px = warmup()
+    # The mid 15 minutes before minute 5 sat well above where it is now, though still above the open:
+    # the model leans YES, the 15-minute move is down -> no trade.
+    m = (OPEN_NS - 10 * 60 * NS) // (60 * NS)                     # the minute 15 before minute 5
+    ev = [hl(e[0], px * 1.02) if e[0] // (60 * NS) == m else e for e in ev]
+    ev.append(k(OPEN_NS + 1 * NS, 0.48, 0.50))
+    ev += [hl(OPEN_NS + t * NS, px * 1.004) for t in range(10, 320, 10)]
+    st = s.run(sorted(ev, key=lambda e: (e[0], e[1])), s.Study(kind="trend"))
+    assert TK not in st.decided and st.p_live(TK, OPEN_NS + 310 * NS) > 0.6   # the model alone would buy YES
