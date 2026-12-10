@@ -1407,14 +1407,15 @@ def test_fast_decisions_are_the_recorders_fresh_side50_buys(tmp_path):
     import json
     path = tmp_path / "side50_live.json"
     ns = lambda s: int((NOW.timestamp() - s) * 1e9)
-    row = lambda tk, series, age: {"ticker": tk, "series": series, "side": "no", "p": 0.31,
-                                   "cost": 0.6, "decided_ns": ns(age),
-                                   "close_time": "2026-11-23T17:15:00+00:00"}
+    row = lambda tk, series, age, side="yes": {"ticker": tk, "series": series, "side": side,
+                                               "p": 0.69, "cost": 0.6, "decided_ns": ns(age),
+                                               "close_time": "2026-11-23T17:15:00+00:00"}
     path.write_text(json.dumps({"decisions": [row("KXWTI15M-A", WTI, 3), row("KXBRENT15M-B", BRENT, 16),
-                                              row("KXNATGAS15M-C", GAS, 1)]}))
+                                              row("KXNATGAS15M-C", GAS, 1),
+                                              row("KXBRENT15M-D", BRENT, 2, "no")]}))
     got = _REAL_FAST_OPEN(None, NOW, path=str(path))
     assert [(d["ticker"], d["target"], d["side"], d["cost"], d["model_prob"]) for d in got] == [
-        ("KXWTI15M-A", "kalshi:KXWTI15M-A", "no", 0.6, 0.31)]          # stale and paused dropped
+        ("KXWTI15M-A", "kalshi:KXWTI15M-A", "yes", 0.6, 0.69)]   # stale, paused gas, NO side dropped
     path.write_text("{not json")
     assert _REAL_FAST_OPEN(None, NOW, path=str(path)) == []
     assert _REAL_FAST_OPEN(None, NOW, path=str(tmp_path / "missing")) == []
