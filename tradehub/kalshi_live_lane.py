@@ -53,16 +53,22 @@ from tradehub.markets import quote_cents
 # bar (rule.pick_net) and only a side the model gives 50% or more. Rows carry
 # the lane they were placed under; the gates and the scoreboard judge this
 # lane's rows alone, so the raw rule's 32 trades never count toward it.
-LANE = "live-side50-v1"
-MIN_SIDE_PROB = 0.50
+#
+# Kevin, 2026-12-10 (amendment docs/superpowers/specs/2026-12-10-live-pilot-trend-agree-amendment.md):
+# the lane trades oil-trend-agree-v1 from here on, decided live by the tick recorder --
+# the raw rule's 10-point bar from minute 5, kept only when the side agrees with the last
+# 15 minutes' move. Replayed at the live ask 1-5 s after its paper decisions it kept
+# +3 to +4c a trade (side50: about 0c). New lane name: its gates start from zero.
+LANE = "live-trend-v1"
+MIN_SIDE_PROB = 0.50   # the side50 rule's floor; used only by raw_open_decisions now
 RULE = {
     "lane": LANE,
-    "name": "Model favors the side (v4-side50)",
-    "detail": ("Oil only (WTI, Brent). At the minute-5 freeze, buy the side whose "
-               "edge clears 10 points after the fee, only if the model gives that "
-               "side 50% or more. Since Dec 7 it buys at the live price while the edge "
-               "there is still positive after the fee. 1 contract, held to the close."),
-    "since": "2026-12-05",
+    "name": "Bet with the 15-minute trend (oil-trend-agree-v1)",
+    "detail": ("Oil only (WTI, Brent). From minute 5, buy the side whose edge clears "
+               "10 points, only if oil's move over the last 15 minutes agrees with it "
+               "(up for YES, down for NO), at the live price while the edge there is "
+               "still positive after the fee. YES side only for now. 1 contract, held to the close."),
+    "since": "2026-12-10",
 }
 ORDERS = "kalshi_live_orders"
 STATE_TABLE = "kalshi_live_state"
@@ -405,7 +411,8 @@ PAUSED_SIDES = frozenset({"no"})
 # Kevin, 2026-12-08: the lane trades the side50 rule decided on live prices (the tick
 # recorder's stage 2 decisions, the same rule and model) instead of the minute-5 freeze.
 # A decision older than FAST_FRESHNESS is not sent; the send-time edge check is unchanged.
-FAST_FILE = os.path.join(os.environ.get("TICK_DIR", "/cache/ticks"), "side50_live.json")
+# From 2026-12-10 the file is the recorder's trend-agree decisions (LANE above).
+FAST_FILE = os.path.join(os.environ.get("TICK_DIR", "/cache/ticks"), "trend_live.json")
 FAST_FRESHNESS = timedelta(seconds=15)
 
 

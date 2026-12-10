@@ -70,6 +70,16 @@ describe("Kalshi live book", () => {
     expect(screen.getByText("skipped no depth")).toBeInTheDocument();
   });
 
+  it("tags each order with the rule that placed it and splits P&L by rule", async () => {
+    const old = { ...PILOT.orders[0], id: 9, lane: "live-side50-v1", pnl: -0.5 };
+    const now = { ...PILOT.orders[0], id: 10, lane: "live-trend-v1", pnl: 0.4 };
+    show({ ...PILOT, orders: [now, old] });
+    fireEvent.click(await screen.findByRole("button", { name: "Open Trades" }));
+    expect(screen.getByText(/Trend-agree \(Dec 10–\): 1 trades/)).toBeInTheDocument();
+    expect(screen.getByText(/Side50 \(Dec 5–10\): 1 trades/)).toBeInTheDocument();
+    expect(screen.getAllByText("Trend-agree (Dec 10–)").length).toBe(1);
+  });
+
   it("renders the tab link with its REAL MONEY badge", async () => {
     show({ admin_only: true });
     const link = await screen.findByRole("link", { name: /Kalshi live/ });

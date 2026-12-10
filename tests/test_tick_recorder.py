@@ -107,3 +107,15 @@ def test_a_failing_shadow_is_logged_not_raised(tmp_path):
     sh.sink.close()
     events = [r.get("event") for p in (tmp_path / "side50").iterdir() for r in tr.read_lines(str(p))]
     assert events.count("shadow_error") == 1 and "warmed" in events
+
+
+def test_each_rule_publishes_its_own_decision_file(tmp_path):
+    side50, trend = tr.Shadow(str(tmp_path)), tr.Shadow(str(tmp_path), "trend")
+    assert side50.live_path.endswith("side50_live.json") and trend.live_path.endswith("trend_live.json")
+    assert trend.live.study.kind == "trend" and side50.live.study.kind == "side50"
+    trend.live.study.decided["KXWTI15M-26DEC311000-00"] = {
+        "series": "KXWTI15M", "side": "yes", "p": 0.7, "cost": 0.5, "decided_ns": 1}
+    trend.publish()
+    import json
+    assert [d["ticker"] for d in json.load(open(trend.live_path))["decisions"]] == ["KXWTI15M-26DEC311000-00"]
+    assert not (tmp_path / "side50_live.json").exists()               # side50 published nothing new

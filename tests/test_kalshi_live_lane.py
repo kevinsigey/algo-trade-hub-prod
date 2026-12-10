@@ -1376,7 +1376,7 @@ def test_old_lane_rows_count_toward_neither_gate_nor_scoreboard(db):
     board = lane.build_scoreboard(db, NOW)
     assert board["settled"] == 0 and board["pnl_this_rule"] == 0
     assert board["pnl_since_start"] != 0          # money covers every rule
-    assert board["rule"]["lane"] == lane.LANE == "live-side50-v1"
+    assert board["rule"]["lane"] == lane.LANE == "live-trend-v1"
     assert len(board["orders"]) == 150 and board["orders"][0]["lane"] == "live-raw-v1"
 
 
@@ -1494,3 +1494,8 @@ def test_reconcile_runs_even_when_placement_stops_early(db, monkeypatch):
     p.get_balance = lambda: None  # placement returns at the balance read
     summary = lane.run_once(db, p, NOW)
     assert summary.get("balance_unavailable") and calls == ["reconcile"]
+
+
+def test_the_lane_trades_trend_agree_from_the_recorders_trend_file():
+    assert lane.LANE == "live-trend-v1" and lane.FAST_FILE.endswith("trend_live.json")
+    assert "trend" in lane.RULE["name"].lower() and lane.RULE["since"] == "2026-12-10"

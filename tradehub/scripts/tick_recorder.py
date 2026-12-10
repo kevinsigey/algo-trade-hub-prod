@@ -58,7 +58,9 @@ KALSHI_SERIES = ("KXWTI15M", "KXBRENT15M")
 KALSHI_CHANNELS = ["orderbook_delta", "ticker", "trade"]
 BOOK_LEVELS = 5
 KEEP_DAYS = 60
-LIVE_DECISIONS = "side50_live.json"  # read by kalshi_live_lane.fast_open_decisions
+# Each rule's open decisions, rewritten as they are made. The live lane reads one of them
+# (kalshi_live_lane.FAST_FILE); since 2026-12-10 that is the trend-agree file.
+LIVE_DECISIONS = {"side50": "side50_live.json", "trend": "trend_live.json"}
 RAW_KEEP_DAYS = 3
 RAW_FEEDS = ("kalshi",)
 FLUSH_SECONDS = 5
@@ -226,15 +228,15 @@ class Shadow:
     """The side50 paper shadow, fenced off: any error it raises is recorded
     once a minute at most and never reaches the feeds."""
 
-    def __init__(self, root: str):
+    def __init__(self, root: str, kind: str = "side50"):
         from pathlib import Path
 
         from tradehub.research.side50_live_price import LiveShadow
-        self.sink = Sink(root, "side50")
-        self.live = LiveShadow(self.sink.write)
+        self.sink = Sink(root, kind)
+        self.live = LiveShadow(self.sink.write, kind=kind)
         self._last_err = 0.0
         self._published: set[str] = set()
-        self.live_path = os.path.join(root, LIVE_DECISIONS)
+        self.live_path = os.path.join(root, LIVE_DECISIONS[kind])
         self.call(lambda: self.sink.event("warmed", hl_events=self.live.warm(Path(root), time.time_ns())))
 
     def publish(self) -> None:
@@ -268,7 +270,7 @@ class Shadow:
                     pass
 
 
-async def run_hl(sink: Sink, shadow: Shadow | None = None) -> None:
+async def run_hl(sink: Sink, shadows: list[Shadow] = ()) -> None:
     backoff = 2.0
     while True:
         up = time.monotonic()
@@ -285,7 +287,7 @@ async def run_hl(sink: Sink, shadow: Shadow | None = None) -> None:
                         continue  # one malformed frame never kills the feed
                     if kept is not None:
                         sink.write({"recv_ns": ns, "msg": kept})
-                        if shadow:
+                        for shadow in shadows:
                             shadow.call(shadow.live.on_hl, ns, kept)
                             shadow.call(shadow.publish)
         except Exception as exc:  # noqa: BLE001 -- reconnect forever; the drop is recorded
@@ -310,7 +312,7 @@ def _ws_headers() -> dict:
     return headers
 
 
-async def run_kalshi(sink: Sink, top_sink: Sink, shadow: Shadow | None = None) -> None:
+async def run_kalshi(sink: Sink, top_sink: Sink, shadows: list[Shadow] = ()) -> None:
     backoff = 2.0
     while True:
         up = time.monotonic()
@@ -353,7 +355,7 @@ async def run_kalshi(sink: Sink, top_sink: Sink, shadow: Shadow | None = None) -
                         continue
                     if top:
                         top_sink.write({"recv_ns": ns, **top})
-                        if shadow:
+                        for shadow in shadows:
                             shadow.call(shadow.live.on_top, ns, top)
                             shadow.call(shadow.publish)
         except Exception as exc:  # noqa: BLE001
@@ -381,12 +383,14 @@ async def run_rtt(sink: Sink) -> None:
 
 
 async def run(root: str) -> None:
-    try:
-        shadow = Shadow(root)
-    except Exception:  # noqa: BLE001 -- no shadow beats no recorder
-        shadow = None
-    await asyncio.gather(run_hl(Sink(root, "hl"), shadow),
-                         run_kalshi(Sink(root, "kalshi"), Sink(root, "kalshi_top"), shadow),
+    shadows = []
+    for kind in LIVE_DECISIONS:
+        try:
+            shadows.append(Shadow(root, kind))
+        except Exception:  # noqa: BLE001 -- no shadow beats no recorder
+            pass
+    await asyncio.gather(run_hl(Sink(root, "hl"), shadows),
+                         run_kalshi(Sink(root, "kalshi"), Sink(root, "kalshi_top"), shadows),
                          run_rtt(Sink(root, "rtt")))
 
 
