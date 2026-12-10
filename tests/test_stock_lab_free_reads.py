@@ -13,6 +13,14 @@ class _Q:
     def select(self, *_a):
         return self
 
+    def eq(self, col, val):
+        self.rows = [r for r in self.rows if r[col] == val]
+        return self
+
+    def lt(self, col, val):
+        self.rows = [r for r in self.rows if r[col] < val]
+        return self
+
     def in_(self, col, vals):
         self.rows = [r for r in self.rows if r[col] in vals]
         return self
@@ -121,3 +129,27 @@ def test_board_lists_the_free_rows_after_muses():
                       filing={"n_graded": 3, "needed": 40}, free_filings=free)
     assert [f["id"] for f in out["filings"]] == ["classifications", "classifications-free"]
     assert out["counts"]["filing_n"] == 3                                 # the card's count stays Muse's
+
+
+def test_the_model_gets_earlier_guidance_and_consensus_from_the_hub():
+    db = {"guidance_filings": [_filing("q2", "WMT", "2026-08-20"), _filing("q3", "WMT", "2026-11-19"),
+                               _filing("x", "LOW", "2026-11-18")],
+          "guidance_records": [
+              {"accession": "q2", "period": "FY27", "metric": "eps_adjusted", "unit": "usd_per_share",
+               "low": 2.75, "high": 2.85, "consensus": 2.88},
+              {"accession": "q3", "period": "FY27", "metric": "eps_adjusted", "unit": "usd_per_share",
+               "low": 2.84, "high": 2.89, "consensus": 2.887},
+              {"accession": "q3", "period": "FY27", "metric": "revenue", "unit": "usd",
+               "low": 7.5e11, "high": 7.6e11, "consensus": None},
+              {"accession": "x", "period": "FY26", "metric": "revenue", "unit": "usd", "low": 9e10, "high": 9.2e10,
+               "consensus": 9.1e10}],
+          fr.TABLE: [{"accession": "q2"}, {"accession": "x"}]}
+    seen = []
+    fr.run(_Supa(db), fetch=lambda u: "release text", key="k",
+           ask_fn=lambda text, key: seen.append(text) or ("improved", "r", "nvidia/m:free"))
+    (text,) = seen
+    assert text.startswith("RECORDS\n- earlier guide (2026-08-20): FY27 eps_adjusted 2.75 to 2.85\n"
+                           "- this release guides FY27 eps_adjusted 2.84 to 2.89; analyst consensus 2.887\n")
+    assert text.endswith("RELEASE\nrelease text") and "LOW" not in text and "FY26" not in text
+    assert db[fr.TABLE][-1]["model"] == "nvidia/m:free+records"
+    assert fr.records(_Supa(db), "AAPL", "none", "2026-12-01") == ""      # nothing on file: the release alone
