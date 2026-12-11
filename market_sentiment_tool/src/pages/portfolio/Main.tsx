@@ -4,10 +4,11 @@ import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { useApi } from "@/hooks/usePaperPortfolio";
 import {
   aheadOfQqqPts, bestWorstDay, contractLabel, curveRange, curveSince, curveTradingDays, dailyReturns, drawdownSeries,
-  fmtPct, fmtPts, fmtUsd, tone, volatilityPct,
+  fmtPct, fmtPts, fmtUsd, holdings, tone, volatilityPct,
   type ClosedPayload, type PortfolioPayload,
 } from "@/lib/paperPortfolio";
-import { bookRows, ByIdeaCard, CompositionCard, MoversCard, PositionsTable } from "./BookTab";
+import { bookRows, ByIdeaCard, MoversCard } from "./BookTab";
+import { CompositionDonutCard, HoldingsCard } from "./PositionsView";
 import PerformanceTab, { Legend } from "./PerformanceTab";
 import TradeTab, { ManualActions } from "./TradeTab";
 import { adminCall, DashCard, Fig, money, PEEK, PeekRows, pollWhileVisible, REFRESH_MS, Segments, signed, Spark, tooltipStyle } from "./shared";
@@ -166,46 +167,57 @@ function ThesisDonut({ all }: { all: Slice[] }) {
   );
 }
 
-/** Every slice of the donut, with its tag and dollars (the card's legend folds the tail into Other). */
+/** Every slice of the donut, with its tag and dollars: the five largest on the card, every one in its open view. */
 function ThesisBreakdown({ all }: { all: Slice[] }) {
+  const list = (xs: Slice[]) => (
+    <ul className="divide-y divide-slate-800/70 text-xs tabular-nums">
+      {xs.map((s) => (
+        <li key={s.key} className="flex items-baseline gap-2 py-1">
+          <span className="h-2 w-2 shrink-0 self-center rounded-sm" style={{ background: s.color }} aria-hidden="true" />
+          <span className="min-w-0 truncate font-medium text-slate-200" title={s.label}>{s.label}</span>
+          {s.tag && <span className="shrink-0 text-slate-500">{s.tag}</span>}
+          <span className="ml-auto shrink-0 text-slate-500">{money(s.value)}</span>
+          <span className="w-12 shrink-0 text-right text-slate-200">{s.pct.toFixed(1)}%</span>
+        </li>
+      ))}
+    </ul>
+  );
   return (
-    <DashCard title="By thesis" value={all.length} sub="slices of the book">
-      <ul className="divide-y divide-slate-800/70 text-xs tabular-nums">
-        {all.map((s) => (
-          <li key={s.key} className="flex items-baseline gap-2 py-1">
-            <span className="h-2 w-2 shrink-0 self-center rounded-sm" style={{ background: s.color }} aria-hidden="true" />
-            <span className="min-w-0 truncate font-medium text-slate-200">{s.label}</span>
-            {s.tag && <span className="shrink-0 text-slate-500">{s.tag}</span>}
-            <span className="ml-auto shrink-0 text-slate-500">{money(s.value)}</span>
-            <span className="w-12 shrink-0 text-right text-slate-200">{s.pct.toFixed(1)}%</span>
-          </li>
-        ))}
-      </ul>
+    <DashCard title="By thesis" value={all.length} sub="slices of the book" detail={list(all)} detailTitle={`By thesis · ${all.length}`}>
+      {list(all.slice(0, PEEK))}
+      {all.length > PEEK && <p className="mt-1 text-xs text-slate-400">Show all {all.length}</p>}
     </DashCard>
   );
 }
 
 function PositionsCard({ data, open }: { data: PortfolioPayload; open: boolean }) {
   const { rows, aggRows, cashRow } = bookRows(data);
-  // The card and its table read one line per ticker; the donut reads the idea slices.
-  const unrealized = aggRows.length && aggRows.every((r) => r.unrealized_pl != null)
-    ? aggRows.reduce((a, r) => a + (r.unrealized_pl ?? 0), 0) : null;
-  const top = useMemo(() => [...aggRows].sort((a, b) => Math.abs(b.market_value) - Math.abs(a.market_value)).slice(0, PEEK), [aggRows]);
+  // The card and its lists read one line per holding (a ticker, or an option spread
+  // netted over its legs); the thesis donut reads the idea slices.
+  const hs = useMemo(() => holdings(aggRows), [aggRows]);
+  const stocks = hs.filter((h) => h.kind === "stock");
+  const options = hs.filter((h) => h.kind === "option");
+  const unrealized = hs.length && hs.every((r) => r.unrealized_pl != null)
+    ? hs.reduce((a, r) => a + (r.unrealized_pl ?? 0), 0) : null;
+  const top = useMemo(() => [...hs].sort((a, b) => Math.abs(b.market_value) - Math.abs(a.market_value)).slice(0, PEEK), [hs]);
   const all = useMemo(() => slices(cashRow ? [...rows, cashRow] : rows), [rows, cashRow]);
   const invested = cashRow?.pct_of_book == null ? null : 100 - cashRow.pct_of_book;
   return (
-    <DashCard title="Positions" value={aggRows.length} sub={invested == null ? undefined : `${invested.toFixed(0)}% invested`}
+    <DashCard title="Positions" value={hs.length} sub={invested == null ? undefined : `${invested.toFixed(0)}% invested`}
               meta={<>Open <span className={tone(unrealized)}>{signed(unrealized)}</span></>}
-              hint="Open for the full positions table, today's movers, composition and the by-thesis breakdown."
-              defaultOpen={open} detailTitle={`Positions · ${aggRows.length}`}
+              hint="Open for composition, today's movers, and stocks and options apart, spreads netted."
+              defaultOpen={open} detailTitle={`Positions · ${hs.length}`}
               detail={(
                 <div className="space-y-2">
-                  <div className="grid gap-2 md:grid-cols-2">
+                  <div className="grid gap-2 md:grid-cols-3">
+                    <CompositionDonutCard hs={hs} data={data} aggRows={aggRows} cashRow={cashRow} />
+                    <MoversCard rows={hs} />
                     <ThesisBreakdown all={all} />
-                    <CompositionCard data={data} aggRows={aggRows} cashRow={cashRow} />
-                    <MoversCard rows={aggRows} />
                   </div>
-                  <PositionsTable rows={aggRows} cashRow={cashRow} />
+                  <div className="grid gap-3 lg:grid-cols-2">
+                    <HoldingsCard title="Stocks" hs={stocks} legs={stocks} />
+                    <HoldingsCard title="Options" hs={options} legs={aggRows.filter((r) => contractLabel(r.symbol))} />
+                  </div>
                 </div>
               )}>
       {/* The donut is desktop-only; on a phone the by-thesis breakdown is in the full view. */}
@@ -213,12 +225,12 @@ function PositionsCard({ data, open }: { data: PortfolioPayload; open: boolean }
       {/* On a phone the list peeks at 3 rows; "Show all" has every one. */}
       <div className="mt-2 max-md:[&_li:nth-child(n+4)]:hidden">
         <PeekRows empty="No open positions. Cash only." rows={top.map((r) => ({
-          key: `${r.symbol}-${r.idea ?? ""}`, label: contractLabel(r.symbol) ?? r.symbol,
+          key: `${r.symbol}-${r.idea ?? ""}`, label: <span title={r.label}>{r.label}</span>,
           aside: `${money(r.market_value)} · ${r.pct_of_book == null ? "—" : `${r.pct_of_book.toFixed(1)}%`}`,
           value: signed(r.unrealized_pl), valueClass: tone(r.unrealized_pl),
         }))} />
       </div>
-      {aggRows.length > 0 && <p className="mt-1 text-xs text-slate-400">Show all {aggRows.length}</p>}
+      {hs.length > 0 && <p className="mt-1 text-xs text-slate-400">Show all {hs.length}</p>}
     </DashCard>
   );
 }
