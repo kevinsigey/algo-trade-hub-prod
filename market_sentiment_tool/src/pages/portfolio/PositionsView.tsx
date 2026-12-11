@@ -103,6 +103,8 @@ export function CompositionDonutCard({ hs, data, aggRows, cashRow }: {
   );
 }
 
+/** Each holding is its own bordered box (Kevin, 2026-12-10: "boxy and defined"). */
+const BOX = "rounded-md border border-slate-800 bg-slate-950/50 px-2";
 const GRID = "grid grid-cols-[minmax(0,1fr)_auto_3.75rem] items-baseline gap-x-2 sm:grid-cols-[minmax(0,1fr)_4.5rem_auto_4.25rem]";
 
 /** One holding: name, value, today ($ and %), open P&L. A spread's row drops down to its legs. */
@@ -118,10 +120,10 @@ function HoldingRow({ h }: { h: Holding }) {
       <span className={`text-right ${tone(r.unrealized_pl)}`}>{signed(r.unrealized_pl)}</span>
     </>
   );
-  if (!h.legs) return <li className={`${GRID} py-1`}>{cells(h.label, h, true)}</li>;
+  if (!h.legs) return <li className={`${GRID} ${BOX} py-1.5`}>{cells(h.label, h, true)}</li>;
   const Icon = open ? ChevronDown : ChevronRight;
   return (
-    <li className="py-1">
+    <li className={`${BOX} border-violet-500/30 py-1.5`}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
               aria-label={`${h.label}, ${h.legs.length} legs`}
               className={`${GRID} relative z-10 w-full rounded text-left hover:bg-slate-800/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400`}>
@@ -131,12 +133,12 @@ function HoldingRow({ h }: { h: Holding }) {
             <span className="min-w-0 truncate font-medium text-slate-200" title={h.label}>
               <span className="sm:hidden">{h.short ?? h.label}</span><span className="max-sm:hidden">{h.label}</span>
             </span>
-            <span className="shrink-0 rounded bg-violet-500/15 px-1 text-[10px] text-violet-300">{h.legs.length} legs</span>
+            <span className="shrink-0 rounded bg-violet-500/15 px-1 text-[10px] text-violet-300 max-sm:hidden">{h.legs.length} legs</span>
           </span>
         ))}
       </button>
       {open && (
-        <ul className="relative z-10 mt-0.5 ml-4 border-l border-slate-700 pl-2" aria-label={`${h.label} legs`}>
+        <ul className="relative z-10 mt-1.5 space-y-0.5 border-t border-slate-800 pt-1 pl-4" aria-label={`${h.label} legs`}>
           {h.legs.map((l) => <li key={l.symbol} className={`${GRID} py-0.5`}>{cells(legLabel(l), l, false)}</li>)}
         </ul>
       )}
@@ -149,10 +151,10 @@ export function HoldingList({ hs, limit, empty }: { hs: Holding[]; limit?: numbe
   if (hs.length === 0) return <p className="text-xs text-slate-500">{empty}</p>;
   return (
     <div className="text-xs tabular-nums">
-      <div className={`${GRID} pb-0.5 text-[10px] uppercase tracking-wide text-slate-500`} aria-hidden="true">
+      <div className={`${GRID} px-2 pb-1 text-[10px] uppercase tracking-wide text-slate-500`} aria-hidden="true">
         <span>Holding</span><span className="hidden text-right sm:block">Value</span><span className="text-right">Today</span><span className="text-right">Open</span>
       </div>
-      <ul className="divide-y divide-slate-800/70" data-peek="">
+      <ul className="space-y-1" data-peek="">
         {hs.slice(0, limit ?? hs.length).map((h) => <HoldingRow key={`${h.symbol}-${h.idea ?? ""}`} h={h} />)}
       </ul>
     </div>
@@ -169,6 +171,7 @@ export function HoldingsCard({ title, hs, legs }: { title: "Stocks" | "Options";
   const spreads = hs.filter((h) => h.legs).length;
   return (
     <DashCard title={title} value={hs.length}
+              className={`border-t-2 ${title === "Stocks" ? "border-t-sky-400/70" : "border-t-violet-400/70"}`}
               sub={title === "Options" && spreads ? `${spreads} spread${spreads === 1 ? "" : "s"} · ${legs.length} legs` : undefined}
               meta={<>Today <span className={tone(day)}>{signed(day)}</span> · Open <span className={tone(open)}>{signed(open)}</span></>}
               hint={`Open for every ${title === "Stocks" ? "stock" : "option, spreads with their legs,"} and the sortable table.`}

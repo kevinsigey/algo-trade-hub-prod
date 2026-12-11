@@ -214,7 +214,7 @@ function PositionsCard({ data, open }: { data: PortfolioPayload; open: boolean }
                     <MoversCard rows={hs} />
                     <ThesisBreakdown all={all} />
                   </div>
-                  <div className="grid gap-2 lg:grid-cols-2">
+                  <div className="grid gap-3 lg:grid-cols-2">
                     <HoldingsCard title="Stocks" hs={stocks} legs={stocks} />
                     <HoldingsCard title="Options" hs={options} legs={aggRows.filter((r) => contractLabel(r.symbol))} />
                   </div>
