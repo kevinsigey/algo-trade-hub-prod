@@ -685,7 +685,7 @@ describe("Portfolio positions", () => {
     symbol, qty: 10, side: "long", market_value: value, pct_of_book: 5, unrealized_pl: 10, idea: "Chips", ...over,
   });
 
-  it("shows broker columns, nests an option under its stock and sorts on click", async () => {
+  it("shows broker columns, lists stocks and options apart and sorts on click", async () => {
     serve(payload({
       scoreboard: { ...EMPTY_SCORE, equity: 100000 },
       positions: [
@@ -694,14 +694,43 @@ describe("Portfolio positions", () => {
     }));
     page(<Portfolio />);
     await screen.findByRole("region", { name: "Positions" });
-    // The card peeks; the full sortable table is in its open view.
+    // The card peeks; stocks and options are apart in its open view (Kevin, 2026-12-10),
+    // each opening to the full sortable table.
     openCard("Positions");
-    const table = () => within(screen.getByRole("dialog"));
-    const names = () => table().getAllByRole("row").slice(1, 4).map((r) => r.querySelector("td")!.textContent);
-    expect(names()).toEqual(["MU", "NVDA", "NVDA Dec 4 2026 $200 call"]);
-    expect(screen.getByText("$300.00")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Market value" }));
-    expect(names()).toEqual(["NVDA", "NVDA Dec 4 2026 $200 call", "MU"]);
+    const stocks = openCard("Stocks");
+    const names = () => stocks.getAllByRole("row").slice(1).map((r) => r.querySelector("td")!.textContent);
+    expect(names()).toEqual(["MU", "NVDA"]);
+    expect(stocks.getByText("$300.00")).toBeInTheDocument();
+    fireEvent.click(stocks.getByRole("button", { name: "Market value" }));
+    expect(names()).toEqual(["NVDA", "MU"]);
+    closeTop();
+    const options = openCard("Options");
+    expect(options.getAllByRole("row").slice(1).map((r) => r.querySelector("td")!.textContent)).toEqual(["NVDA Dec 4 2026 $200 call"]);
+  });
+
+  it("nets an option spread into one row that drops down to its legs", async () => {
+    serve(payload({
+      scoreboard: { ...EMPTY_SCORE, equity: 100000 },
+      positions: [
+        row("AMAT", 5000),
+        row("AMAT261218C00380000", 900, { qty: 3, day_pl: 60, unrealized_pl: 70 }),
+        row("AMAT261218C00420000", -300, { qty: -3, side: "short", day_pl: -20, unrealized_pl: -10 }),
+      ],
+    }));
+    page(<Portfolio />);
+    await screen.findByRole("region", { name: "Positions" });
+    // One stock and one spread: the card counts holdings, not legs.
+    expect(region("Positions").getByText("2")).toBeInTheDocument();
+    openCard("Positions");
+    const options = region("Options");
+    const spread = options.getByRole("button", { name: "AMAT Dec 18 $380/$420 call spread, 2 legs" });
+    expect(within(spread).getByText("+$40")).toBeInTheDocument(); // net today
+    expect(within(spread).getByText("+$60")).toBeInTheDocument(); // net open P&L
+    expect(options.queryByText("Short 3 · Dec 18 $420 call")).toBeNull();
+    fireEvent.click(spread);
+    expect(spread).toHaveAttribute("aria-expanded", "true");
+    expect(options.getByText("Long 3 · Dec 18 $380 call")).toBeInTheDocument();
+    expect(options.getByText("Short 3 · Dec 18 $420 call")).toBeInTheDocument();
   });
 
   it("sorts Chg % and Day P&L by signed value, not magnitude", async () => {
@@ -717,14 +746,14 @@ describe("Portfolio positions", () => {
     page(<Portfolio />);
     await screen.findByRole("region", { name: "Positions" });
     openCard("Positions");
-    const table = () => within(screen.getByRole("dialog"));
-    const names = () => table().getAllByRole("row").slice(1, 5).map((r) => r.querySelector("td")!.textContent);
+    const table = openCard("Stocks");
+    const names = () => table.getAllByRole("row").slice(1, 5).map((r) => r.querySelector("td")!.textContent);
     // Highest to lowest means +5, +2, 0, -8: gainers on top, losers at the bottom.
-    fireEvent.click(screen.getByRole("button", { name: "Chg %" }));
+    fireEvent.click(table.getByRole("button", { name: "Chg %" }));
     expect(names()).toEqual(["DDD", "AAA", "CCC", "BBB"]);
-    fireEvent.click(screen.getByRole("button", { name: "Chg %" }));
+    fireEvent.click(table.getByRole("button", { name: "Chg %" }));
     expect(names()).toEqual(["BBB", "CCC", "AAA", "DDD"]);
-    fireEvent.click(screen.getByRole("button", { name: "Day P&L" }));
+    fireEvent.click(table.getByRole("button", { name: "Day P&L" }));
     expect(names()).toEqual(["AAA", "CCC", "DDD", "BBB"]);
   });
 });
@@ -1084,10 +1113,11 @@ describe("Portfolio per-ticker aggregate (2026-11-12 review bugs)", () => {
     // 3 slices, 2 tickers: the Positions card counts tickers.
     await screen.findByRole("region", { name: "Positions" });
     expect(region("Positions").getByText("2")).toBeInTheDocument();
-    // GLD appears once as a mover (its two lots' day P&L summed) and once in
-    // the positions table of the open view -- not once per idea that holds it.
+    // GLD appears once as a mover (its two lots' day P&L summed), once in the
+    // composition legend and once in the stocks list of the open view -- not
+    // once per idea that holds it.
     const full = openCard("Positions");
-    expect(full.getAllByText("GLD")).toHaveLength(2);
+    expect(full.getAllByText("GLD")).toHaveLength(3);
     // The summed -$88 (two lots at -$44) is what both the mover and the
     // positions row carry. (The per-slice -$44 still shows inside the
     // By-idea cards, where per-idea attribution is the point.)
@@ -1422,7 +1452,10 @@ describe("Portfolio dashboard cards (Kevin, 2026-11-13)", () => {
     const peek = (name: string) => screen.getByRole("region", { name }).querySelectorAll("[data-peek] li");
     expect(peek("Positions")).toHaveLength(5);
     expect(within(screen.getByRole("region", { name: "Positions" })).getByText("Show all 8")).toBeInTheDocument();
-    expect(openCard("Positions").getAllByRole("row")).toHaveLength(1 + 8);
+    openCard("Positions");
+    expect(peek("Stocks")).toHaveLength(5);
+    expect(openCard("Stocks").getAllByRole("row")).toHaveLength(1 + 8);
+    closeTop();
     closeTop();
     cleanup();
     pageAt("/portfolio?tab=trade");
@@ -1440,7 +1473,8 @@ describe("Portfolio dashboard cards (Kevin, 2026-11-13)", () => {
     serveDash();
     pageAt("/portfolio?tab=book");
     await screen.findByRole("region", { name: "Positions" });
-    const full = openCard("Positions");
+    openCard("Positions");
+    const full = openCard("Stocks");
     fireEvent.change(full.getByLabelText("Filter positions"), { target: { value: "ccc" } });
     expect(full.getAllByRole("row")).toHaveLength(2);
   });

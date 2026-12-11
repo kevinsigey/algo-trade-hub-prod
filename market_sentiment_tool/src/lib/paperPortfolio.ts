@@ -795,12 +795,13 @@ export function ideaScorecard(rows: PositionRow[], equity: number | null,
     .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
 }
 
-/** Today's biggest movers by dollar P&L, gains and losses apart. `known` is false when no row has a day figure. */
-export function dayMovers(rows: PositionRow[], n = 3): { up: PositionRow[]; down: PositionRow[]; known: boolean } {
-  const moved = rows.filter((r) => r.day_pl);
+/** Today's biggest movers by dollar P&L (or by % change), gains and losses apart. `known` is false when no row has a day figure. */
+export function dayMovers<T extends PositionRow>(rows: T[], n = 3, by: "usd" | "pct" = "usd"): { up: T[]; down: T[]; known: boolean } {
+  const v = (r: T) => (by === "usd" ? r.day_pl : r.change_pct) ?? 0;
+  const moved = rows.filter((r) => v(r));
   return {
-    up: moved.filter((r) => r.day_pl! > 0).sort((a, b) => b.day_pl! - a.day_pl!).slice(0, n),
-    down: moved.filter((r) => r.day_pl! < 0).sort((a, b) => a.day_pl! - b.day_pl!).slice(0, n),
+    up: moved.filter((r) => v(r) > 0).sort((a, b) => v(b) - v(a)).slice(0, n),
+    down: moved.filter((r) => v(r) < 0).sort((a, b) => v(a) - v(b)).slice(0, n),
     known: rows.some((r) => r.day_pl != null),
   };
 }
@@ -850,4 +851,83 @@ export interface PortfolioCheckState {
   targets_updated_at: string | null;
   series_refreshed_at: string | null;
   unpriced: string[];
+}
+
+/** One line of the Positions view: a stock, a single option, or a multi-leg
+ * option structure netted into one row (its legs ride along for the expand). */
+export type Holding = PositionRow & { label: string; kind: "stock" | "option"; legs?: PositionRow[]; /** For tight lists: "IBIT put spread". */ short?: string };
+
+const sumOrNull = (xs: (number | null | undefined)[]) =>
+  xs.some((x) => x == null) ? null : xs.reduce<number>((a, x) => a + (x as number), 0);
+const strikeText = (occStrike: number) => `$${occStrike / 1000}`;
+const occDate = (m: RegExpExecArray) => `${MONTHS[Number(m[3]) - 1]} ${Number(m[4])}`;
+const isShortLeg = (r: PositionRow) => (r.qty ?? 0) < 0 || r.side === "short";
+
+/** "Short 8 · Dec 18 $30 put": a leg as a spread row's dropdown names it. */
+export function legLabel(r: PositionRow): string {
+  const m = OCC.exec(r.symbol);
+  if (!m) return r.symbol;
+  return `${isShortLeg(r) ? "Short" : "Long"} ${r.qty == null ? "—" : Math.abs(r.qty)} · ${occDate(m)} ${strikeText(Number(m[6]))} ${m[5] === "C" ? "call" : "put"}`;
+}
+
+function structureLabel(legs: RegExpExecArray[]): { label: string; short: string } {
+  const root = legs[0][1];
+  const kind = new Set(legs.map((m) => m[5])).size === 1 ? (legs[0][5] === "C" ? "call" : "put") : null;
+  const strikes = [...new Set(legs.map((m) => Number(m[6])))].sort((a, b) => a - b).map(strikeText).join("/");
+  const byExpiry = [...legs].sort((a, b) => `${a[2]}${a[3]}${a[4]}`.localeCompare(`${b[2]}${b[3]}${b[4]}`));
+  const dates = [...new Set(byExpiry.map(occDate))];
+  if (dates.length > 1) {
+    const name = `${kind ?? ""} calendar`.trim();
+    return { label: `${root} ${strikes} ${name} ${dates.join("/")}`, short: `${root} ${name}` };
+  }
+  const name = legs.length === 2 && kind ? `${kind} spread` : `${legs.length}-leg ${kind ? `${kind} ` : ""}spread`;
+  return { label: `${root} ${dates[0]} ${strikes} ${name}`, short: `${root} ${name}` };
+}
+
+/**
+ * The book as the Positions view lists it: one row per stock, and option legs
+ * paired into structures. Legs on one underlying and expiry that mix long and
+ * short are one spread (vertical, butterfly, condor); a long and a short left
+ * over on one underlying, type and strike at different expiries are a calendar.
+ * A spread row nets its legs: value, open P&L, day P&L, and the day change as a
+ * share of the spread's prior net value. Anything else is a single option row.
+ * ponytail: diagonals (different strike and expiry) stay as single legs.
+ */
+export function holdings(rows: PositionRow[]): Holding[] {
+  type Leg = { r: PositionRow; m: RegExpExecArray };
+  const stocks: Holding[] = rows.filter((r) => !OCC.test(r.symbol)).map((r) => ({ ...r, label: r.symbol, kind: "stock" }));
+  const legs: Leg[] = rows.filter((r) => OCC.test(r.symbol)).map((r) => ({ r, m: OCC.exec(r.symbol)! }));
+  const mixed = (g: Leg[]) => g.length > 1 && g.some((x) => isShortLeg(x.r)) && g.some((x) => !isShortLeg(x.r));
+  const bucket = (xs: Leg[], key: (x: Leg) => string) => {
+    const out = new Map<string, Leg[]>();
+    for (const x of xs) out.set(key(x), [...(out.get(key(x)) ?? []), x]);
+    return [...out.values()];
+  };
+  const groups: Leg[][] = [];
+  const singles: Leg[] = [];
+  for (const g of bucket(legs, (x) => `${x.m[1]} ${x.m[2]}${x.m[3]}${x.m[4]}`)) {
+    if (mixed(g)) groups.push(g);
+    else singles.push(...g);
+  }
+  for (const g of bucket(singles, (x) => `${x.m[1]} ${x.m[5]} ${x.m[6]}`)) {
+    if (mixed(g)) groups.push(g);
+    else groups.push(...g.map((x) => [x]));
+  }
+  const options: Holding[] = groups.map((g) => {
+    if (g.length === 1) return { ...g[0].r, label: contractLabel(g[0].r.symbol)!, kind: "option" };
+    const parts = g.map((x) => x.r);
+    const market_value = parts.reduce((a, r) => a + r.market_value, 0);
+    const day_pl = sumOrNull(parts.map((r) => r.day_pl));
+    const prior = day_pl == null ? 0 : Math.abs(market_value - day_pl);
+    return {
+      symbol: parts.map((r) => r.symbol).join("+"), ...structureLabel(g.map((x) => x.m)), kind: "option", legs: parts,
+      sector: parts[0].sector ?? null, qty: null, side: null, idea: null, market_value, day_pl,
+      unrealized_pl: sumOrNull(parts.map((r) => r.unrealized_pl)),
+      pct_of_book: sumOrNull(parts.map((r) => r.pct_of_book)),
+      cost_basis: sumOrNull(parts.map((r) => r.cost_basis)),
+      change_pct: day_pl != null && prior > 0 ? (day_pl / prior) * 100 : null,
+    };
+  });
+  const byValue = (a: Holding, b: Holding) => Math.abs(b.market_value) - Math.abs(a.market_value);
+  return [...stocks.sort(byValue), ...options.sort(byValue)];
 }

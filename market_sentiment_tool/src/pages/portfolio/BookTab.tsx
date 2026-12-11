@@ -117,7 +117,7 @@ export function CompositionCard({ data, aggRows, cashRow }: {
   );
 }
 
-function CompositionDetail({ data, aggRows, cashRow }: {
+export function CompositionDetail({ data, aggRows, cashRow }: {
   data: PortfolioPayload; aggRows: PositionRow[]; cashRow: PositionRow | undefined;
 }) {
   const [grouping, setGrouping] = useState<"sector" | "idea">("sector");
@@ -159,26 +159,48 @@ function AccountCard({ data }: { data: PortfolioPayload }) {
   );
 }
 
-/** Today's biggest dollar moves, so a bad day reads as "which names", not just a total. */
-export function MoversCard({ rows }: { rows: PositionRow[] }) {
-  const { up, down, known } = useMemo(() => dayMovers(rows), [rows]);
+/** Today's biggest gainers and losers, by dollars or by % change, so a bad day
+ * reads as "which names", not just a total. Rows may be holdings (a spread nets
+ * its legs), and name themselves by `label` when they carry one. */
+export function MoversCard({ rows }: { rows: (PositionRow & { label?: string; short?: string })[] }) {
+  const [by, setBy] = useState<"usd" | "pct">("usd");
+  const { up, down, known } = useMemo(() => dayMovers(rows, 3, by), [rows, by]);
   const all = useMemo(() => dayMovers(rows, rows.length), [rows]);
   const total = known && rows.every((r) => r.day_pl != null) ? rows.reduce((a, r) => a + (r.day_pl ?? 0), 0) : null;
-  const line = (r: PositionRow) => ({
-    key: r.symbol, label: r.symbol, aside: fmtPct(r.change_pct), value: signed(r.day_pl), valueClass: tone(r.day_pl),
-  });
+  const name = (r: PositionRow & { label?: string; short?: string }) => r.short ?? r.label ?? r.symbol;
+  const side = (title: string, list: typeof rows, cls: string, Icon: typeof ArrowUp) => (
+    <div className="min-w-0">
+      <h3 className={`flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide ${cls}`}>
+        <Icon className="h-3 w-3" aria-hidden="true" />{title}
+      </h3>
+      {list.length === 0 ? <p className="py-1 text-xs text-slate-500">None</p> : (
+        <ul className="divide-y divide-slate-800/70 text-xs tabular-nums" aria-label={title}>
+          {list.map((r) => (
+            <li key={`${r.symbol}-${r.idea ?? ""}`} className="flex items-center gap-2 py-1">
+              <span className="min-w-0 truncate font-medium text-slate-200" title={name(r)}>{name(r)}</span>
+              <span className="ml-auto shrink-0 text-right leading-tight">
+                <span className={`block font-semibold ${cls}`}>{by === "usd" ? signed(r.day_pl) : fmtPct(r.change_pct)}</span>
+                <span className="block text-[10px] text-slate-500">{by === "usd" ? fmtPct(r.change_pct) : signed(r.day_pl)}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
   const byDay = [...all.up, ...all.down.slice().reverse()];
   const maxAbs = Math.max(1, ...byDay.map((r) => Math.abs(r.day_pl ?? 0)));
   return (
-    <DashCard title="Today's movers" meta={<span className={tone(total)}>{signed(total)}</span>}
+    <DashCard title="Today's movers" meta={<>Today <span className={tone(total)}>{signed(total)}</span></>}
+              hint="Top gainers and losers today. Open for every holding's move."
               detail={byDay.length ? (
                 <ul className="space-y-1 text-xs tabular-nums">
                   {byDay.map((r) => {
                     const v = r.day_pl ?? 0;
                     return (
-                      <li key={r.symbol} className="grid grid-cols-[5rem_4rem_1fr_5.5rem] items-center gap-2">
-                        <span className="font-semibold text-white">{r.symbol}</span>
-                        <span className="text-slate-400">{fmtPct(r.change_pct)}</span>
+                      <li key={`${r.symbol}-${r.idea ?? ""}`} className="grid grid-cols-[minmax(0,12rem)_4rem_1fr_5.5rem] items-center gap-2">
+                        <span className="truncate font-semibold text-white" title={name(r)}>{name(r)}</span>
+                        <span className={tone(r.change_pct)}>{fmtPct(r.change_pct)}</span>
                         <span className="relative h-2 rounded bg-slate-800">
                           <span className={`absolute inset-y-0 rounded ${v >= 0 ? "left-1/2 bg-emerald-400" : "right-1/2 bg-rose-400"}`}
                                 style={{ width: `${(Math.abs(v) / maxAbs) * 50}%` }} />
@@ -189,16 +211,20 @@ export function MoversCard({ rows }: { rows: PositionRow[] }) {
                   })}
                 </ul>
               ) : <p className="text-sm text-slate-400">No moves yet today.</p>}
-              detailTitle="Today's moves, every position">
+              detailTitle="Today's moves, every holding">
       {!known && rows.length > 0 ? (
         <p className="text-xs text-slate-500">Day P&amp;L —</p>
-      ) : up.length + down.length === 0 ? (
-        <p className="text-xs text-slate-500">No moves yet</p>
       ) : (
-        <div className="space-y-1">
-          <PeekRows rows={up.map(line)} empty="No gainers" />
-          <PeekRows rows={down.map(line)} empty="No losers" />
-        </div>
+        <>
+          <span className="relative z-10 -mt-1 mb-1 self-end">
+            <Segments<"usd" | "pct"> label="Rank movers by" options={["usd", "pct"] as const} value={by} onChange={setBy}
+                                     render={(v) => (v === "usd" ? "$" : "%")} />
+          </span>
+          <div className="grid grid-cols-2 gap-3">
+            {side("Gainers", up, "text-emerald-400", ArrowUp)}
+            {side("Losers", down, "text-rose-400", ArrowDown)}
+          </div>
+        </>
       )}
     </DashCard>
   );
