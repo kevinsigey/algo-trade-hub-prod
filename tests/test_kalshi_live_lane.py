@@ -372,18 +372,71 @@ def test_second_pass_on_same_decision_places_nothing(db):
 
 def test_window_cap_counts_open_contracts(db):
     seed_rows(db, [order_row(series=GAS, target="kalshi:KXNATGAS15M-x",
-                             ticker="KXNATGAS15M-x", contracts_requested=2,
-                             contracts_filled=2,
+                             ticker="KXNATGAS15M-x", contracts_requested=1,
+                             contracts_filled=1,
                              window_close=(NOW + timedelta(minutes=10)).isoformat(),
                              created_at="2026-11-23T16:55:00+00:00")])
+    seed_open(db, [decision(WTI, 0)])
+    portfolio = FakeLivePortfolio()
+    summary = lane.run_once(db, portfolio, NOW)
+    # The window already holds its one contract: nothing more goes in.
+    assert summary["placed"] == 0
+    skips = [r for r in db.db[lane.ORDERS] if r["status"] == "skipped_cap"]
+    assert len(skips) == 1 and skips[0]["skip_reason"] == "window_cap"
+
+
+def test_wti_and_brent_closing_together_are_one_bet(db):
+    # Stage 0 (2026-12-11): one contract per window across WTI and Brent.
     seed_open(db, [decision(WTI, 0), decision(BRENT, 1)])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    # The seeded window already holds 2 contracts; WTI takes the last
-    # slot, Brent is capped out of the same window.
-    assert summary["placed"] == 1
+    assert summary["placed"] == 1 and len(portfolio.placed) == 1
     skips = [r for r in db.db[lane.ORDERS] if r["status"] == "skipped_cap"]
-    assert len(skips) == 1 and skips[0]["skip_reason"] == "window_cap"
+    assert [r["skip_reason"] for r in skips] == ["window_cap"]
+
+
+def _state(db):
+    return {r["key"]: r["value"] for r in db.db[lane.STATE_TABLE]}
+
+
+def test_stage_floor_waits_for_percent_sizing(db):
+    # Not unlocked: no stage start, however big the balance.
+    lane.run_once(db, FakeLivePortfolio(balance_cents=10000), NOW)
+    assert "stage3" not in _state(db)
+    # Unlocked but under $45: still no start.
+    db.db.setdefault(lane.STATE_TABLE, []).append({"key": "stage3", "value": {"unlocked": True}})
+    lane.run_once(db, FakeLivePortfolio(balance_cents=4000), NOW)
+    assert "start_usd" not in _state(db)["stage3"]
+
+
+def test_stage_floor_records_start_then_halts_under_80_percent(db):
+    db.db.setdefault(lane.STATE_TABLE, []).append({"key": "stage3", "value": {"unlocked": True}})
+    lane.run_once(db, FakeLivePortfolio(balance_cents=5000), NOW)
+    assert _state(db)["stage3"]["start_usd"] == 50.0
+    # 80% of $50 is $40: $40.50 trades on, $39.99 halts.
+    summary = lane.run_once(db, FakeLivePortfolio(balance_cents=4050), NOW)
+    assert summary.get("halted") is None
+    summary = lane.run_once(db, FakeLivePortfolio(balance_cents=3999), NOW)
+    assert summary["halted"] == "stage_floor"
+    assert _state(db)["halt"]["reason"] == "stage_floor"
+    # Sticky: the next pass stays halted even if the balance recovers.
+    seed_open(db, [decision()])
+    portfolio = FakeLivePortfolio(balance_cents=6000)
+    lane.run_once(db, portfolio, NOW)
+    assert portfolio.placed == []
+
+
+def test_reenabling_after_a_stage_floor_halt_starts_a_new_stage(db):
+    db.db.setdefault(lane.STATE_TABLE, []).append({"key": "stage3", "value": {"unlocked": True}})
+    lane.run_once(db, FakeLivePortfolio(balance_cents=5000), NOW)
+    lane.run_once(db, FakeLivePortfolio(balance_cents=3900), NOW)
+    assert _state(db)["halt"]["reason"] == "stage_floor"
+    lane.set_trading(db, True, NOW + timedelta(minutes=1))
+    later = NOW + timedelta(minutes=2)
+    summary = lane.run_once(db, FakeLivePortfolio(balance_cents=4600), later)
+    assert summary.get("halted") is None
+    stage = _state(db)["stage3"]
+    assert stage["start_usd"] == 46.0 and "floor_hit_at" not in stage
 
 
 def test_daily_stop_at_exactly_two_dollars(db):

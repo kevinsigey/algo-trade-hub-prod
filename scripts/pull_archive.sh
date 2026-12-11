@@ -12,7 +12,7 @@ FAILED=""
 pull() { rsync -a --partial -e "ssh -o BatchMode=yes -o ConnectTimeout=20" "$@" || FAILED="$FAILED ${1##*/}"; }
 
 mkdir -p "$DEST/ticks" "$DEST/hubdb-backups"
-for feed in kalshi_top hl rtt side50; do pull "$HOST:$CACHE/ticks/$feed" "$DEST/ticks/"; done
+for feed in kalshi_top hl rtt side50 trend; do pull "$HOST:$CACHE/ticks/$feed" "$DEST/ticks/"; done
 pull "$HOST:$CACHE/orderbooks" "$DEST/"
 pull "$HOST:/home/deploy/hubdb-backups/" "$DEST/hubdb-backups/"
 ls -t "$DEST"/hubdb-backups/hubdb-*.dump 2>/dev/null | tail -n +31 | xargs rm -f

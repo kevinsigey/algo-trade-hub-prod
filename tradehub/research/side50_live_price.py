@@ -449,14 +449,17 @@ def summarize(study: Study, results: dict[str, str]) -> dict:
 
 
 SHADOW_DAY1 = "2026-12-08"   # stage 2 prereg: earlier decisions are a smoke test, never scored
+# Each rule's first scored day and the live lane that trades it.
+DAY1 = {"side50": SHADOW_DAY1, "trend": "2026-12-10"}
+LANES = {"side50": "live-side50-v1", "trend": "live-trend-v1"}
 
 
-def shadow_decisions(root: Path) -> dict[str, dict]:
+def shadow_decisions(root: Path, kind: str = "side50") -> dict[str, dict]:
     out: dict[str, dict] = {}
-    for path in sorted((root / "side50").glob("*.jsonl.gz")):
+    for path in sorted((root / kind).glob("*.jsonl.gz")):
         for rec in _lines(path):
             day = datetime.fromtimestamp(rec.get("decided_ns", 0) / NS, UTC).date().isoformat()
-            if "ticker" in rec and day >= SHADOW_DAY1:
+            if "ticker" in rec and day >= DAY1[kind]:
                 out.setdefault(rec["ticker"], rec)   # a restart can't decide a window twice; keep the first
     return out
 
@@ -464,15 +467,16 @@ def shadow_decisions(root: Path) -> dict[str, dict]:
 LANE = "live-side50-v1"
 
 
-def lane_compare(decisions: dict[str, dict], lane_rows: list[dict], results: dict[str, str]) -> dict:
+def lane_compare(decisions: dict[str, dict], lane_rows: list[dict], results: dict[str, str],
+                 lane_name: str = LANE, day1: str = SHADOW_DAY1) -> dict:
     """The live lane (frozen-forecast decisions, real orders) beside the shadow
     (live-price decisions, Δ = 1 s paper buys), window by window. Context
     only: the prereg's verdict is the shadow's band."""
     key = str(PRIMARY_DELAY)
     # Day 1 by the window's close (from the ticker), not frozen_at: no timezone or null quirks.
     lane = {r["ticker"]: r for r in lane_rows
-            if r.get("lane") == LANE and (c := close_of(r.get("ticker") or "")) is not None
-            and c.date().isoformat() >= SHADOW_DAY1}
+            if r.get("lane") == lane_name and (c := close_of(r.get("ticker") or "")) is not None
+            and c.date().isoformat() >= day1}
 
     def lane_cents(r: dict) -> float | None:
         n = r.get("contracts_filled") or 0
@@ -491,7 +495,22 @@ def lane_compare(decisions: dict[str, dict], lane_rows: list[dict], results: dic
     shadow_c = {t: c for t in decisions if (c := shadow_cents(t)) is not None}
     paired = [(shadow_c[t], lane_c[t]) for t in both if t in shadow_c and t in lane_c]
     mean = lambda xs: round(statistics.fmean(xs), 2) if xs else None
+    # Stage 0 paired test (docs/superpowers/specs/2026-12-11-live-lane-stage0.md): every
+    # settled window either side traded, live cents minus shadow cents, a side that did
+    # not trade counting 0. Unfilled live orders stay in, so selection shows up here.
+    # Only the sides the lane trades: a paused side (NO since Dec 10) is not a missed trade.
+    sides = {r.get("side") for r in lane.values()}
+    settled = [t for t in set(decisions) | set(lane) if results.get(t) in ("yes", "no")
+               and (t in lane or decisions[t]["side"] in sides)]
+    gaps = [lane_c.get(t, 0.0) - shadow_c.get(t, 0.0) for t in settled
+            if t in lane_c or t in shadow_c]
+    gap = {"n": len(gaps), "mean": mean(gaps), "low95": None, "high95": None}
+    if len(gaps) >= 2:
+        half = 1.96 * statistics.stdev(gaps) / len(gaps) ** 0.5
+        gap.update(low95=round(statistics.fmean(gaps) - half, 2),
+                   high95=round(statistics.fmean(gaps) + half, 2))
     return {
+        "paired_gap_cents": gap,
         "windows": {"shadow": len(decisions), "lane": len(lane), "both": len(both),
                     "same_side": sum(decisions[t]["side"] == lane[t]["side"] for t in both),
                     "shadow_only": len(set(decisions) - set(lane)), "lane_only": len(set(lane) - set(decisions))},
@@ -521,10 +540,11 @@ def read_lane(path: Path | None) -> list[dict]:
     return rows
 
 
-def score_shadow(root: Path, out_path: Path, cache: Path, lane_path: Path | None = None) -> int:
+def score_shadow(root: Path, out_path: Path, cache: Path, lane_path: Path | None = None,
+                 kind: str = "side50") -> int:
     from tradehub.edge_stats import band_read
-    study = Study()
-    study.decided = shadow_decisions(root)
+    study = Study(kind=kind)
+    study.decided = shadow_decisions(root, kind)
     results = fetch_results(sorted(study.decided), cache)
     summary = summarize(study, results)
     key = str(PRIMARY_DELAY)
@@ -534,7 +554,8 @@ def score_shadow(root: Path, out_path: Path, cache: Path, lane_path: Path | None
              if d["sends"].get(key, {}).get("status") == "bought" and results.get(t) in ("yes", "no")]
     summary["verdict"] = band_read(items, family=1)   # the prereg's verdict; the bootstrap above is context
     if lane_path is not None:
-        summary["vs_live_lane"] = lane_compare(study.decided, read_lane(lane_path), results)
+        summary["vs_live_lane"] = lane_compare(study.decided, read_lane(lane_path), results,
+                                               LANES[kind], DAY1[kind])
     out_path.write_text(json.dumps({"summary": summary, "decisions": list(study.decided.values())}, indent=1))
     print(json.dumps(summary, indent=1))
     return 0
@@ -548,10 +569,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--shadow", action="store_true",
                     help="score the stage 2 forward shadow (the side50 feed) instead of replaying ticks")
     ap.add_argument("--lane", help="with --shadow: JSON lines of kalshi_live_orders rows (see the docstring)")
+    ap.add_argument("--kind", choices=KINDS, default="side50", help="with --shadow: which rule's feed")
     args = ap.parse_args(argv)
     if args.shadow:
         return score_shadow(Path(args.ticks), Path(args.out), Path(args.results_cache),
-                            Path(args.lane) if args.lane else None)
+                            Path(args.lane) if args.lane else None, args.kind)
     root, start_ns = Path(args.ticks), int(START.timestamp() * NS)
     events = heapq.merge(hl_events(root, start_ns), kalshi_events(root, start_ns), key=lambda e: (e[0], e[1]))
     study = run(events)
