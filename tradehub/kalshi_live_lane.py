@@ -21,7 +21,8 @@ Hard rules, all enforced here or in the client guard:
   never raise them.
 - A $2.00 net settled loss in an ET session stops new orders for the
   session; a balance under $5.00 halts the lane until Kevin re-enables
-  it; the 50-fill execution gate and the 150-trade edge gate halt it
+  it, and so does a balance under 80% of the one percent sizing started
+  at (Stage 0, 2026-12-11; re-enabling starts a new stage); the 50-fill execution gate and the 150-trade edge gate halt it
   too. Halts are never lifted automatically -- the halt state lives in
   kalshi_live_state and only Kevin clears it.
 - One row per (series, target, lane) in kalshi_live_orders; the unique
@@ -85,10 +86,13 @@ ET = ZoneInfo("America/New_York")
 # The pilot's fixed terms (preregistration, issue #590).
 STAGE3_BALANCE = 45.0        # stage-3 sizing starts at this balance
 STAGE3_PCT = 0.02            # ...at 2% of balance per decision
-WINDOW_CAP_CONTRACTS = 3     # under $45: contracts open in one window
+# Kevin, 2026-12-11 (docs/superpowers/specs/2026-12-11-live-lane-stage0.md): WTI and
+# Brent closing together are nearly one bet, so one contract per window across both.
+WINDOW_CAP_CONTRACTS = 1     # under $45: contracts open in one window
 WINDOW_CAP_PCT = 0.05        # at $45+: window cost cap, share of balance
 DAILY_STOP_USD = 2.00        # net settled session loss that stops new orders
 FLOOR_USD = 5.00             # balance below this halts the lane
+STAGE_FLOOR_PCT = 0.80       # once %-sizing starts: halt below 80% of the stage-start balance
 GATE1_FILLS = 50             # execution check at this many live fills
 GATE1_MAX_SLIPPAGE = 0.02    # ...halts if mean fill - frozen exceeds 2c
 GATE2_TRADES = 150           # edge check at this many settled live trades
@@ -1110,6 +1114,45 @@ def _evaluate_gates(supa, state: dict, rows: list[dict], now: datetime,
 
 # -- the pass -------------------------------------------------------------------
 
+def _stage_floor(supa, state: dict, balance: float, now: datetime, summary: dict) -> bool:
+    """Stage 0 (docs/superpowers/specs/2026-12-11-live-lane-stage0.md): the first
+    pass that can size by percent (stage 3 unlocked, balance at $45+) records the
+    stage-start balance; from then on a balance under 80% of it halts the lane
+    (sticky, Kevin re-enables). Measured from the stage start, not the peak: a
+    peak stop trips most months even with a real edge. True when it halted."""
+    stage = state.get("stage3") or {}
+    if not stage.get("unlocked"):
+        return False
+    start = stage.get("start_usd")
+    halt = state.get("halt") or {}
+    if (stage.get("floor_hit_at") and halt.get("reason") == "resumed_by_kevin"
+            and _dt(halt["at"]) > _dt(stage["floor_hit_at"])):
+        # Kevin re-enabled after a stage-floor halt: a new stage starts here.
+        stage = {k: v for k, v in stage.items()
+                 if k not in ("start_usd", "start_at", "floor_hit_at")}
+        _set_state(supa, state, {"stage3": stage})
+        start = None
+    if start is None:
+        if balance >= STAGE3_BALANCE:
+            _set_state(supa, state, {"stage3": {**stage, "start_usd": round(balance, 2),
+                                                "start_at": _iso(now)}})
+        return False
+    line = STAGE_FLOOR_PCT * float(start)
+    if balance >= line:
+        return False
+    _set_state(supa, state, {"halt": _halt_value("stage_floor", now),
+                             "stage3": {**stage, "floor_hit_at": _iso(now)}})
+    summary["halted"] = "stage_floor"
+    _alert(supa, target="stage-floor", event="stage_floor_halt",
+           title="Kalshi live pilot HALTED: stage floor",
+           body=(f"The live balance read ${balance:.2f}, under "
+                 f"{STAGE_FLOOR_PCT:.0%} of the ${float(start):.2f} balance "
+                 "percent sizing started at. The live lane is halted and "
+                 "stays halted until Kevin re-enables it. Real money account."),
+           evidence={"balance": balance, "stage_start": start})
+    return True
+
+
 def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
     """One live-lane pass: reconcile, evaluate the gates, then trade
     fresh raw buys. `portfolio` is a KalshiLivePortfolio (or a test
@@ -1214,6 +1257,8 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                      "and stays halted until Kevin re-enables it. "
                      "Real money account."),
                evidence={"balance": balance})
+        return summary
+    if _stage_floor(supa, state, balance, now, summary):
         return summary
 
     day_start = now.astimezone(ET).replace(hour=0, minute=0, second=0,

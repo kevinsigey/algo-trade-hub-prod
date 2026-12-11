@@ -131,6 +131,12 @@ def test_lane_compare_lines_up_the_live_lane_with_the_shadow_window_by_window():
     assert out["cents"]["lane_filled"] == {"n": 1, "mean": 55.0}
     assert out["cents"]["both_traded"] == {"n": 1, "shadow": round(a_cents, 2), "lane": 55.0}
     assert out["cents"]["shadow_bought"]["n"] == 2
+    # Stage 0 paired gap: every settled window either side traded, a side that didn't trade = 0.
+    b_cents = s.pnl_cents("no", 0.40, "no")
+    gaps = [55.0 - a_cents, 0.0 - b_cents]
+    assert out["paired_gap_cents"]["n"] == 2
+    assert out["paired_gap_cents"]["mean"] == round(sum(gaps) / 2, 2)
+    assert out["paired_gap_cents"]["low95"] < out["paired_gap_cents"]["mean"] < out["paired_gap_cents"]["high95"]
 
 
 def test_read_lane_skips_junk_lines(tmp_path):
