@@ -1,0 +1,43 @@
+import gzip
+import json
+
+from tradehub.research import schedule_board as sb
+
+WTI = "KXWTI15M-26DEC141200-00"
+
+
+def t(day, block, combo, c, close, ns=0):
+    return {"day": day, "block": block, "combo": combo, "c": c, "close": close, "ns": ns}
+
+
+def test_seed_loads_and_frozen_matches_the_live_schedule():
+    seed = sb.seed_trades()
+    assert len(seed) > 900 and max(x["day"] for x in seed) < sb.FORWARD_FROM
+    assert sb.frozen(None, None) == {0: {"trend-yes"}, 1: {"trend-no"}, 2: {"side50-no"}, 3: {"side50-yes"}}
+
+
+def test_walk_forward_never_uses_the_day_it_trades():
+    # Days 1-3: trend-yes wins in block 0. Day 4: trend-yes loses, side50-yes would win.
+    # Adaptive must still pick trend-yes on day 4 (it can't see day 4's results).
+    tr = [t(f"2026-12-0{d}", 0, "trend-yes", 10, f"d{d}w{w}") for d in (1, 2, 3) for w in range(10)]
+    tr += [t("2026-12-04", 0, "trend-yes", -50, "x"), t("2026-12-04", 0, "side50-yes", 90, "y")]
+    got = sb.walk(tr, sb.adaptive(None, 10))
+    assert [x["c"] for x in got] == [-50]
+
+
+def test_one_bet_per_window_keeps_the_first_decision():
+    got = sb.one_per_window([t("d", 0, "a", 1, "w1", ns=2), t("d", 0, "b", 2, "w1", ns=1)])
+    assert [x["combo"] for x in got] == ["b"]
+
+
+def test_forward_trades_are_oil_only_and_from_the_live_day(tmp_path, monkeypatch):
+    ns = 1797264000 * 10**9   # 2026-12-14 16:00 UTC, 11:00 ET: the morning block
+    rec = lambda tk, side: {"ticker": tk, "side": side, "decided_ns": ns,
+                             "sends": {"1.0": {"status": "bought", "ask": 0.4}}}
+    for kind, rows in (("trend", [rec(WTI, "no"), rec("KXGOLD15M-26DEC141200-00", "no")]), ("side50", [])):
+        (tmp_path / kind).mkdir()
+        with gzip.open(tmp_path / kind / "2026-12-14T15.1.jsonl.gz", "wt") as fh:
+            fh.writelines(json.dumps(r) + "\n" for r in rows)
+    monkeypatch.setattr(sb.s, "fetch_results", lambda tickers, cache: {tk: "no" for tk in tickers})
+    got = sb.forward_trades(tmp_path, tmp_path / "cache.json")
+    assert [(x["combo"], x["block"], x["c"]) for x in got] == [("trend-no", 1, 60 - 100 * sb.s.rule.fee(0.4))]
