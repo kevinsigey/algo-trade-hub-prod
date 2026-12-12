@@ -1429,7 +1429,7 @@ def test_old_lane_rows_count_toward_neither_gate_nor_scoreboard(db):
     board = lane.build_scoreboard(db, NOW)
     assert board["settled"] == 0 and board["pnl_this_rule"] == 0
     assert board["pnl_since_start"] != 0          # money covers every rule
-    assert board["rule"]["lane"] == lane.LANE == "live-trend-v1"
+    assert board["rule"]["lane"] == lane.LANE == "live-schedule-v1"
     assert len(board["orders"]) == 150 and board["orders"][0]["lane"] == "live-raw-v1"
 
 
@@ -1456,22 +1456,42 @@ def test_confirm_shadow_keeps_the_raw_rules_decisions(monkeypatch):
     assert d["side"] == "yes"
 
 
-def test_fast_decisions_are_the_recorders_fresh_side50_buys(tmp_path):
+def test_fast_decisions_follow_the_time_of_day_schedule(tmp_path):
     import json
-    path = tmp_path / "side50_live.json"
-    ns = lambda s: int((NOW.timestamp() - s) * 1e9)
-    row = lambda tk, series, age, side="yes": {"ticker": tk, "series": series, "side": side,
-                                               "p": 0.69, "cost": 0.6, "decided_ns": ns(age),
-                                               "close_time": "2026-11-23T17:15:00+00:00"}
-    path.write_text(json.dumps({"decisions": [row("KXWTI15M-A", WTI, 3), row("KXBRENT15M-B", BRENT, 16),
-                                              row("KXNATGAS15M-C", GAS, 1),
-                                              row("KXBRENT15M-D", BRENT, 2, "no")]}))
-    got = _REAL_FAST_OPEN(None, NOW, path=str(path))
-    assert [(d["ticker"], d["target"], d["side"], d["cost"], d["model_prob"]) for d in got] == [
-        ("KXWTI15M-A", "kalshi:KXWTI15M-A", "yes", 0.6, 0.69)]   # stale, paused gas, NO side dropped
-    path.write_text("{not json")
-    assert _REAL_FAST_OPEN(None, NOW, path=str(path)) == []
-    assert _REAL_FAST_OPEN(None, NOW, path=str(tmp_path / "missing")) == []
+    # One minute past Mon 12:00 ET: the noon-6 PM block belongs to side50 NO.
+    now = NOW + timedelta(minutes=1)
+    ns = lambda s: int((now.timestamp() - s) * 1e9)
+    row = lambda tk, series, age, side: {"ticker": tk, "series": series, "side": side,
+                                         "p": 0.31, "cost": 0.6, "decided_ns": ns(age),
+                                         "close_time": "2026-11-23T17:15:00+00:00"}
+    side50, trend = tmp_path / "side50_live.json", tmp_path / "trend_live.json"
+    side50.write_text(json.dumps({"decisions": [
+        row("KXWTI15M-A", WTI, 3, "no"),          # owns the block: sent
+        row("KXBRENT15M-B", BRENT, 16, "no"),     # stale
+        row("KXNATGAS15M-C", GAS, 1, "no"),       # gas paused
+        row("KXBRENT15M-D", BRENT, 2, "yes")]}))  # side50 YES owns 6 PM-midnight, not noon
+    trend.write_text(json.dumps({"decisions": [row("KXWTI15M-E", WTI, 2, "no")]}))  # trend owns mornings
+    paths = {"trend": str(trend), "side50": str(side50)}
+    got = _REAL_FAST_OPEN(None, now, paths=paths)
+    assert [(d["ticker"], d["side"], d["rule"]) for d in got] == [("KXWTI15M-A", "no", "side50")]
+    # A decision made at 11:59:58 ET belongs to the morning
+    # to the morning block (trend NO), even when it is read after noon.
+    now = NOW + timedelta(seconds=2)
+    trend.write_text(json.dumps({"decisions": [row("KXWTI15M-F", WTI, 4, "no")]}))
+    side50.write_text("{not json")
+    assert [d["ticker"] for d in _REAL_FAST_OPEN(None, now, paths=paths)] == ["KXWTI15M-F"]
+    assert _REAL_FAST_OPEN(None, now, paths={"trend": str(tmp_path / "missing")}) == []
+
+
+def test_schedule_covers_every_hour_once():
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    et = ZoneInfo("America/New_York")
+    got = {h: lane.scheduled(datetime(2026, 12, 14, h, 30, tzinfo=et)) for h in range(24)}
+    assert got[3] == ("trend", "yes") and got[9] == ("trend", "no")
+    assert got[14] == ("side50", "no") and got[21] == ("side50", "yes")
+    hours = [h for lo, hi, _, _ in lane.SCHEDULE for h in range(lo, hi)]
+    assert sorted(hours) == list(range(24))
 
 
 def test_recorder_publishes_open_decisions_atomically(tmp_path):
@@ -1550,5 +1570,8 @@ def test_reconcile_runs_even_when_placement_stops_early(db, monkeypatch):
 
 
 def test_the_lane_trades_trend_agree_from_the_recorders_trend_file():
-    assert lane.LANE == "live-trend-v1" and lane.FAST_FILE.endswith("trend_live.json")
-    assert "trend" in lane.RULE["name"].lower() and lane.RULE["since"] == "2026-12-10"
+    assert lane.LANE == "live-schedule-v1"
+    assert set(lane.SCHEDULE_FILES) == {"trend", "side50"}
+    assert lane.SCHEDULE_FILES["trend"].endswith("trend_live.json")
+    assert lane.SCHEDULE_FILES["side50"].endswith("side50_live.json")
+    assert "time of day" in lane.RULE["name"].lower() and lane.RULE["since"] == "2026-12-12"

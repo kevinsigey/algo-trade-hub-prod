@@ -37,7 +37,7 @@ from tradehub.core.env import load_local_env
 from tradehub.core.kalshi_live_portfolio import KalshiLivePortfolio
 from tradehub.core.supabase_client import get_client
 from tradehub.fifteen_candidates import LIVE_MINUTE
-from tradehub.kalshi_live_lane import FAST_FILE, run_once
+from tradehub.kalshi_live_lane import SCHEDULE_FILES, run_once
 
 
 def _arg_value(flag: str) -> float | None:
@@ -54,10 +54,14 @@ POLL_S = 0.25
 
 
 def _mtime() -> float | None:
-    try:
-        return os.stat(FAST_FILE).st_mtime
-    except OSError:
-        return None
+    """Newest change to any rule's decision file (the time-of-day schedule reads all)."""
+    times = []
+    for path in SCHEDULE_FILES.values():
+        try:
+            times.append(os.stat(path).st_mtime)
+        except OSError:
+            continue
+    return max(times) if times else None
 
 
 def sleep_for(interval: float, now: datetime) -> float:

@@ -73,11 +73,15 @@ describe("Kalshi live book", () => {
   it("tags each order with the rule that placed it and splits P&L by rule", async () => {
     const old = { ...PILOT.orders[0], id: 9, lane: "live-side50-v1", pnl: -0.5 };
     const now = { ...PILOT.orders[0], id: 10, lane: "live-trend-v1", pnl: 0.4 };
-    show({ ...PILOT, orders: [now, old] });
+    // The time-of-day schedule tags by ET hour: 14:30 UTC is 9:30 ET (morning, trend NO).
+    const sched = { ...PILOT.orders[0], id: 11, lane: "live-schedule-v1", side: "no",
+                    created_at: "2026-12-14T14:30:00+00:00", pnl: 0.3 };
+    show({ ...PILOT, orders: [sched, now, old] });
     fireEvent.click(await screen.findByRole("button", { name: "Open Trades" }));
-    expect(screen.getByText(/Trend-agree \(Dec 10–\): 1 trades/)).toBeInTheDocument();
+    expect(screen.getByText(/Trend-agree \(Dec 10–12\): 1 trades/)).toBeInTheDocument();
     expect(screen.getByText(/Side50 \(Dec 5–10\): 1 trades/)).toBeInTheDocument();
-    expect(screen.getAllByText("Trend-agree (Dec 10–)").length).toBe(1);
+    expect(screen.getByText(/Trend NO \(morning\): 1 trades/)).toBeInTheDocument();
+    expect(screen.getAllByText("Trend-agree (Dec 10–12)").length).toBe(1);
   });
 
   it("renders the tab link with its REAL MONEY badge", async () => {

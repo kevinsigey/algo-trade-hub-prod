@@ -106,16 +106,31 @@ function ConfirmShadowLine({ shadow }: { shadow: NonNullable<KalshiLivePilot["co
 const LANE_RULES: Record<string, string> = {
   "live-raw-v1": "Raw (Nov 24–30)",
   "live-side50-v1": "Side50 (Dec 5–10)",
-  "live-trend-v1": "Trend-agree (Dec 10–)",
+  "live-trend-v1": "Trend-agree (Dec 10–12)",
 };
-export const ruleOf = (lane?: string | null) => (lane ? LANE_RULES[lane] ?? lane : "—");
+/** The live time-of-day schedule (Dec 12–), by ET hour of the order: the lane's
+ *  SCHEDULE in kalshi_live_lane.py. */
+const SCHEDULE_RULES: [number, number, string][] = [
+  [0, 6, "Trend YES (night)"], [6, 12, "Trend NO (morning)"],
+  [12, 18, "Side50 NO (afternoon)"], [18, 24, "Side50 YES (evening)"],
+];
+const etHour = (iso: string) =>
+  Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date(iso)));
+export const ruleOf = (lane?: string | null, createdAt?: string | null) => {
+  if (!lane) return "—";
+  if (lane === "live-schedule-v1" && createdAt) {
+    const h = etHour(createdAt);
+    return SCHEDULE_RULES.find(([lo, hi]) => lo <= h && h < hi)?.[2] ?? lane;
+  }
+  return LANE_RULES[lane] ?? lane;
+};
 
 /** Fills and settled P&L per rule, in first-seen order. */
 export function byRule(orders: KalshiLivePilot["orders"]): { rule: string; fills: number; settled: number; pnl: number }[] {
   const out = new Map<string, { rule: string; fills: number; settled: number; pnl: number }>();
   for (const o of orders) {
     if (o.contracts_filled <= 0) continue;
-    const r = ruleOf(o.lane);
+    const r = ruleOf(o.lane, o.created_at);
     const row = out.get(r) ?? { rule: r, fills: 0, settled: 0, pnl: 0 };
     row.fills += 1;
     if (o.pnl != null) { row.settled += 1; row.pnl += o.pnl; }
@@ -140,7 +155,7 @@ export function OrdersTable({ orders }: { orders: KalshiLivePilot["orders"] }) {
             return (
               <tr key={String(o.id ?? o.ticker)} className="border-t border-slate-800/70">
                 <td className="py-1 pr-2 text-slate-400">{et(o.created_at)}</td>
-                <td className="py-1 pr-2 text-slate-300">{ruleOf(o.lane)}</td>
+                <td className="py-1 pr-2 text-slate-300">{ruleOf(o.lane, o.created_at)}</td>
                 <td className="py-1 pr-2 font-semibold text-white">{o.ticker}</td>
                 <td className="py-1 pr-2 text-slate-200">{o.side.toUpperCase()}</td>
                 <td className="py-1 pr-2 text-slate-200">
