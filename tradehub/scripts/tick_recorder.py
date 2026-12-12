@@ -12,13 +12,17 @@ signs the websocket handshake (GET /trade-api/ws/v2) and nothing else.
 Feeds, one gzip JSONL file per feed per UTC hour under TICK_DIR:
   hl      Hyperliquid trades, bbo and l2Book (top 5 levels) for the coins of
           every 15-minute series (WTI, Brent, natgas, gold, silver, copper,
-          see HL_COINS). Public, no key.
+          see HL_COINS). Since 2026-12-12 the crypto pair reads bbo only
+          (native BTC / ETH; its books and trades are far too busy for disk).
   kalshi  Kalshi orderbook_snapshot/orderbook_delta, ticker and trade for
           every open market of KALSHI_SERIES; new windows are added
-          as the once-a-minute REST listing finds them.
+          as the once-a-minute REST listing finds them. Crypto is excluded
+          here (RAW_SERIES): the raw feed is the disk hog, the reduced feed
+          carries crypto.
   kalshi_top  the same Kalshi stream reduced as it arrives: one line per change
           of a market's best bid/ask (price and size) and one per trade.
           About 10x smaller than `kalshi`; it is what the studies read.
+          Every series, crypto included.
   rtt     one timed GET /exchange/status a minute: our own round trip,
           the floor under any latency a tick lane could reach.
   side50  the stage 2 paper shadow (docs/superpowers/specs/
@@ -52,10 +56,14 @@ import websockets
 
 TICK_DIR = os.environ.get("TICK_DIR", "/cache/ticks")
 HL_WS = "wss://api.hyperliquid.xyz/ws"
-HL_COINS = ("xyz:CL", "xyz:BRENTOIL", "xyz:NATGAS", "xyz:GOLD", "xyz:SILVER", "xyz:COPPER")  # fifteen_min.SERIES_COINS
+HL_COINS = ("xyz:CL", "xyz:BRENTOIL", "xyz:NATGAS", "xyz:GOLD", "xyz:SILVER", "xyz:COPPER",
+            "BTC", "ETH")  # fifteen_min.SERIES_COINS; crypto off Hyperliquid's native perps
 KALSHI_HOST = "api.elections.kalshi.com"
 KALSHI_WS_PATH = "/trade-api/ws/v2"
-KALSHI_SERIES = ("KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXGOLD15M", "KXSILVER15M", "KXCOPPER15M")
+KALSHI_SERIES = ("KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXGOLD15M", "KXSILVER15M", "KXCOPPER15M",
+                 "KXBTC15M", "KXETH15M")
+# The raw feed stays futures-only (disk, 2026-12-12): crypto frames go to kalshi_top alone.
+RAW_SERIES = ("KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXGOLD15M", "KXSILVER15M", "KXCOPPER15M")
 KALSHI_CHANNELS = ["orderbook_delta", "ticker", "trade"]
 BOOK_LEVELS = 5
 KEEP_DAYS = 30   # 2026-12-12: six series instead of two; the Mac archive keeps everything (no --delete)
@@ -211,14 +219,26 @@ def trim_hl(msg: dict) -> dict | None:
     return None
 
 
+HL_CHANNELS = {"BTC": ("bbo",), "ETH": ("bbo",)}   # the crypto books are too busy for full recording
+HL_CHANNELS_ALL = ("trades", "bbo", "l2Book")
+
+
 def hl_subscriptions(coins=HL_COINS) -> list[dict]:
     return [{"method": "subscribe", "subscription": {"type": kind, "coin": coin}}
-            for coin in coins for kind in ("trades", "bbo", "l2Book")]
+            for coin in coins for kind in HL_CHANNELS.get(coin, HL_CHANNELS_ALL)]
 
 
 def kalshi_subscribe(cmd_id: int, tickers: list[str]) -> dict:
     return {"id": cmd_id, "cmd": "subscribe",
             "params": {"channels": KALSHI_CHANNELS, "market_tickers": sorted(tickers)}}
+
+
+def raw_keep(msg: dict, series=RAW_SERIES) -> bool:
+    """The raw kalshi sink's crypto filter: a market frame is kept only for a RAW_SERIES
+    ticker; protocol frames (no market ticker) are tiny and stay, so gaps stay readable."""
+    body = msg.get("msg")
+    ticker = body.get("market_ticker") if isinstance(body, dict) else None
+    return ticker is None or ticker.split("-")[0] in series
 
 
 # -- feeds ---------------------------------------------------------------------
@@ -352,7 +372,8 @@ async def run_kalshi(sink: Sink, top_sink: Sink, shadows: list[Shadow] = ()) -> 
                     ns = time.time_ns()
                     try:
                         msg = json.loads(raw)
-                        sink.write({"recv_ns": ns, "msg": msg})
+                        if raw_keep(msg):
+                            sink.write({"recv_ns": ns, "msg": msg})
                         top = book.apply(msg)
                     except (ValueError, TypeError, KeyError):
                         continue
