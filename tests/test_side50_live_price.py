@@ -16,10 +16,10 @@ def k(t_ns, bid, ask, size=10.0, tk=TK):
     return (t_ns, 1, "k", {"tk": tk, "bid": bid, "ask": ask, "bid_sz": size, "ask_sz": size})
 
 
-def warmup(coin="xyz:CL"):
+def warmup(coin="xyz:CL", open_ns=OPEN_NS):
     # 100 minutes of gently wiggling mids before the window, one per 10 s: sigma is defined.
-    out, t, px = [], OPEN_NS - 100 * 60 * NS, 80.0
-    while t <= OPEN_NS:
+    out, t, px = [], open_ns - 100 * 60 * NS, 80.0
+    while t <= open_ns:
         px *= 1.0004 if (t // (60 * NS)) % 2 else 0.9996
         out.append(hl(t, px, coin))
         t += 10 * NS
@@ -191,3 +191,23 @@ def test_trend_rule_decides_a_gold_window_exactly_like_a_wti_one():
     assert d["series"] == "KXGOLD15M" and d["side"] == "yes" and d["cost"] == 0.5
     assert d["elapsed_s"] >= s.TREND_ELAPSED_S and d["sends"]["1.0"]["status"] == "bought"
     assert s.close_of(tk) == CLOSE
+
+
+def test_trend_rule_decides_a_btc_window_during_the_cme_halt():
+    # Closes 18:00 ET = 23:00 UTC; the minute-5 decision lands at 17:50 ET, inside the oil/gas halt.
+    tk, coin = "KXBTC15M-26DEC071800-00", "BTC"
+    close = datetime(2026, 12, 7, 23, 0, tzinfo=UTC)
+    open_ns = int(close.timestamp() * NS) - 15 * 60 * NS
+    decision_ns = open_ns + 5 * 60 * NS + 10 * NS
+    assert s.close_of(tk) == close
+    assert s.rule.in_halt(datetime.fromtimestamp(decision_ns / NS, UTC).isoformat())  # oil would be halted
+    ev, px = warmup(coin, open_ns)
+    ev.append(k(open_ns + 1 * NS, 0.48, 0.50, tk=tk))
+    ev.append(hl(open_ns + 100 * NS, px * 1.004, coin))
+    st = s.run(sorted(ev, key=lambda e: (e[0], e[1])), s.Study(kind="trend"))
+    assert tk not in st.decided                              # the trend rule waits for minute 5
+    ev += [hl(open_ns + t * NS, px * 1.004, coin) for t in range(110, 320, 10)]
+    st = s.run(sorted(ev, key=lambda e: (e[0], e[1])), s.Study(kind="trend"))
+    d = st.decided[tk]                                       # crypto has no halt: it decides anyway
+    assert d["series"] == "KXBTC15M" and d["side"] == "yes" and d["cost"] == 0.5
+    assert d["elapsed_s"] >= s.TREND_ELAPSED_S and d["sends"]["1.0"]["status"] == "bought"

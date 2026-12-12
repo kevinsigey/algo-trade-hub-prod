@@ -1,5 +1,6 @@
-"""Fifteen-minute direction math for Kalshi's KXWTI15M / KXBRENT15M / KXNATGAS15M
-and, since 2026-11-09, the metals complex KXGOLD15M / KXSILVER15M / KXCOPPER15M.
+"""Fifteen-minute direction math for Kalshi's KXWTI15M / KXBRENT15M / KXNATGAS15M,
+the metals complex KXGOLD15M / KXSILVER15M / KXCOPPER15M (since 2026-11-09) and,
+since 2026-12-12, the crypto pair KXBTC15M / KXETH15M.
 
 These markets exist (verified live 2026-11-04; the older claim in the hourly
 oil files that the 15-minute ladders are crypto-only is wrong). Each window is
@@ -18,7 +19,8 @@ so
 
 with sigma_1m the trailing realized volatility of 1-minute log returns on the
 anchor tape. The anchor is Hyperliquid's perp trade candles (xyz:CL / xyz:BRENTOIL
-/ xyz:NATGAS; candle closes are trades, not the oracle the hourly board reads) --
+/ xyz:NATGAS, and Hyperliquid's native BTC / ETH perps for Kalshi's crypto pair;
+candle closes are trades, not the oracle the hourly board reads) --
 free and live, where the settlement source (Pyth) is gated; the basis between the
 perp and Pyth's index is part of what the shadow's record grades, stated here
 rather than hidden. v1 sampled only
@@ -41,7 +43,10 @@ SERIES_COINS = {"KXWTI15M": "xyz:CL", "KXBRENT15M": "xyz:BRENTOIL", "KXNATGAS15M
                 # The metals family (preregistration 2026-11-09,
                 # docs/superpowers/specs/2026-11-09-metals-fifteen-prereg.md):
                 # same math, same anchor arrangement, its own record.
-                "KXGOLD15M": "xyz:GOLD", "KXSILVER15M": "xyz:SILVER", "KXCOPPER15M": "xyz:COPPER"}
+                "KXGOLD15M": "xyz:GOLD", "KXSILVER15M": "xyz:SILVER", "KXCOPPER15M": "xyz:COPPER",
+                # Crypto (2026-12-12, issue #711): Kalshi's 15-minute BTC / ETH
+                # markets, priced off Hyperliquid's native perps (not xyz: wrapped ones).
+                "KXBTC15M": "BTC", "KXETH15M": "ETH"}
 WINDOW_MINUTES = 15.0
 SIGMA_FLOOR = 0.0002      # 2bp per minute: a dead-flat tape never prices at exactly 0/1
 MIN_RETURNS = 30          # trailing 1-minute returns before the sigma is allowed to speak

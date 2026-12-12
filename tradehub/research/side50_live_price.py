@@ -42,13 +42,17 @@ from tradehub import oil_fifteen_rule as rule
 from tradehub.engines.fifteen_min import SERIES_COINS, prob_up, realized_sigma_1m
 
 NY = ZoneInfo("America/New_York")
-# Every 15-minute series the recorder reads (oil, gas, the metals), from one source of truth.
+# Every 15-minute series the recorder reads (oil, gas, the metals, crypto), from one source of truth.
 COINS = dict(SERIES_COINS)
+# Kalshi's crypto pair trades 24/7: there is no CME halt to respect, so rule.in_halt (the
+# 4:45-6:30 PM ET oil/gas halt) applies only to the series below.
+CRYPTO_SERIES = frozenset({"KXBTC15M", "KXETH15M"})
 # Oil-only assumptions checked when the family grew (2026-12-12):
 #   hl_mid(), kalshi_events() and LiveShadow.on_top() filter on COINS, so every series above is
 #   admitted; close_of() parses the ticker's own stamp (series-agnostic); series_of() splits on "-";
 #   every piece of state (mid, minute_mid, boundary_mid, sigma) is keyed by coin, not by oil;
-#   rule.in_halt is the CME 5-6 PM ET halt, which empties the metals and gas books too, so it stays.
+#   rule.in_halt is the CME 5-6 PM ET halt, which empties the metals and gas books too, so it stays
+#   for those; CRYPTO_SERIES skips it (crypto never halts).
 DELAYS_S = (0.2, 0.5, 1.0, 3.0, 7.0)
 PRIMARY_DELAY = 1.0
 START = datetime(2026, 11, 30, 4, 0, tzinfo=UTC)
@@ -249,7 +253,8 @@ class Study:
         left = (close_ns - now_ns) / NS
         if elapsed < (TREND_ELAPSED_S if self.kind == "trend" else MIN_ELAPSED_S) or left < MIN_LEFT_S:
             return
-        if rule.in_halt(datetime.fromtimestamp(now_ns / NS, UTC).isoformat()):
+        if rule.in_halt(datetime.fromtimestamp(now_ns / NS, UTC).isoformat()) \
+                and series_of(ticker) not in CRYPTO_SERIES:
             return
         if now_ns - self.last_feed.get("hl", 0) > GAP_NS:
             return
