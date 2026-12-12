@@ -1,0 +1,164 @@
+"""Time-of-day schedule scoreboard (paper, nightly). Kevin, 2026-12-12: test whether picking
+a rule per time block helps, on the backdated data and going forward, and whether re-picking
+the blocks from recent results ("adaptive") would beat the frozen live schedule.
+
+Trades: the Nov 30-Dec 11 tick-archive replay (schedule_board_seed.json) plus, from Dec 12 ET,
+the recorder's forward paper shadows (/cache/ticks/trend, /cache/ticks/side50). Every trade is
+priced at the live ask 1 s after its decision, oil only, one bet per 15-minute window (as live).
+
+Each policy is walked forward: a day is traded with picks made from EARLIER days only. The
+frozen schedule is the live lane's SCHEDULE; before Dec 12 it is scored with hindsight (it was
+picked on those days), so its fair numbers are the forward ones. Writes one JSON, never orders.
+
+Run: python -m tradehub.research.schedule_board   (cron, nightly)
+"""
+from __future__ import annotations
+
+import json
+import os
+import statistics as st
+import sys
+from collections import defaultdict
+from datetime import UTC, date, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from tradehub.kalshi_live_lane import LIVE_SERIES, SCHEDULE
+from tradehub.research import side50_live_price as s
+
+ET = ZoneInfo("America/New_York")
+SEED = Path(__file__).with_name("schedule_board_seed.json")
+FORWARD_FROM = "2026-12-12"   # first ET day of the live schedule; earlier days come from the seed
+TICK_DIR = Path(os.environ.get("TICK_DIR", "/cache/ticks"))
+OUT = TICK_DIR / "schedule_board.json"
+RESULTS_CACHE = TICK_DIR / "schedule_board_results.json"
+WARMUP_DAYS = 3
+
+
+def trade(kind: str, ticker: str, side: str, ns: int, ask: float, result: str) -> dict:
+    e = datetime.fromtimestamp(ns / s.NS, UTC).astimezone(ET)
+    return {"combo": f"{kind}-{side}", "ns": ns, "day": e.date().isoformat(), "block": e.hour // 6,
+            "close": s.close_of(ticker).isoformat(), "c": s.pnl_cents(side, ask, result)}
+
+
+def seed_trades(path: Path = SEED) -> list[dict]:
+    return [trade(*r) for r in json.loads(path.read_text())["rows"]]
+
+
+def forward_trades(root: Path, cache: Path) -> list[dict]:
+    decided = {k: s.shadow_decisions(root, k) for k in ("trend", "side50")}
+    tickers = sorted({t for d in decided.values() for t in d if s.series_of(t) in LIVE_SERIES})
+    results = s.fetch_results(tickers, cache)
+    out = []
+    for kind, ds in decided.items():
+        for t, d in ds.items():
+            snd = d.get("sends", {}).get(str(s.PRIMARY_DELAY), {})
+            if s.series_of(t) not in LIVE_SERIES or snd.get("status") != "bought" \
+                    or results.get(t) not in ("yes", "no"):
+                continue
+            x = trade(kind, t, d["side"], d["decided_ns"], snd["ask"], results[t])
+            if x["day"] >= FORWARD_FROM:
+                out.append(x)
+    return out
+
+
+def frozen(_past, _days) -> dict[int, set]:
+    return {lo // 6: {f"{rule}-{side}"} for lo, _hi, rule, side in SCHEDULE}
+
+
+def everywhere(*combos):
+    return lambda _past, _days: {b: set(combos) for b in range(4)}
+
+
+def adaptive(window: int | None, min_n: int):
+    """Each block: the combo with the best mean over the last `window` days (all if None),
+    if it has min_n trades there and the mean is positive; else the block sits out."""
+    def pick(past, days):
+        keep = set(days[-window:] if window else days)
+        g = defaultdict(list)
+        for t in past:
+            if t["day"] in keep:
+                g[(t["block"], t["combo"])].append(t["c"])
+        out = {}
+        for b in range(4):
+            cands = [(st.fmean(v), c) for (bb, c), v in g.items() if bb == b and len(v) >= min_n]
+            if cands and max(cands)[0] > 0:
+                out[b] = {max(cands)[1]}
+        return out
+    return pick
+
+
+POLICIES = {
+    "frozen schedule (live)": frozen,
+    "adaptive, all past days": adaptive(None, 10),
+    "adaptive, last 7 days": adaptive(7, 10),
+    "adaptive, last 5 days": adaptive(5, 8),
+    "trend YES+NO everywhere": everywhere("trend-yes", "trend-no"),
+    "trend YES only": everywhere("trend-yes"),
+}
+
+
+def one_per_window(ts: list[dict]) -> list[dict]:
+    seen, out = set(), []
+    for t in sorted(ts, key=lambda t: t["ns"]):
+        if t["close"] not in seen:
+            seen.add(t["close"])
+            out.append(t)
+    return out
+
+
+def walk(trades: list[dict], pick) -> list[dict]:
+    days = sorted({t["day"] for t in trades})
+    out = []
+    for i, d in enumerate(days):
+        if i < WARMUP_DAYS:
+            continue
+        chosen = pick([t for t in trades if t["day"] < d], days[:i])
+        out += one_per_window([t for t in trades if t["day"] == d and t["combo"] in chosen.get(t["block"], ())])
+    return out
+
+
+def stats(ts: list[dict]) -> dict:
+    c = [t["c"] for t in ts]
+    if not c:
+        return {"n": 0}
+    half = 1.96 * st.stdev(c) / len(c) ** 0.5 if len(c) > 1 else None
+    return {"n": len(c), "cents": round(st.fmean(c), 2), "ci95_cents": half and round(half, 2),
+            "usd": round(sum(c) / 100, 2), "win_rate": round(sum(x > 0 for x in c) / len(c), 3)}
+
+
+def board(trades: list[dict], today: str) -> dict:
+    days = sorted({t["day"] for t in trades} | {today})
+    out = {"generated_at": datetime.now(UTC).isoformat(), "forward_from": FORWARD_FROM,
+           "days": [days[0], days[-1]], "policies": {}}
+    for name, pick in POLICIES.items():
+        ts = walk(trades, pick)
+        per_day = defaultdict(list)
+        for t in ts:
+            per_day[t["day"]].append(t["c"])
+        out["policies"][name] = {
+            "backdated": stats([t for t in ts if t["day"] < FORWARD_FROM]),
+            "forward": stats([t for t in ts if t["day"] >= FORWARD_FROM]),
+            "by_day": {d: round(sum(v) / 100, 2) for d, v in sorted(per_day.items())},
+            "picks_today": {f"{b * 6:02d}-{b * 6 + 6:02d} ET": sorted(v)
+                            for b, v in sorted(pick([t for t in trades if t["day"] < today],
+                                                    [d for d in days if d < today]).items())},
+        }
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    trades = seed_trades() + forward_trades(TICK_DIR, RESULTS_CACHE)
+    out = board(trades, datetime.now(ET).date().isoformat())
+    tmp = OUT.with_suffix(".tmp")
+    tmp.write_text(json.dumps(out, indent=1))
+    tmp.replace(OUT)
+    for name, p in out["policies"].items():
+        f, b = p["forward"], p["backdated"]
+        print(f"{name:26s} forward n={f['n']:3d} {f.get('cents', 0):+6.1f}c ${f.get('usd', 0):+6.2f}"
+              f"   backdated n={b['n']:3d} {b.get('cents', 0):+6.1f}c   today {p['picks_today']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
