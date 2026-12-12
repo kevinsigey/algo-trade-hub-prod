@@ -60,16 +60,17 @@ from tradehub.markets import quote_cents
 # the raw rule's 10-point bar from minute 5, kept only when the side agrees with the last
 # 15 minutes' move. Replayed at the live ask 1-5 s after its paper decisions it kept
 # +3 to +4c a trade (side50: about 0c). New lane name: its gates start from zero.
-LANE = "live-trend-v1"
+LANE = "live-schedule-v1"
 MIN_SIDE_PROB = 0.50   # the side50 rule's floor; used only by raw_open_decisions now
 RULE = {
     "lane": LANE,
-    "name": "Bet with the 15-minute trend (oil-trend-agree-v1)",
-    "detail": ("Oil only (WTI, Brent). From minute 5, buy the side whose edge clears "
-               "10 points, only if oil's move over the last 15 minutes agrees with it "
-               "(up for YES, down for NO), at the live price while the edge there is "
-               "still positive after the fee. YES side only for now. 1 contract, held to the close."),
-    "since": "2026-12-10",
+    "name": "Best rule for the time of day (oil-time-schedule-v1)",
+    "detail": ("Oil only (WTI, Brent), one rule and side per block of the day (ET): "
+               "midnight-6 AM trend-agree YES, 6 AM-noon trend-agree NO, noon-6 PM "
+               "side50 NO, 6 PM-midnight side50 YES. Bought at the live price while "
+               "the edge there is still positive after the fee. 1 contract per window "
+               "across WTI and Brent, held to the close."),
+    "since": "2026-12-12",
 }
 ORDERS = "kalshi_live_orders"
 STATE_TABLE = "kalshi_live_state"
@@ -405,43 +406,65 @@ def _alert(supa, *, target: str, event: str, title: str, body: str,
 # Pyth, and since Nov 10 gas lost 22 trades the perp said it won (1 the
 # other way). Open gas rows still settle; lift this when the basis is fixed.
 PAUSED_SERIES = frozenset({"KXNATGAS15M"})
-# Kevin, 2026-12-10: YES side only live; NO stays on paper. Live NO fills won
-# 5 of 24 (Dec 8-10) while the NO decisions that ran away unfilled won 16 of 18
-# and paper NO won over the same hours: the NO fills are adversely selected.
-# Live YES fills won 11 of 13. Empty the set to send NO again.
-PAUSED_SIDES = frozenset({"no"})
+# Kevin, 2026-12-10: YES side only live; NO stays on paper (live NO fills won 5 of 24
+# Dec 8-10 under side50). Superseded 2026-12-12 by SCHEDULE below, which picks the side
+# per time of day; kept empty so the schedule alone decides.
+PAUSED_SIDES: frozenset = frozenset()
+
+# Kevin, 2026-12-12 ("go live with the best model per time of day"; spec
+# docs/superpowers/specs/2026-12-12-live-time-of-day-schedule.md): one rule and one
+# side per block of the ET day, the single best at live prices (1 s after the
+# decision) over Nov 30-Dec 11, scored leave-one-day-out: +10.2c a trade over 177
+# trades. The recorder publishes both rules' decisions; a decision is sent only when
+# its rule and side own the block its decision time falls in.
+SCHEDULE = (  # (start hour ET, end hour ET, rule, side)
+    (0, 6, "trend", "yes"),
+    (6, 12, "trend", "no"),
+    (12, 18, "side50", "no"),
+    (18, 24, "side50", "yes"),
+)
+TICK_DIR = os.environ.get("TICK_DIR", "/cache/ticks")
+SCHEDULE_FILES = {"trend": os.path.join(TICK_DIR, "trend_live.json"),
+                  "side50": os.path.join(TICK_DIR, "side50_live.json")}
+FAST_FILE = SCHEDULE_FILES["trend"]   # kept for older references
 
 
-# Kevin, 2026-12-08: the lane trades the side50 rule decided on live prices (the tick
-# recorder's stage 2 decisions, the same rule and model) instead of the minute-5 freeze.
-# A decision older than FAST_FRESHNESS is not sent; the send-time edge check is unchanged.
-# From 2026-12-10 the file is the recorder's trend-agree decisions (LANE above).
-FAST_FILE = os.path.join(os.environ.get("TICK_DIR", "/cache/ticks"), "trend_live.json")
+def scheduled(at: datetime) -> tuple[str, str]:
+    """The (rule, side) that owns the ET block `at` falls in."""
+    h = at.astimezone(ET).hour
+    return next((rule, side) for lo, hi, rule, side in SCHEDULE if lo <= h < hi)
+
+
 FAST_FRESHNESS = timedelta(seconds=15)
 
 
-def fast_open_decisions(supa, now: datetime, path: str | None = None) -> list[dict]:
-    """The recorder's open live-price side50 decisions, fresh ones only. An
+def fast_open_decisions(supa, now: datetime, paths: dict[str, str] | None = None) -> list[dict]:
+    """The recorder's open live-price decisions, fresh ones only, kept only when
+    their rule and side own the schedule block of their decision time. An
     unreadable file is no decisions: nothing is ever sent on a guess."""
     import json
-    try:
-        with open(path or FAST_FILE) as fh:
-            rows = json.load(fh).get("decisions") or []
-    except (OSError, ValueError, AttributeError):
-        return []
     out = []
-    for d in rows:
+    for rule_name, path in (paths or SCHEDULE_FILES).items():
         try:
-            decided = datetime.fromtimestamp(int(d["decided_ns"]) / 1e9, timezone.utc)
-            if not timedelta(0) <= now - decided <= FAST_FRESHNESS:
-                continue
-            out.append({"series": d["series"], "target": f"kalshi:{d['ticker']}",
-                        "ticker": d["ticker"], "side": d["side"], "cost": float(d["cost"]),
-                        "model_prob": round(float(d["p"]), 5),
-                        "frozen_at": _iso(decided), "close_time": d["close_time"],
-                        "fast": True})
-        except (KeyError, TypeError, ValueError):
+            with open(path) as fh:
+                rows = json.load(fh).get("decisions") or []
+        except (OSError, ValueError, AttributeError):
             continue
+        for d in rows:
+            try:
+                decided = datetime.fromtimestamp(int(d["decided_ns"]) / 1e9, timezone.utc)
+                if not timedelta(0) <= now - decided <= FAST_FRESHNESS:
+                    continue
+                if scheduled(decided) != (rule_name, d["side"]):
+                    continue
+                out.append({"series": d["series"], "target": f"kalshi:{d['ticker']}",
+                            "ticker": d["ticker"], "side": d["side"], "cost": float(d["cost"]),
+                            "model_prob": round(float(d["p"]), 5),
+                            "frozen_at": _iso(decided), "close_time": d["close_time"],
+                            "fast": True, "rule": rule_name})
+            except (KeyError, TypeError, ValueError):
+                continue
+    out.sort(key=lambda d: d["frozen_at"])
     return [d for d in out if d["series"] not in PAUSED_SERIES
             and d["side"] not in PAUSED_SIDES]
 
