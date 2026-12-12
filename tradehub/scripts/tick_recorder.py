@@ -27,7 +27,7 @@ Feeds, one gzip JSONL file per feed per UTC hour under TICK_DIR:
           simulated sends. Paper: it writes records, nothing else.
 Files are named <UTC hour>.<run start HHMMSS>.jsonl.gz. Each line is {"recv_ns": <time.time_ns() on arrival>, "msg": <frame>}, or
 {"recv_ns", "event": ...} for connects, drops and refusals; gaps are read
-off those events. Raw `kalshi` files (~330 MB a day) are kept RAW_KEEP_DAYS;
+off those events. Raw `kalshi` files (~330 MB a day for oil alone) are kept RAW_KEEP_DAYS;
 every other feed KEEP_DAYS. The Mac pulls the kept feeds nightly for good
 (scripts/pull_archive.sh).
 
@@ -58,12 +58,12 @@ KALSHI_WS_PATH = "/trade-api/ws/v2"
 KALSHI_SERIES = ("KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXGOLD15M", "KXSILVER15M", "KXCOPPER15M")
 KALSHI_CHANNELS = ["orderbook_delta", "ticker", "trade"]
 BOOK_LEVELS = 5
-KEEP_DAYS = 60
+KEEP_DAYS = 30   # 2026-12-12: six series instead of two; the Mac archive keeps everything (no --delete)
 # Each rule's open decisions, rewritten as they are made. The live lane reads one of them
 # (kalshi_live_lane.FAST_FILE); since 2026-12-10 that is the trend-agree file. It trades only
 # KXWTI15M / KXBRENT15M (kalshi_live_lane.LIVE_SERIES): the other series' decisions are paper.
 LIVE_DECISIONS = {"side50": "side50_live.json", "trend": "trend_live.json"}
-RAW_KEEP_DAYS = 3
+RAW_KEEP_DAYS = 1   # 2026-12-12: raw kalshi roughly triples with six series; the disk was at 88%
 RAW_FEEDS = ("kalshi",)
 FLUSH_SECONDS = 5
 LIST_SECONDS = 60
