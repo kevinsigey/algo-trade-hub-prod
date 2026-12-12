@@ -46,7 +46,28 @@ def test_subscribe_frames():
     assert tr.kalshi_subscribe(3, ["B", "A"]) == {
         "id": 3, "cmd": "subscribe",
         "params": {"channels": ["orderbook_delta", "ticker", "trade"], "market_tickers": ["A", "B"]}}
-    assert len(tr.hl_subscriptions()) == 3 * len(tr.HL_COINS)   # trades, bbo, l2Book per coin
+    # BTC/ETH take bbo only, every other coin trades + bbo + l2Book.
+    assert len(tr.hl_subscriptions()) == 3 * (len(tr.HL_COINS) - 2) + 2
+
+
+def test_crypto_coins_subscribe_bbo_only():
+    subs = tr.hl_subscriptions(("BTC", "ETH", "xyz:CL"))
+    assert [(s["subscription"]["coin"], s["subscription"]["type"]) for s in subs] == [
+        ("BTC", "bbo"), ("ETH", "bbo"),
+        ("xyz:CL", "trades"), ("xyz:CL", "bbo"), ("xyz:CL", "l2Book")]
+    assert set(tr.HL_CHANNELS) == {"BTC", "ETH"}
+
+
+def test_raw_sink_drops_crypto_and_keeps_futures():
+    def frame(series):
+        return {"type": "orderbook_snapshot",
+                "msg": {"market_ticker": f"{series}-26DEC121830-00", "yes_dollars_fp": [],
+                        "no_dollars_fp": []}}
+    assert tr.raw_keep(frame("KXBTC15M")) is False
+    assert tr.raw_keep(frame("KXETH15M")) is False
+    assert tr.raw_keep(frame("KXWTI15M")) is True
+    assert not (set(tr.RAW_SERIES) & {"KXBTC15M", "KXETH15M"})
+    assert tr.raw_keep({"type": "subscribed", "msg": {"channel": "orderbook_delta"}}) is True
 
 
 def test_record_only():
@@ -123,7 +144,7 @@ def test_each_rule_publishes_its_own_decision_file(tmp_path):
 
 def test_the_recorder_covers_every_fifteen_minute_series():
     from tradehub.engines.fifteen_min import SERIES_COINS
-    assert set(tr.KALSHI_SERIES) == set(SERIES_COINS)                 # oil, gas and the metals
+    assert set(tr.KALSHI_SERIES) == set(SERIES_COINS)                 # oil, gas, metals and crypto
     assert set(tr.HL_COINS) == set(SERIES_COINS.values())
 
 

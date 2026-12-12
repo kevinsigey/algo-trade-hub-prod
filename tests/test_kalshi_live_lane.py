@@ -1509,6 +1509,21 @@ def test_fast_decisions_ignore_metals_that_are_only_paper(tmp_path):
     assert [d["series"] for d in got] == [WTI]        # the fresh gold row never reaches the lane
 
 
+def test_fast_decisions_ignore_crypto_that_is_only_paper(tmp_path):
+    import json
+    path = tmp_path / "trend_live.json"
+    ns = int((NOW.timestamp() - 3) * 1e9)
+    # 11:59:57 ET: the morning block, trend NO.
+    row = lambda tk, series: {"ticker": tk, "series": series, "side": "no", "p": 0.31,
+                              "cost": 0.6, "decided_ns": ns,
+                              "close_time": "2026-11-23T17:15:00+00:00"}
+    path.write_text(json.dumps({"decisions": [row("KXBTC15M-26NOV231200-00", "KXBTC15M"),
+                                              row("KXWTI15M-26NOV231200-00", WTI)]}))
+    assert not ({"KXBTC15M", "KXETH15M"} & lane.LIVE_SERIES)
+    got = _REAL_FAST_OPEN(None, NOW, paths={"trend": str(path)})
+    assert [d["series"] for d in got] == [WTI]        # the fresh BTC row never reaches the lane
+
+
 def test_recorder_publishes_open_decisions_atomically(tmp_path):
     import json
     import time as _time
