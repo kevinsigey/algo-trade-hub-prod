@@ -8,20 +8,20 @@ CLOSE = datetime(2026, 12, 7, 15, 0, tzinfo=UTC)
 OPEN_NS = int(CLOSE.timestamp() * NS) - 15 * 60 * NS
 
 
-def hl(t_ns, mid):
-    return (t_ns, 0, "hl", {"coin": "xyz:CL", "mid": mid})
+def hl(t_ns, mid, coin="xyz:CL"):
+    return (t_ns, 0, "hl", {"coin": coin, "mid": mid})
 
 
-def k(t_ns, bid, ask, size=10.0):
-    return (t_ns, 1, "k", {"tk": TK, "bid": bid, "ask": ask, "bid_sz": size, "ask_sz": size})
+def k(t_ns, bid, ask, size=10.0, tk=TK):
+    return (t_ns, 1, "k", {"tk": tk, "bid": bid, "ask": ask, "bid_sz": size, "ask_sz": size})
 
 
-def warmup():
+def warmup(coin="xyz:CL"):
     # 100 minutes of gently wiggling mids before the window, one per 10 s: sigma is defined.
     out, t, px = [], OPEN_NS - 100 * 60 * NS, 80.0
     while t <= OPEN_NS:
         px *= 1.0004 if (t // (60 * NS)) % 2 else 0.9996
-        out.append(hl(t, px))
+        out.append(hl(t, px, coin))
         t += 10 * NS
     return out, px
 
@@ -170,3 +170,24 @@ def test_trend_rule_refuses_a_side_against_the_move():
     ev += [hl(OPEN_NS + t * NS, px * 1.004) for t in range(10, 320, 10)]
     st = s.run(sorted(ev, key=lambda e: (e[0], e[1])), s.Study(kind="trend"))
     assert TK not in st.decided and st.p_live(TK, OPEN_NS + 310 * NS) > 0.6   # the model alone would buy YES
+
+
+def test_every_family_is_modelled_from_the_one_series_table():
+    from tradehub.engines.fifteen_min import SERIES_COINS
+    assert s.COINS == SERIES_COINS
+    assert {"KXNATGAS15M", "KXGOLD15M", "KXSILVER15M", "KXCOPPER15M"} <= set(s.COINS)
+
+
+def test_trend_rule_decides_a_gold_window_exactly_like_a_wti_one():
+    tk, coin = "KXGOLD15M-26DEC071000-00", "xyz:GOLD"     # closes 10:00 ET, same window as TK
+    ev, px = warmup(coin)
+    ev.append(k(OPEN_NS + 1 * NS, 0.48, 0.50, tk=tk))
+    ev.append(hl(OPEN_NS + 100 * NS, px * 1.004, coin))    # the side50 rule would fire here
+    st = s.run(sorted(ev, key=lambda e: (e[0], e[1])), s.Study(kind="trend"))
+    assert tk not in st.decided                              # the trend rule waits for minute 5
+    ev += [hl(OPEN_NS + t * NS, px * 1.004, coin) for t in range(110, 320, 10)]
+    st = s.run(sorted(ev, key=lambda e: (e[0], e[1])), s.Study(kind="trend"))
+    d = st.decided[tk]
+    assert d["series"] == "KXGOLD15M" and d["side"] == "yes" and d["cost"] == 0.5
+    assert d["elapsed_s"] >= s.TREND_ELAPSED_S and d["sends"]["1.0"]["status"] == "bought"
+    assert s.close_of(tk) == CLOSE

@@ -39,10 +39,16 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from tradehub import oil_fifteen_rule as rule
-from tradehub.engines.fifteen_min import prob_up, realized_sigma_1m
+from tradehub.engines.fifteen_min import SERIES_COINS, prob_up, realized_sigma_1m
 
 NY = ZoneInfo("America/New_York")
-COINS = {"KXWTI15M": "xyz:CL", "KXBRENT15M": "xyz:BRENTOIL"}
+# Every 15-minute series the recorder reads (oil, gas, the metals), from one source of truth.
+COINS = dict(SERIES_COINS)
+# Oil-only assumptions checked when the family grew (2026-12-12):
+#   hl_mid(), kalshi_events() and LiveShadow.on_top() filter on COINS, so every series above is
+#   admitted; close_of() parses the ticker's own stamp (series-agnostic); series_of() splits on "-";
+#   every piece of state (mid, minute_mid, boundary_mid, sigma) is keyed by coin, not by oil;
+#   rule.in_halt is the CME 5-6 PM ET halt, which empties the metals and gas books too, so it stays.
 DELAYS_S = (0.2, 0.5, 1.0, 3.0, 7.0)
 PRIMARY_DELAY = 1.0
 START = datetime(2026, 11, 30, 4, 0, tzinfo=UTC)
@@ -51,6 +57,8 @@ MIN_ELAPSED_S, MIN_LEFT_S = 90.0, 120.0
 # the raw rule (rule.pick, the gross 10-point bar) from the minute-5 freeze on, kept only when the
 # side agrees with the last 15 minutes' move (m15 = ln(mid now / mid 15 minutes ago); YES needs
 # m15 > 0, NO needs m15 < 0) -- oil-trend-agree-v1, decided live instead of at the journal freeze.
+# Runs unchanged on every COINS series; the metals and gas windows are paper-only (live lane
+# accepts KXWTI15M / KXBRENT15M only).
 TREND_ELAPSED_S = 300.0
 KINDS = ("side50", "trend")
 SIGMA_MINUTES = 90
