@@ -46,7 +46,7 @@ def test_subscribe_frames():
     assert tr.kalshi_subscribe(3, ["B", "A"]) == {
         "id": 3, "cmd": "subscribe",
         "params": {"channels": ["orderbook_delta", "ticker", "trade"], "market_tickers": ["A", "B"]}}
-    assert len(tr.hl_subscriptions()) == 6
+    assert len(tr.hl_subscriptions()) == 3 * len(tr.HL_COINS)   # trades, bbo, l2Book per coin
 
 
 def test_record_only():
@@ -68,14 +68,14 @@ def test_read_lines_survives_a_killed_run(tmp_path):
     assert [r["msg"]["a"] for r in tr.read_lines(sink.path_for(NS))] == [1, 2]
 
 
-def test_raw_kalshi_keeps_three_days_the_rest_sixty(tmp_path):
+def test_raw_kalshi_keeps_one_day_the_rest_thirty(tmp_path):
     now = datetime(2026, 11, 30, 15, tzinfo=UTC)
-    for feed, day in (("kalshi", "2026-11-26"), ("kalshi", "2026-11-28"),
-                      ("kalshi_top", "2026-11-26"), ("kalshi_top", "2026-09-01")):
+    for feed, day in (("kalshi", "2026-11-28"), ("kalshi", "2026-11-30"),
+                      ("kalshi_top", "2026-11-26"), ("kalshi_top", "2026-10-20")):
         (tmp_path / feed).mkdir(exist_ok=True)
         (tmp_path / feed / f"{day}T00.1.jsonl.gz").write_bytes(b"")
     assert tr.prune(str(tmp_path), now) == 2
-    assert os.listdir(tmp_path / "kalshi") == ["2026-11-28T00.1.jsonl.gz"]
+    assert os.listdir(tmp_path / "kalshi") == ["2026-11-30T00.1.jsonl.gz"]
     assert os.listdir(tmp_path / "kalshi_top") == ["2026-11-26T00.1.jsonl.gz"]
 
 
@@ -119,3 +119,20 @@ def test_each_rule_publishes_its_own_decision_file(tmp_path):
     import json
     assert [d["ticker"] for d in json.load(open(trend.live_path))["decisions"]] == ["KXWTI15M-26DEC311000-00"]
     assert not (tmp_path / "side50_live.json").exists()               # side50 published nothing new
+
+
+def test_the_recorder_covers_every_fifteen_minute_series():
+    from tradehub.engines.fifteen_min import SERIES_COINS
+    assert set(tr.KALSHI_SERIES) == set(SERIES_COINS)                 # oil, gas and the metals
+    assert set(tr.HL_COINS) == set(SERIES_COINS.values())
+
+
+def test_a_gold_trend_decision_is_published_like_a_wti_one(tmp_path):
+    trend = tr.Shadow(str(tmp_path), "trend")
+    trend.live.study.decided["KXGOLD15M-26DEC311000-00"] = {
+        "series": "KXGOLD15M", "side": "yes", "p": 0.7, "cost": 0.5, "decided_ns": 1}
+    trend.publish()
+    import json
+    rows = json.loads((tmp_path / "trend_live.json").read_text())["decisions"]
+    assert [(d["ticker"], d["series"]) for d in rows] == [("KXGOLD15M-26DEC311000-00", "KXGOLD15M")]
+    assert not (tmp_path / "side50_live.json").exists()

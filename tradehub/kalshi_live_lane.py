@@ -436,6 +436,9 @@ def scheduled(at: datetime) -> tuple[str, str]:
 
 
 FAST_FRESHNESS = timedelta(seconds=15)
+# The recorder also decides natgas, gold, silver and copper (paper shadow, 2026-12-12). The live
+# lane trades this allow-list only; a KXGOLD15M row in a decision file is never sent.
+LIVE_SERIES = frozenset({"KXWTI15M", "KXBRENT15M"})
 
 
 def fast_open_decisions(supa, now: datetime, paths: dict[str, str] | None = None) -> list[dict]:
@@ -465,7 +468,8 @@ def fast_open_decisions(supa, now: datetime, paths: dict[str, str] | None = None
             except (KeyError, TypeError, ValueError):
                 continue
     out.sort(key=lambda d: d["frozen_at"])
-    return [d for d in out if d["series"] not in PAUSED_SERIES
+    return [d for d in out if d["series"] in LIVE_SERIES
+            and d["series"] not in PAUSED_SERIES
             and d["side"] not in PAUSED_SIDES]
 
 

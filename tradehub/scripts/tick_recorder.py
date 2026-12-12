@@ -1,5 +1,5 @@
-"""The two-feed tick recorder (issue #647, Part A): Hyperliquid's oil perps and
-Kalshi's 15-minute oil books side by side, every message stamped on arrival.
+"""The two-feed tick recorder (issue #647, Part A): Hyperliquid's perps and
+Kalshi's 15-minute books side by side, every message stamped on arrival.
 
 Why: the live lane's edge exists only before Kalshi reprices (issue #619 —
 +6.1c a contract at the frozen price, -0.4c at the ask ~30s later). This
@@ -10,10 +10,11 @@ RECORD ONLY. It never places, amends or cancels an order: the Kalshi key
 signs the websocket handshake (GET /trade-api/ws/v2) and nothing else.
 
 Feeds, one gzip JSONL file per feed per UTC hour under TICK_DIR:
-  hl      Hyperliquid trades, bbo and l2Book (top 5 levels) for xyz:CL
-          and xyz:BRENTOIL. Public, no key.
+  hl      Hyperliquid trades, bbo and l2Book (top 5 levels) for the coins of
+          every 15-minute series (WTI, Brent, natgas, gold, silver, copper,
+          see HL_COINS). Public, no key.
   kalshi  Kalshi orderbook_snapshot/orderbook_delta, ticker and trade for
-          every open KXWTI15M / KXBRENT15M market; new windows are added
+          every open market of KALSHI_SERIES; new windows are added
           as the once-a-minute REST listing finds them.
   kalshi_top  the same Kalshi stream reduced as it arrives: one line per change
           of a market's best bid/ask (price and size) and one per trade.
@@ -26,7 +27,7 @@ Feeds, one gzip JSONL file per feed per UTC hour under TICK_DIR:
           simulated sends. Paper: it writes records, nothing else.
 Files are named <UTC hour>.<run start HHMMSS>.jsonl.gz. Each line is {"recv_ns": <time.time_ns() on arrival>, "msg": <frame>}, or
 {"recv_ns", "event": ...} for connects, drops and refusals; gaps are read
-off those events. Raw `kalshi` files (~330 MB a day) are kept RAW_KEEP_DAYS;
+off those events. Raw `kalshi` files (~330 MB a day for oil alone) are kept RAW_KEEP_DAYS;
 every other feed KEEP_DAYS. The Mac pulls the kept feeds nightly for good
 (scripts/pull_archive.sh).
 
@@ -51,23 +52,25 @@ import websockets
 
 TICK_DIR = os.environ.get("TICK_DIR", "/cache/ticks")
 HL_WS = "wss://api.hyperliquid.xyz/ws"
-HL_COINS = ("xyz:CL", "xyz:BRENTOIL")  # engines/fifteen_min.SERIES_COINS for WTI and Brent
+HL_COINS = ("xyz:CL", "xyz:BRENTOIL", "xyz:NATGAS", "xyz:GOLD", "xyz:SILVER", "xyz:COPPER")  # fifteen_min.SERIES_COINS
 KALSHI_HOST = "api.elections.kalshi.com"
 KALSHI_WS_PATH = "/trade-api/ws/v2"
-KALSHI_SERIES = ("KXWTI15M", "KXBRENT15M")
+KALSHI_SERIES = ("KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXGOLD15M", "KXSILVER15M", "KXCOPPER15M")
 KALSHI_CHANNELS = ["orderbook_delta", "ticker", "trade"]
 BOOK_LEVELS = 5
-KEEP_DAYS = 60
+KEEP_DAYS = 30   # 2026-12-12: six series instead of two; the Mac archive keeps everything (no --delete)
 # Each rule's open decisions, rewritten as they are made. The live lane reads one of them
-# (kalshi_live_lane.FAST_FILE); since 2026-12-10 that is the trend-agree file.
+# (kalshi_live_lane.FAST_FILE); since 2026-12-10 that is the trend-agree file. It trades only
+# KXWTI15M / KXBRENT15M (kalshi_live_lane.LIVE_SERIES): the other series' decisions are paper.
 LIVE_DECISIONS = {"side50": "side50_live.json", "trend": "trend_live.json"}
-RAW_KEEP_DAYS = 3
+RAW_KEEP_DAYS = 1   # 2026-12-12: raw kalshi roughly triples with six series; the disk was at 88%
 RAW_FEEDS = ("kalshi",)
 FLUSH_SECONDS = 5
 LIST_SECONDS = 60
 # Closed windows stay subscribed (they go quiet). Past this many, reconnect with only the open set:
-# a ~1s recorded gap about every 8 hours instead of an unbounded subscription list.
-MAX_SUBSCRIBED = 64
+# a ~1s recorded gap about every 8 hours instead of an unbounded subscription list. Scaled for the
+# six series (four new windows an hour per series; 64 was the two-series cadence).
+MAX_SUBSCRIBED = 192
 
 
 # -- storage ------------------------------------------------------------------
@@ -297,7 +300,7 @@ async def run_hl(sink: Sink, shadows: list[Shadow] = ()) -> None:
 
 
 def open_tickers() -> set[str]:
-    """Every open KXWTI15M / KXBRENT15M market, from the public REST listing."""
+    """Every open market of KALSHI_SERIES, from the public REST listing."""
     from tradehub.data.kalshi_live import KalshiLive
     live = KalshiLive()
     return {r["ticker"] for s in KALSHI_SERIES for r in live.open_raws(s) if r.get("ticker")}
