@@ -146,7 +146,7 @@ def test_each_rule_publishes_its_own_decision_file(tmp_path):
 
 def test_the_recorder_covers_every_fifteen_minute_series():
     from tradehub.engines.fifteen_min import SERIES_COINS
-    assert set(tr.KALSHI_SERIES) == set(SERIES_COINS)                 # oil, gas, metals and crypto
+    assert set(SERIES_COINS) <= set(tr.KALSHI_SERIES)                 # oil, gas, metals and crypto (+ book-only coins)
     assert set(tr.HL_COINS) == set(SERIES_COINS.values())
 
 
@@ -159,3 +159,19 @@ def test_a_gold_trend_decision_is_published_like_a_wti_one(tmp_path):
     rows = json.loads((tmp_path / "trend_live.json").read_text())["decisions"]
     assert [(d["ticker"], d["series"]) for d in rows] == [("KXGOLD15M-26DEC311000-00", "KXGOLD15M")]
     assert not (tmp_path / "side50_live.json").exists()
+
+
+def test_rti_row_reads_both_index_channels_and_skips_the_rest():
+    fast = {"type": "cfbenchmarks_value_5hz", "sid": 1, "msg": {"index_id": "BRTI", "value_usd": "47799.32",
+            "data": "{\"type\":\"value\",\"time\":1797201220200,\"id\":\"BRTI\",\"value\":\"47799.32\"}"}}
+    slow = {"type": "cfbenchmarks_value", "sid": 2, "msg": {"index_id": "HYPEUSD_RTI",
+            "data": "{\"type\":\"value\",\"time\":1797201221000,\"id\":\"HYPEUSD_RTI\",\"value\":\"61.6983\"}"}}
+    assert tr.rti_row(fast) == {"id": "BRTI", "v": 47799.32, "src_ms": 1797201220200}
+    assert tr.rti_row(slow) == {"id": "HYPEUSD_RTI", "v": 61.6983, "src_ms": 1797201221000}
+    assert tr.rti_row({"type": "subscribed", "msg": {}}) is None
+
+
+def test_shadows_see_only_series_they_price():
+    assert "KXWTI15M" in tr.SHADOW_SERIES and "KXBTC15M" in tr.SHADOW_SERIES
+    assert "KXSOL15M" in tr.KALSHI_SERIES and "KXSOL15M" not in tr.SHADOW_SERIES
+    assert "KXSOL15M" not in tr.RAW_SERIES
