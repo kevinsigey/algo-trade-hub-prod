@@ -25,13 +25,14 @@ import argparse
 import gzip
 import heapq
 import json
+import math
 import random
 import statistics
 import sys
 import time
 import urllib.request
 import zlib
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from functools import cache
@@ -162,6 +163,7 @@ class Study:
         # by the first event after the boundary when the feed was live across it.
         self.boundary_mid: dict[tuple[str, int], float] = {}
         self._last_hl: dict[str, tuple[int, float]] = {}
+        self._recent: dict[str, deque] = {c: deque() for c in COINS.values()}   # (ns, mid), last ~2 s
         self.windows_seen: set[str] = set()
         self.windows_no_open: set[str] = set()
 
@@ -194,6 +196,15 @@ class Study:
         remaining = (close.timestamp() * NS - now_ns) / (60 * NS)
         return prob_up(self.open_px[ticker], self.mid[coin], sig, remaining)
 
+    def chase_bp(self, coin: str, side: str, now_ns: int) -> float | None:
+        """The perp's move over the last second toward `side`, in basis points. Positive means
+        we would be buying after the move (the replay's chasing trades, which did worse)."""
+        then = [m for ns, m in self._recent[coin] if ns <= now_ns - NS]
+        if not then or coin not in self.mid:
+            return None
+        move = math.log(self.mid[coin] / then[-1]) * 1e4
+        return round(move if side == "yes" else -move, 3)
+
     # -- events --------------------------------------------------------------
     def feed(self, recv_ns: int, kind: str, data: dict) -> None:
         self._settle_due(recv_ns)
@@ -211,6 +222,10 @@ class Study:
                     self.boundary_mid[(coin, b)] = prev[1]
             self._last_hl[coin] = (recv_ns, data["mid"])
             self.mid[coin] = data["mid"]
+            rec = self._recent[coin]
+            rec.append((recv_ns, data["mid"]))
+            while len(rec) > 1 and rec[1][0] <= recv_ns - 2 * NS:
+                rec.popleft()
             self.minute_mid[coin][recv_ns // (60 * NS)] = data["mid"]
             touched = [t for t in self.book if COINS[series_of(t)] == coin]
             # Drop windows closed over a minute ago: no decision or send can need them.
@@ -282,6 +297,7 @@ class Study:
                 return
         self.decided[ticker] = {"ticker": ticker, "series": series_of(ticker), "side": side,
                                 "p": round(p, 5), "cost": cost, "edge": round(edge, 4),
+                                "hl_1s_bp": self.chase_bp(COINS[series_of(ticker)], side, now_ns),
                                 "decided_ns": now_ns, "elapsed_s": round(elapsed, 1), "sends": {}}
         self.gap_open[ticker] = 0
         for d in self.delays:
