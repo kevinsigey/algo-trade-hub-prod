@@ -38,10 +38,11 @@ WARMUP_DAYS = 3
 
 
 def trade(kind: str, ticker: str, side: str, ns: int, ask: float, result: str,
-          p: float | None = None, cost: float | None = None, elapsed_s: float | None = None) -> dict:
+          p: float | None = None, cost: float | None = None, elapsed_s: float | None = None,
+          chase: float | None = None) -> dict:
     e = datetime.fromtimestamp(ns / s.NS, UTC).astimezone(ET)
     out = {"combo": f"{kind}-{side}", "ns": ns, "day": e.date().isoformat(), "block": e.hour // 6,
-           "close": s.close_of(ticker).isoformat(), "c": s.pnl_cents(side, ask, result)}
+           "close": s.close_of(ticker).isoformat(), "c": s.pnl_cents(side, ask, result), "chase": chase}
     if p is not None and cost is not None and elapsed_s is not None:
         pside = p if side == "yes" else 1 - p
         out["y"] = int((result == "yes") == (side == "yes"))
@@ -69,7 +70,7 @@ def forward_trades(root: Path, cache: Path) -> list[dict]:
                     or results.get(t) not in ("yes", "no"):
                 continue
             x = trade(kind, t, d["side"], d["decided_ns"], snd["ask"], results[t],
-                      d.get("p"), d.get("cost"), d.get("elapsed_s"))
+                      d.get("p"), d.get("cost"), d.get("elapsed_s"), d.get("hl_1s_bp"))
             if x["day"] >= FORWARD_FROM:
                 out.append(x)
     return out
@@ -77,6 +78,18 @@ def forward_trades(root: Path, cache: Path) -> list[dict]:
 
 def frozen(_past, _days) -> dict[int, set]:
     return {lo // 6: {f"{rule}-{side}"} for lo, _hi, rule, side in SCHEDULE}
+
+
+def chasing(t: dict) -> bool:
+    """The perp already moved our way in the second before the decision: we would be buying
+    after the move. Replay Nov 30-Dec 11 (oil-ml/fq_thresh.py): within the schedule these made
+    +3.6c a trade against +14.2c for the rest; same direction in both halves and both rules."""
+    return t.get("chase") is not None and t["chase"] > 0
+
+
+def frozen_no_chase(past, days):
+    blocks = frozen(past, days)
+    return lambda ts: [t for t in ts if t["combo"] in blocks.get(t["block"], ()) and not chasing(t)]
 
 
 def everywhere(*combos):
@@ -130,6 +143,7 @@ def boosting(past, _days):
 
 POLICIES = {
     "frozen schedule (live)": frozen,
+    "frozen schedule, skip chasing fills": frozen_no_chase,
     "adaptive, all past days": adaptive(None, 10),
     "adaptive, last 7 days": adaptive(7, 10),
     "adaptive, last 5 days": adaptive(5, 8),

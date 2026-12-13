@@ -51,3 +51,14 @@ def test_boosting_sits_out_until_it_has_enough_history_then_picks_a_subset():
     later = seed[600:]
     kept = keep(later)
     assert 0 < len(kept) < len(later) and all(t in later for t in kept)
+
+
+def test_chasing_guard_drops_only_chasing_trades_inside_the_schedule():
+    seed = sb.seed_trades()
+    keep = sb.frozen_no_chase(seed, [])
+    frozen = sb.frozen(seed, [])
+    in_sched = [t for t in seed if t["combo"] in frozen.get(t["block"], ())]
+    kept = keep(seed)
+    assert kept and all(not sb.chasing(t) for t in kept)
+    assert len(kept) == sum(1 for t in in_sched if not sb.chasing(t))
+    assert sb.chasing({"chase": 0.5}) and not sb.chasing({"chase": 0.0}) and not sb.chasing({"chase": None})

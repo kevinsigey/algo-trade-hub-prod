@@ -211,3 +211,13 @@ def test_trend_rule_decides_a_btc_window_during_the_cme_halt():
     d = st.decided[tk]                                       # crypto has no halt: it decides anyway
     assert d["series"] == "KXBTC15M" and d["side"] == "yes" and d["cost"] == 0.5
     assert d["elapsed_s"] >= s.TREND_ELAPSED_S and d["sends"]["1.0"]["status"] == "bought"
+
+
+def test_chase_bp_is_the_last_second_move_toward_the_side():
+    st = s.Study(kind="side50")
+    coin = "xyz:CL"
+    st.feed(10 * s.NS, "hl", {"coin": coin, "mid": 100.0})
+    st.feed(int(11.5 * s.NS), "hl", {"coin": coin, "mid": 100.1})
+    assert round(st.chase_bp(coin, "yes", int(11.5 * s.NS)), 1) == 10.0
+    assert round(st.chase_bp(coin, "no", int(11.5 * s.NS)), 1) == -10.0
+    assert st.chase_bp(coin, "yes", int(10.5 * s.NS)) is None
