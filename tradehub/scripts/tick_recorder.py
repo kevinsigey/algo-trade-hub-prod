@@ -54,6 +54,8 @@ from datetime import UTC, datetime, timedelta
 
 import websockets
 
+from tradehub.engines.fifteen_min import SERIES_COINS
+
 TICK_DIR = os.environ.get("TICK_DIR", "/cache/ticks")
 HL_WS = "wss://api.hyperliquid.xyz/ws"
 HL_COINS = ("xyz:CL", "xyz:BRENTOIL", "xyz:NATGAS", "xyz:GOLD", "xyz:SILVER", "xyz:COPPER",
@@ -61,7 +63,15 @@ HL_COINS = ("xyz:CL", "xyz:BRENTOIL", "xyz:NATGAS", "xyz:GOLD", "xyz:SILVER", "x
 KALSHI_HOST = "api.elections.kalshi.com"
 KALSHI_WS_PATH = "/trade-api/ws/v2"
 KALSHI_SERIES = ("KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXGOLD15M", "KXSILVER15M", "KXCOPPER15M",
-                 "KXBTC15M", "KXETH15M")
+                 "KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", "KXDOGE15M", "KXBNB15M", "KXHYPE15M")
+# The paper shadows price only series with a Hyperliquid coin (fifteen_min.SERIES_COINS);
+# the other crypto books (2026-12-13) are recorded for the crypto study alone.
+SHADOW_SERIES = frozenset(SERIES_COINS)
+# Kalshi's own feed of the CF Benchmarks indexes the crypto markets settle on (2026-12-13):
+# 5 Hz for five coins, 1 Hz (with the running 60 s average) for BNB and HYPE.
+RTI_SUBS = ({"channels": ["cfbenchmarks_value_5hz"],
+             "index_ids": ["BRTI", "ETHUSD_RTI", "SOLUSD_RTI", "XRPUSD_RTI", "DOGEUSD_RTI"]},
+            {"channels": ["cfbenchmarks_value"], "index_ids": ["BNBUSD_RTI", "HYPEUSD_RTI"]})
 # The raw feed stays futures-only (disk, 2026-12-12): crypto frames go to kalshi_top alone.
 RAW_SERIES = ("KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXGOLD15M", "KXSILVER15M", "KXCOPPER15M")
 KALSHI_CHANNELS = ["orderbook_delta", "ticker", "trade"]
@@ -79,7 +89,7 @@ LIST_SECONDS = 60
 # Closed windows stay subscribed (they go quiet). Past this many, reconnect with only the open set:
 # a ~1s recorded gap about every 8 hours instead of an unbounded subscription list. Scaled for the
 # six series (four new windows an hour per series; 64 was the two-series cadence).
-MAX_SUBSCRIBED = 192
+MAX_SUBSCRIBED = 320   # 13 series from 2026-12-13
 
 
 # -- storage ------------------------------------------------------------------
@@ -380,9 +390,43 @@ async def run_kalshi(sink: Sink, top_sink: Sink, shadows: list[Shadow] = ()) -> 
                         continue
                     if top:
                         top_sink.write({"recv_ns": ns, **top})
-                        for shadow in shadows:
+                        for shadow in shadows if top["tk"].split("-")[0] in SHADOW_SERIES else ():
                             shadow.call(shadow.live.on_top, ns, top)
                             shadow.call(shadow.publish)
+        except Exception as exc:  # noqa: BLE001
+            sink.event("disconnected", error=f"{type(exc).__name__}: {exc}"[:200])
+        backoff = _backoff(backoff, time.monotonic() - up >= 60)
+        await asyncio.sleep(backoff * random.uniform(0.75, 1.25))
+
+
+def rti_row(msg: dict) -> dict | None:
+    """One index print as a compact row: id, value, CF's own timestamp (ms)."""
+    if msg.get("type") not in ("cfbenchmarks_value_5hz", "cfbenchmarks_value"):
+        return None
+    m = msg["msg"]
+    d = json.loads(m["data"])
+    return {"id": m["index_id"], "v": float(d["value"]), "src_ms": d["time"]}
+
+
+async def run_rti(sink: Sink) -> None:
+    backoff = 2.0
+    while True:
+        up = time.monotonic()
+        try:
+            headers = await asyncio.to_thread(_ws_headers)
+            async with websockets.connect(f"wss://{KALSHI_HOST}{KALSHI_WS_PATH}", additional_headers=headers,
+                                          ping_interval=20) as ws:
+                for i, params in enumerate(RTI_SUBS, 1):
+                    await ws.send(json.dumps({"id": i, "cmd": "subscribe", "params": params}))
+                sink.event("connected")
+                async for raw in ws:
+                    ns = time.time_ns()
+                    try:
+                        row = rti_row(json.loads(raw))
+                    except (ValueError, TypeError, KeyError):
+                        continue
+                    if row:
+                        sink.write({"recv_ns": ns, **row})
         except Exception as exc:  # noqa: BLE001
             sink.event("disconnected", error=f"{type(exc).__name__}: {exc}"[:200])
         backoff = _backoff(backoff, time.monotonic() - up >= 60)
@@ -416,7 +460,7 @@ async def run(root: str) -> None:
             pass
     await asyncio.gather(run_hl(Sink(root, "hl"), shadows),
                          run_kalshi(Sink(root, "kalshi"), Sink(root, "kalshi_top"), shadows),
-                         run_rtt(Sink(root, "rtt")))
+                         run_rtt(Sink(root, "rtt")), run_rti(Sink(root, "rti")))
 
 
 def main() -> int:
