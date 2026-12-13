@@ -89,15 +89,17 @@ def test_read_lines_survives_a_killed_run(tmp_path):
     assert [r["msg"]["a"] for r in tr.read_lines(sink.path_for(NS))] == [1, 2]
 
 
-def test_raw_kalshi_keeps_one_day_the_rest_thirty(tmp_path):
+def test_raw_kalshi_keeps_one_day_the_rest_seven_and_shadows_forever(tmp_path):
     now = datetime(2026, 11, 30, 15, tzinfo=UTC)
     for feed, day in (("kalshi", "2026-11-28"), ("kalshi", "2026-11-30"),
-                      ("kalshi_top", "2026-11-26"), ("kalshi_top", "2026-10-20")):
+                      ("kalshi_top", "2026-11-26"), ("kalshi_top", "2026-11-20"),
+                      ("trend", "2026-09-01")):
         (tmp_path / feed).mkdir(exist_ok=True)
         (tmp_path / feed / f"{day}T00.1.jsonl.gz").write_bytes(b"")
     assert tr.prune(str(tmp_path), now) == 2
     assert os.listdir(tmp_path / "kalshi") == ["2026-11-30T00.1.jsonl.gz"]
     assert os.listdir(tmp_path / "kalshi_top") == ["2026-11-26T00.1.jsonl.gz"]
+    assert os.listdir(tmp_path / "trend") == ["2026-09-01T00.1.jsonl.gz"]
 
 
 def test_top_book_tracks_best_quotes_and_ignores_float_dust():
