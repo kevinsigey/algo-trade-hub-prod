@@ -41,3 +41,13 @@ def test_forward_trades_are_oil_only_and_from_the_live_day(tmp_path, monkeypatch
     monkeypatch.setattr(sb.s, "fetch_results", lambda tickers, cache: {tk: "no" for tk in tickers})
     got = sb.forward_trades(tmp_path, tmp_path / "cache.json")
     assert [(x["combo"], x["block"], x["c"]) for x in got] == [("trend-no", 1, 60 - 100 * sb.s.rule.fee(0.4))]
+
+
+def test_boosting_sits_out_until_it_has_enough_history_then_picks_a_subset():
+    seed = sb.seed_trades()
+    assert all("x" in t for t in seed)
+    assert sb.boosting(seed[:100], [])(seed[100:200]) == []
+    keep = sb.boosting(seed[:600], [])
+    later = seed[600:]
+    kept = keep(later)
+    assert 0 < len(kept) < len(later) and all(t in later for t in kept)

@@ -15,6 +15,7 @@ Run: python -m tradehub.research.schedule_board   (cron, nightly)
 from __future__ import annotations
 
 import json
+import math
 import os
 import statistics as st
 import sys
@@ -24,6 +25,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from tradehub.kalshi_live_lane import LIVE_SERIES, SCHEDULE
+from tradehub import oil_fifteen_rule as rule
 from tradehub.research import side50_live_price as s
 
 ET = ZoneInfo("America/New_York")
@@ -35,10 +37,20 @@ RESULTS_CACHE = TICK_DIR / "schedule_board_results.json"
 WARMUP_DAYS = 3
 
 
-def trade(kind: str, ticker: str, side: str, ns: int, ask: float, result: str) -> dict:
+def trade(kind: str, ticker: str, side: str, ns: int, ask: float, result: str,
+          p: float | None = None, cost: float | None = None, elapsed_s: float | None = None) -> dict:
     e = datetime.fromtimestamp(ns / s.NS, UTC).astimezone(ET)
-    return {"combo": f"{kind}-{side}", "ns": ns, "day": e.date().isoformat(), "block": e.hour // 6,
-            "close": s.close_of(ticker).isoformat(), "c": s.pnl_cents(side, ask, result)}
+    out = {"combo": f"{kind}-{side}", "ns": ns, "day": e.date().isoformat(), "block": e.hour // 6,
+           "close": s.close_of(ticker).isoformat(), "c": s.pnl_cents(side, ask, result)}
+    if p is not None and cost is not None and elapsed_s is not None:
+        pside = p if side == "yes" else 1 - p
+        out["y"] = int((result == "yes") == (side == "yes"))
+        out["ask"] = ask
+        # The boosting policy's inputs: all known by the 1 s send.
+        out["x"] = [pside, ask, pside - ask, elapsed_s / 60, int(side == "yes"), int(kind == "trend"),
+                    int(s.series_of(ticker) == "KXBRENT15M"), math.sin(2 * math.pi * e.hour / 24),
+                    math.cos(2 * math.pi * e.hour / 24), int(kind == "trend" and side == "yes"), ask - cost]
+    return out
 
 
 def seed_trades(path: Path = SEED) -> list[dict]:
@@ -56,7 +68,8 @@ def forward_trades(root: Path, cache: Path) -> list[dict]:
             if s.series_of(t) not in LIVE_SERIES or snd.get("status") != "bought" \
                     or results.get(t) not in ("yes", "no"):
                 continue
-            x = trade(kind, t, d["side"], d["decided_ns"], snd["ask"], results[t])
+            x = trade(kind, t, d["side"], d["decided_ns"], snd["ask"], results[t],
+                      d.get("p"), d.get("cost"), d.get("elapsed_s"))
             if x["day"] >= FORWARD_FROM:
                 out.append(x)
     return out
@@ -88,6 +101,33 @@ def adaptive(window: int | None, min_n: int):
     return pick
 
 
+BOOST_MIN_TRAIN = 300
+BOOST_EDGE = 0.03
+
+
+def boosting(past, _days):
+    """Gradient boosting on every earlier trade's inputs (oil-ml/cv.py, 2026-12-13: +7.2c a trade
+    leave-one-day-out vs +11.0c for the frozen schedule in-sample). Keeps a trade when the predicted
+    win chance minus the ask minus the fee is above BOOST_EDGE. Retrained each night; sits out until
+    it has BOOST_MIN_TRAIN trades."""
+    train = [t for t in past if "x" in t]
+    if len(train) < BOOST_MIN_TRAIN:
+        return lambda ts: []
+    import numpy as np
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    m = HistGradientBoostingClassifier(max_depth=2, max_iter=100, learning_rate=0.05, min_samples_leaf=60,
+                                       random_state=0).fit(np.array([t["x"] for t in train]),
+                                                           np.array([t["y"] for t in train]))
+
+    def keep(ts):
+        ts = [t for t in ts if "x" in t]
+        if not ts:
+            return []
+        q = m.predict_proba(np.array([t["x"] for t in ts]))[:, 1]
+        return [t for t, p in zip(ts, q) if p - t["ask"] - rule.fee(t["ask"]) > BOOST_EDGE]
+    return keep
+
+
 POLICIES = {
     "frozen schedule (live)": frozen,
     "adaptive, all past days": adaptive(None, 10),
@@ -95,6 +135,7 @@ POLICIES = {
     "adaptive, last 5 days": adaptive(5, 8),
     "trend YES+NO everywhere": everywhere("trend-yes", "trend-no"),
     "trend YES only": everywhere("trend-yes"),
+    "gradient boosting (retrained nightly)": boosting,
 }
 
 
@@ -114,7 +155,9 @@ def walk(trades: list[dict], pick) -> list[dict]:
         if i < WARMUP_DAYS:
             continue
         chosen = pick([t for t in trades if t["day"] < d], days[:i])
-        out += one_per_window([t for t in trades if t["day"] == d and t["combo"] in chosen.get(t["block"], ())])
+        today = [t for t in trades if t["day"] == d]
+        kept = chosen(today) if callable(chosen) else [t for t in today if t["combo"] in chosen.get(t["block"], ())]
+        out += one_per_window(kept)
     return out
 
 
@@ -125,6 +168,13 @@ def stats(ts: list[dict]) -> dict:
     half = 1.96 * st.stdev(c) / len(c) ** 0.5 if len(c) > 1 else None
     return {"n": len(c), "cents": round(st.fmean(c), 2), "ci95_cents": half and round(half, 2),
             "usd": round(sum(c) / 100, 2), "win_rate": round(sum(x > 0 for x in c) / len(c), 3)}
+
+
+def picks_today(pick, past, days) -> dict | str:
+    chosen = pick(past, days)
+    if callable(chosen):
+        return f"model, trained on {sum('x' in t for t in past)} trades"
+    return {f"{b * 6:02d}-{b * 6 + 6:02d} ET": sorted(v) for b, v in sorted(chosen.items())}
 
 
 def board(trades: list[dict], today: str) -> dict:
@@ -140,9 +190,7 @@ def board(trades: list[dict], today: str) -> dict:
             "backdated": stats([t for t in ts if t["day"] < FORWARD_FROM]),
             "forward": stats([t for t in ts if t["day"] >= FORWARD_FROM]),
             "by_day": {d: round(sum(v) / 100, 2) for d, v in sorted(per_day.items())},
-            "picks_today": {f"{b * 6:02d}-{b * 6 + 6:02d} ET": sorted(v)
-                            for b, v in sorted(pick([t for t in trades if t["day"] < today],
-                                                    [d for d in days if d < today]).items())},
+            "picks_today": picks_today(pick, [t for t in trades if t["day"] < today], [d for d in days if d < today]),
         }
     return out
 
@@ -155,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     tmp.replace(OUT)
     for name, p in out["policies"].items():
         f, b = p["forward"], p["backdated"]
-        print(f"{name:26s} forward n={f['n']:3d} {f.get('cents', 0):+6.1f}c ${f.get('usd', 0):+6.2f}"
+        print(f"{name:38s} forward n={f['n']:3d} {f.get('cents', 0):+6.1f}c ${f.get('usd', 0):+6.2f}"
               f"   backdated n={b['n']:3d} {b.get('cents', 0):+6.1f}c   today {p['picks_today']}")
     return 0
 
