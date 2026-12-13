@@ -81,8 +81,10 @@ class FifteenMinInputs:
     def tape(self, coin: str, now: datetime) -> list:
         if now != self._now:
             self._now = now
-            self._tapes = {c: self._candles_fn(c, now - TAPE_SPAN, now)
-                           for c in SERIES_COINS.values()}
+            # Only this family's coins: SERIES_COINS also carries crypto since 2026-12-12,
+            # which the journal must not start reading (issue #711).
+            coins = {SERIES_COINS[spec["series"]] for spec in SERIES}
+            self._tapes = {c: self._candles_fn(c, now - TAPE_SPAN, now) for c in coins}
         return self._tapes[coin]
 
 

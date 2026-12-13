@@ -6,7 +6,7 @@ the "oil_stop_loss" snapshot (#647) and the real-price test into "oil_real_ask".
 Daily, inside the container that holds /cache/ticks. Reads the gated
 rule's decisions, replays the recorded ticks, appends the new trades to
 each snapshot. Rerunning changes nothing already scored, and a missed day
-is caught up (kalshi_top is kept 60 days). Writes only the two
+is caught up (kalshi_top is kept 7 days on the VPS since 2026-12-13). Writes only the two
 snapshot files; one test failing never stops the other.
 """
 

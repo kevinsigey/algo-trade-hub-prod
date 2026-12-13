@@ -329,7 +329,7 @@ def fifteen_live(now: datetime | None = None, *, live=None, inputs: FifteenMinIn
     live = live or KalshiLive()
     inputs = inputs or FifteenMinInputs()
     markets = []
-    for series in SERIES_COINS:
+    for series in FIFTEEN_LABELS:   # the board's own list: crypto (in SERIES_COINS) stays out
         try:
             markets.append(_fifteen_market(series, live, inputs, now))
         except Exception:  # noqa: BLE001 -- one bad market must not blank the panel
