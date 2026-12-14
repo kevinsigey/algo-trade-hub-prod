@@ -54,6 +54,7 @@ const BODIES: Record<string, unknown> = {
                                     gap: -0.1421, reliability: [], murphy: {}, calibration_ready: true,
                                     gate_status: "PROMOTED", gate_reasons: [], computed_at: "2026-11-05T21:00:00Z" }] },
   "/api/crypto/sniper-verdict": { overall: { count: 18602, hit_rate: 0.548 } },
+  "/api/oil/schedule-board": { forward_from: "2026-12-12", policies: { "frozen schedule (live)": { backdated: { n: 131, cents: 9.79, ci95_cents: 7.5, usd: 12.83 }, forward: { n: 0 }, by_day: {}, picks_today: {} } } },
 };
 
 function serve(overrides: Record<string, unknown> = {}) {
@@ -106,20 +107,20 @@ describe("Strategies", () => {
     expect(within(view).getAllByText("131 · +9.8¢ ±7.5 · +$12.83").length).toBe(1);
   });
 
-  it("orders the page: three live cards, the scoreboard, then the bottom cards; the old names are gone", async () => {
+  it("orders the page: two live cards, the scoreboard, then the bottom cards; the old names are gone", async () => {
     page({ account_start: 20, commodities: [wti([boardModel("v4-edge20-shadow", "x", "KXWTI15M", 20, 100, 4.2, edge(0.8))])] });
     expect(screen.getByRole("heading", { name: "Strategies", level: 1 })).toBeInTheDocument();
     const live = screen.getByRole("region", { name: "Live" });
-    for (const name of ["Kalshi live", "Stock ideas", "WTI hourly strike"]) {
+    for (const name of ["Kalshi live", "Oil schedule — live vs paper versions"]) {
       expect(await within(live).findByRole("region", { name })).toBeInTheDocument();
     }
     const board = await scoreboard();
-    const bottom = ["What we learned", "Retired & paused", DETAIL].map((n) => screen.getByRole("region", { name: n }));
+    const bottom = ["What we learned", "Retired & paused", "Research in progress", DETAIL].map((n) => screen.getByRole("region", { name: n }));
     const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(before(live, board)).toBe(true);
     for (const card of bottom) expect(before(board, card)).toBe(true);
     // The old oil & metals cards, shadows list and commodity card are gone; nothing long stays at rest.
-    for (const gone of ["15-min oil & gas", "15-min metals", "On trial", "By commodity"]) {
+    for (const gone of ["15-min oil & gas", "15-min metals", "On trial", "By commodity", "Stock ideas", "WTI hourly strike"]) {
       expect(screen.queryByRole("region", { name: gone })).toBeNull();
     }
     const text = document.body.textContent ?? "";
@@ -127,18 +128,6 @@ describe("Strategies", () => {
     expect(screen.queryByRole("region", { name: "15-minute models by commodity" })).toBeNull();
     expect(screen.queryByText(/oil-trend-agree-v1\./)).toBeNull();
     expect(screen.queryByRole("list", { name: "Retired strategies" })).toBeNull();
-  });
-
-  it("shows each live card's headline and quick stats at rest", async () => {
-    serve();
-    render(<MemoryRouter><Strategies /></MemoryRouter>);
-    const stock = await screen.findByRole("region", { name: "Stock ideas" });
-    expect(await within(stock).findByText("+1.4 pts")).toBeInTheDocument();
-    expect(within(stock).getByText(/vs SPY since start · 1 idea trading/)).toBeInTheDocument();
-    expect(within(stock).getByRole("link", { name: /Portfolio/ })).toHaveAttribute("href", "/portfolio");
-    const hourly = screen.getByRole("region", { name: "WTI hourly strike" });
-    expect(await within(hourly).findByText("38%")).toBeInTheDocument();
-    expect(within(hourly).getByText(/9 of 24 hit · \+1\.9¢ a contract/)).toBeInTheDocument();
   });
 
   it("opens the rule card into the per-series gated/raw breakdown and every block of the old tiles", async () => {
@@ -220,16 +209,6 @@ describe("Strategies", () => {
     expect(within(view).getAllByText(/Accruing — no settled gated trades yet/)).toHaveLength(3);
   });
 
-  it("draws the stock ideas curve on its card", async () => {
-    serve({ "/api/portfolio": { ...(BODIES["/api/portfolio"] as Record<string, unknown>),
-      curve: [{ t: "2026-09-01", portfolio_pct: 0, spy_pct: 0 },
-              { t: "2026-10-01", portfolio_pct: 2.1, spy_pct: 1.2 },
-              { t: "2026-11-01", portfolio_pct: 1.4, spy_pct: 0 }] } });
-    render(<MemoryRouter><Strategies /></MemoryRouter>);
-    const card = screen.getByRole("region", { name: "Stock ideas" });
-    expect(await within(card).findByRole("img", { name: "Portfolio curve against SPY" })).toBeInTheDocument();
-  });
-
   it("opens every rule, market by market, from the rule view: ranked models and simulated accounts", async () => {
     page({ account_start: 20, commodities: [
       { series: "KXNATGAS15M", commodity: "Natural gas",
@@ -258,11 +237,11 @@ describe("Strategies", () => {
     for (const el of within(nat).getAllByText("v4-dead-shadow")) expect(el).not.toBeVisible();
   });
 
-  it("opens the retired & paused books: the gap tracker post-mortem and the sniper", async () => {
+  it("opens the retired & paused books: the hourly strike, the gap tracker post-mortem and the sniper", async () => {
     serve();
     render(<MemoryRouter><Strategies /></MemoryRouter>);
     const card = screen.getByRole("region", { name: "Retired & paused" });
-    expect(within(card).getByText(/Crypto sniper · Kalshi gap tracker/)).toBeInTheDocument();
+    expect(within(card).getByText(/WTI hourly strike · Crypto sniper · Kalshi gap tracker/)).toBeInTheDocument();
     const view = await open("Retired & paused");
     expect(within(view).getByRole("list", { name: "Retired strategies" }).lastElementChild?.id).toBe("gap-tracker");
     expect(await within(view).findByText(/2 closed · \+\$80\.50 realized · 50% won/)).toBeInTheDocument();
@@ -292,6 +271,15 @@ describe("Strategies", () => {
     render(<MemoryRouter><Strategies /></MemoryRouter>);
     const view = await open("What we learned");
     expect(within(view).getByText(/oil-trend-agree-v1\./)).toBeInTheDocument();
+    expect(within(view).getByText(/failed the locked holdout/)).toBeInTheDocument();
+  });
+
+  it("lists the research in progress with when each reads", async () => {
+    serve();
+    render(<MemoryRouter><Strategies /></MemoryRouter>);
+    const view = await open("Research in progress");
+    expect(within(view).getByText(/final-minute lag/)).toBeInTheDocument();
+    expect(within(view).getByText("Jan 10")).toBeInTheDocument();
   });
 
   it("hides the live pilot's dollars from the public and shows them to admin", async () => {
@@ -303,7 +291,7 @@ describe("Strategies", () => {
     const pub = screen.getByRole("region", { name: NAME });
     expect(within(pub).getByText("REAL MONEY")).toBeInTheDocument();
     expect(within(pub).getByText("Admin only")).toBeInTheDocument();
-    expect(within(pub).getByText(/A \$10 live pilot runs .* WTI & Brent/)).toBeInTheDocument();
+    expect(within(pub).getByText(/A \$10 live pilot trades WTI & Brent .* per block of the day/)).toBeInTheDocument();
     expect(within(pub).queryByText("$9.87")).toBeNull();
     expect(within(pub).getByRole("link", { name: /Kalshi live book/ })).toHaveAttribute("href", "/portfolio?book=kalshi");
     const pubView = await open(NAME);
