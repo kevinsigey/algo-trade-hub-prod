@@ -89,7 +89,9 @@ STAGE3_BALANCE = 45.0        # stage-3 sizing starts at this balance
 STAGE3_PCT = 0.02            # ...at 2% of balance per decision
 # Kevin, 2026-12-11 (docs/superpowers/specs/2026-12-11-live-lane-stage0.md): WTI and
 # Brent closing together are nearly one bet, so one contract per window across both.
-WINDOW_CAP_CONTRACTS = 1     # under $45: contracts open in one window
+# Kevin, 2026-12-14: two. Schedule board replay +$16.29 uncapped vs +$12.83 at one (same
+# cents a trade); the two bets share an outcome 42 of 44 windows, so a bad window loses double.
+WINDOW_CAP_CONTRACTS = 2     # under $45: contracts open in one window
 WINDOW_CAP_PCT = 0.05        # at $45+: window cost cap, share of balance
 DAILY_STOP_USD = 2.00        # net settled session loss that stops new orders
 FLOOR_USD = 5.00             # balance below this halts the lane
