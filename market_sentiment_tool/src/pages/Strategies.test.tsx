@@ -93,6 +93,19 @@ const rowNames = (list: HTMLElement) => rowLabels(list).map((l) => l.split(/[,:]
 const rowOf = (list: HTMLElement, name: string) => within(list).getByRole("button", { name: new RegExp(`^${name}[,:]`) });
 
 describe("Strategies", () => {
+  it("shows the oil schedule scoreboard: live first, forward and replay per version, days on click", async () => {
+    const pol = (fwd: Record<string, number>, cents: number) => ({
+      backdated: { n: 131, cents, ci95_cents: 7.5, usd: 12.83, win_rate: 0.6 }, forward: fwd,
+      by_day: { "2026-12-03": 0.74 }, picks_today: { "00-06 ET": ["trend-yes"] } });
+    page({ account_start: 20, commodities: [] }, { "/api/oil/schedule-board": { forward_from: "2026-12-12", policies: {
+      "frozen schedule (live)": pol({ n: 0 }, 9.79), "frozen schedule, skip chasing fills": pol({ n: 0 }, 11.85) } } });
+    const card = await screen.findByRole("region", { name: "Oil schedule — live vs paper versions" });
+    expect(within(card).getByText("+9.8¢")).toBeInTheDocument();
+    const view = await open("Oil schedule — live vs paper versions");
+    expect(within(view).getByText("frozen schedule, skip chasing fills")).toBeInTheDocument();
+    expect(within(view).getAllByText("131 · +9.8¢ ±7.5 · +$12.83").length).toBe(1);
+  });
+
   it("orders the page: three live cards, the scoreboard, then the bottom cards; the old names are gone", async () => {
     page({ account_start: 20, commodities: [wti([boardModel("v4-edge20-shadow", "x", "KXWTI15M", 20, 100, 4.2, edge(0.8))])] });
     expect(screen.getByRole("heading", { name: "Strategies", level: 1 })).toBeInTheDocument();

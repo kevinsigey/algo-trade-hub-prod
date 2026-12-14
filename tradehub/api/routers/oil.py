@@ -182,6 +182,20 @@ def oil_fifteen_where() -> dict:
         return {}
 
 
+@router.get("/api/oil/schedule-board", tags=["Oil"])
+def oil_schedule_board() -> dict:
+    """The nightly oil schedule scoreboard (tradehub.research.schedule_board): every paper policy for
+    the live time-of-day schedule, one contract a trade. Fail-soft: no file yet reads as {}."""
+    import json
+
+    from tradehub.research.schedule_board import OUT
+
+    try:
+        return json.loads(OUT.read_text())
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 @router.get("/api/oil/hourly-live", tags=["Oil"])
 def oil_hourly_live():
     """The Commodities hero: the v1 hourly WTI model recomputed against the

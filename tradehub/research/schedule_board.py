@@ -185,6 +185,8 @@ def stats(ts: list[dict]) -> dict:
 
 
 def picks_today(pick, past, days) -> dict | str:
+    if pick is frozen_no_chase:
+        return {**picks_today(frozen, past, days), "skips": ["chasing fills"]}
     chosen = pick(past, days)
     if callable(chosen):
         return f"model, trained on {sum('x' in t for t in past)} trades"
