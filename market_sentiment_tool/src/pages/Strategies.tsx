@@ -252,7 +252,6 @@ function ScheduleBoardCard() {
 }
 
 const RESEARCH: { what: string; when: string }[] = [
-  { what: "Crypto: buy heavy favorites (YES at 90¢+, NO when YES is 10¢ or less), six months of history", when: "Dec 14" },
   { what: "Crypto: final-minute lag between Kalshi's price and the settlement index", when: "first read Dec 20, test to Jan 3" },
   { what: "Crypto: Hyperliquid perp moves ahead of Kalshi's BTC/ETH book", when: "first read Dec 20, test to Jan 3" },
   { what: "Oil: skip fills right after the perp moved our way (paper, live only if it holds)", when: "scored nightly" },
@@ -418,7 +417,8 @@ function RecordLine({ text, tone }: { text: string | null; tone?: string }) {
 
 /** What we learned, newest first. Append a row here when a finding lands. */
 const LEARNED: { date: string; text: string }[] = [
-  { date: "2026-12-13", text: "Crypto 15-minute markets: six months of models on Coinbase minute prices failed the locked holdout (−1.1¢ a trade). Kalshi's crypto prices are well calibrated; the tests left are the final-minute index lag and buying heavy favorites." },
+  { date: "2026-12-14", text: "Crypto 15-minute heavy favorites (90¢+) are priced fair: they won 95.4% against 95.4% paid on 18,754 new bets, and lose about 0.9¢ a bet after 1¢ slippage. Failed both the dev and second-look checks." },
+  { date: "2026-12-13", text: "Crypto 15-minute markets: six months of models on Coinbase minute prices failed the locked holdout (−1.1¢ a trade). Kalshi's crypto prices are well calibrated; the test left is the final-minute index lag." },
   { date: "2026-12-13", text: "Oil fills right after the perp moved our way pay less: +3.6¢ against +14.2¢ a trade. They still win, so skipping them cuts total profit about 9%; the guard stays on paper until it proves itself." },
   { date: "2026-12-12", text: "Kalshi oil prices take in about 70% of a perp move within half a second, then stop; the edge is speed, and Kalshi's mid beats our model's price at every minute. 5–6 PM ET loses (−16.5¢)." },
   { date: "2026-12-07", text: "Oil news predicts how much the price moves, not which way." },
