@@ -201,6 +201,11 @@ class KalshiLivePortfolio:
             body["expiration_time"] = int(expiration_ts)
         return self._post("/portfolio/events/orders", body)
 
+    def cancel_order(self, order_id: str) -> dict:
+        """Cancel one resting order (V2), live host only."""
+        self.assert_live_host()
+        return self._write("DELETE", f"/portfolio/events/orders/{order_id}")
+
     # -- reads -----------------------------------------------------------
 
     def get_balance(self):
