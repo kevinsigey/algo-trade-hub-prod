@@ -53,20 +53,25 @@ def test_boosting_sits_out_until_it_has_enough_history_then_picks_a_subset():
     assert 0 < len(kept) < len(later) and all(t in later for t in kept)
 
 
-def test_chasing_guard_drops_only_chasing_trades_inside_the_schedule():
-    seed = sb.seed_trades()
-    keep = sb.frozen_no_chase(seed, [])
-    frozen = sb.frozen(seed, [])
-    in_sched = [t for t in seed if t["combo"] in frozen.get(t["block"], ())]
-    kept = keep(seed)
-    assert kept and all(not sb.chasing(t) for t in kept)
-    assert len(kept) == sum(1 for t in in_sched if not sb.chasing(t))
-    assert sb.chasing({"chase": 0.5}) and not sb.chasing({"chase": 0.0}) and not sb.chasing({"chase": None})
+def test_chasing_split_uses_zero_on_the_replay_and_the_earlier_forward_median_per_combo_after():
+    def t(day, chase, block=0, combo="trend-yes"):
+        return {"day": day, "chase": chase, "block": block, "combo": combo}
+    seed = [t("2026-12-01", 0.5), t("2026-12-01", 0.0), t("2026-12-01", None), t("2026-12-01", 1, combo="trend-no")]
+    skip, only = sb.frozen_by_chase(False)([], []), sb.frozen_by_chase(True)([], [])
+    assert skip(seed) == [seed[1]] and only(seed) == [seed[0]]
+    fwd = [t("2026-12-13", x) for x in (1.0, 2.0, 3.0)]
+    assert sb.frozen_by_chase(False)([], [])(fwd) == []          # no earlier forward chases: sits out
+    past = [t("2026-12-13", x) for x in (1.0, 2.0, 4.0)] + seed + [t("2026-12-13", 9, combo="trend-no")]
+    # trend-yes forward median 2.0; the seed and other combos don't move it
+    today = [t("2026-12-14", x) for x in (1.5, 2.0, 2.5)]
+    assert sb.frozen_by_chase(False)(past, [])(today) == today[:2]
+    assert sb.frozen_by_chase(True)(past, [])(today) == today[2:]
 
 
-def test_the_guard_shows_the_frozen_picks_plus_its_skip():
-    got = sb.picks_today(sb.frozen_no_chase, [], [])
+def test_the_chase_halves_show_the_frozen_picks_plus_their_skip():
+    got = sb.picks_today(sb.frozen_by_chase(False), [], [])
     assert got["skips"] == ["chasing fills"] and got["00-06 ET"] == ["trend-yes"]
+    assert sb.picks_today(sb.frozen_by_chase(True), [], [])["skips"] == ["all but chasing fills"]
 
 
 def test_the_route_serves_the_board_and_reads_empty_without_it(tmp_path, monkeypatch):

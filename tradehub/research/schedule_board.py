@@ -80,16 +80,35 @@ def frozen(_past, _days) -> dict[int, set]:
     return {lo // 6: {f"{rule}-{side}"} for lo, _hi, rule, side in SCHEDULE}
 
 
-def chasing(t: dict) -> bool:
-    """The perp already moved our way in the second before the decision: we would be buying
-    after the move. Replay Nov 30-Dec 11 (oil-ml/fq_thresh.py): within the schedule these made
-    +3.6c a trade against +14.2c for the rest; same direction in both halves and both rules."""
-    return t.get("chase") is not None and t["chase"] > 0
+def chase_cuts(past: list[dict]) -> dict[str, float]:
+    """Live shadows decide on perp ticks, so 77% of forward chases are positive (replay: 33%,
+    median 0). One fixed `> 0` cut would skip every forward trade. Forward days split at the
+    median chase of EARLIER forward trades of the same rule and side (trend chases run larger)."""
+    v = defaultdict(list)
+    for t in past:
+        if t["day"] >= FORWARD_FROM and t.get("chase") is not None:
+            v[t["combo"]].append(t["chase"])
+    return {k: st.median(x) for k, x in v.items()}
 
 
-def frozen_no_chase(past, days):
-    blocks = frozen(past, days)
-    return lambda ts: [t for t in ts if t["combo"] in blocks.get(t["block"], ()) and not chasing(t)]
+def frozen_by_chase(chasing: bool):
+    """The frozen schedule's trades split by how far the perp already moved our way in the second
+    before the decision. Replay Nov 30-Dec 11 (oil-ml/fq_thresh.py): chase > 0 made +3.6c a trade
+    against +14.2c for the rest. Forward, the two halves test that again on live timing."""
+    def pick(past, days):
+        blocks, cuts = frozen(past, days), chase_cuts(past)
+
+        def keep(ts):
+            out = []
+            for t in ts:
+                c = 0.0 if t["day"] < FORWARD_FROM else cuts.get(t["combo"])
+                if t["combo"] in blocks.get(t["block"], ()) and t.get("chase") is not None \
+                        and c is not None and (t["chase"] > c) == chasing:
+                    out.append(t)
+            return out
+        return keep
+    pick.skips = ["all but chasing fills"] if chasing else ["chasing fills"]
+    return pick
 
 
 def everywhere(*combos):
@@ -143,7 +162,8 @@ def boosting(past, _days):
 
 POLICIES = {
     "frozen schedule (live)": frozen,
-    "frozen schedule, skip chasing fills": frozen_no_chase,
+    "frozen schedule, skip chasing fills": frozen_by_chase(False),
+    "frozen schedule, chasing fills only": frozen_by_chase(True),
     "adaptive, all past days": adaptive(None, 10),
     "adaptive, last 7 days": adaptive(7, 10),
     "adaptive, last 5 days": adaptive(5, 8),
@@ -185,8 +205,8 @@ def stats(ts: list[dict]) -> dict:
 
 
 def picks_today(pick, past, days) -> dict | str:
-    if pick is frozen_no_chase:
-        return {**picks_today(frozen, past, days), "skips": ["chasing fills"]}
+    if hasattr(pick, "skips"):
+        return {**picks_today(frozen, past, days), "skips": pick.skips}
     chosen = pick(past, days)
     if callable(chosen):
         return f"model, trained on {sum('x' in t for t in past)} trades"
