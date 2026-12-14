@@ -62,3 +62,19 @@ def test_chasing_guard_drops_only_chasing_trades_inside_the_schedule():
     assert kept and all(not sb.chasing(t) for t in kept)
     assert len(kept) == sum(1 for t in in_sched if not sb.chasing(t))
     assert sb.chasing({"chase": 0.5}) and not sb.chasing({"chase": 0.0}) and not sb.chasing({"chase": None})
+
+
+def test_the_guard_shows_the_frozen_picks_plus_its_skip():
+    got = sb.picks_today(sb.frozen_no_chase, [], [])
+    assert got["skips"] == ["chasing fills"] and got["00-06 ET"] == ["trend-yes"]
+
+
+def test_the_route_serves_the_board_and_reads_empty_without_it(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from tradehub.api import main
+
+    monkeypatch.setattr(sb, "OUT", tmp_path / "schedule_board.json")
+    assert TestClient(main.app).get("/api/oil/schedule-board").json() == {}
+    sb.OUT.write_text(json.dumps({"policies": {"x": {}}}))
+    assert TestClient(main.app).get("/api/oil/schedule-board").json() == {"policies": {"x": {}}}

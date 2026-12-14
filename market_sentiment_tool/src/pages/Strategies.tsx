@@ -218,6 +218,63 @@ function FifteenWhereBlock() {
   );
 }
 
+type BoardStats = { n: number; cents?: number; ci95_cents?: number | null; usd?: number; win_rate?: number };
+type SchedulePolicy = { backdated: BoardStats; forward: BoardStats; by_day: Record<string, number>;
+                        picks_today: Record<string, string[]> | string };
+type ScheduleBoardPayload = { generated_at?: string; forward_from?: string; policies?: Record<string, SchedulePolicy> };
+
+const statLine = (b: BoardStats) => (b.n === 0 || b.cents == null ? "no trades yet"
+  : `${b.n} · ${signed(b.cents)}¢${b.ci95_cents != null ? ` ±${b.ci95_cents.toFixed(1)}` : ""} · ${(b.usd ?? 0) >= 0 ? "+" : "−"}$${Math.abs(b.usd ?? 0).toFixed(2)}`);
+
+/** The nightly oil schedule scoreboard (tradehub.research.schedule_board, Kevin 2026-12-13): the live
+ *  time-of-day schedule and every paper version of it, one contract a trade. Forward leads once it has trades. */
+function ScheduleBoardCard() {
+  const board = useJson<ScheduleBoardPayload>("/api/oil/schedule-board");
+  const rows = Object.entries(board?.policies ?? {});
+  if (!rows.length) return null;
+  const head = (p: SchedulePolicy) => (p.forward.n > 0 ? p.forward : p.backdated);
+  const live = rows[0][1];
+  const lead = head(live);
+  return (
+    <DashCard title="Oil schedule — live vs paper versions" meta={`${rows.length}`}
+              value={lead.cents == null ? "—" : `${signed(lead.cents)}¢`} valueClass={toneOf(lead.cents) ?? "text-white"}
+              sub={`Live schedule, ${live.forward.n > 0 ? `${live.forward.n} trades since ${board?.forward_from}` : "replay (no forward trades yet)"}`}
+              detail={
+                <div>
+                  <p className="mb-2 text-xs text-slate-400">
+                    One contract a trade, after fees. Replay is Nov 30 – Dec 11 on recorded ticks; forward counts from{" "}
+                    {board?.forward_from}. Only the first row trades real money; the rest are paper. Click a row for its days.
+                  </p>
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 text-xs text-slate-500">
+                    <span>Version</span><span className="text-right">Forward</span><span className="text-right">Replay</span>
+                  </div>
+                  <ul className="divide-y divide-slate-800/70">
+                    {rows.map(([name, p]) => {
+                      const days = Object.entries(p.by_day).map(([d, usd]) => ({ d, usd }));
+                      const picks = typeof p.picks_today === "string" ? p.picks_today
+                        : Object.entries(p.picks_today).map(([k, v]) => `${k}: ${v.join(", ") || "sit out"}`).join(" · ");
+                      return (
+                        <li key={name}>
+                          <details className="group/row">
+                            <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 py-1.5 text-xs tabular-nums [&::-webkit-details-marker]:hidden">
+                              <span className="truncate text-slate-200">{name}</span>
+                              <span className={`text-right ${toneOf(p.forward.cents) ?? "text-slate-500"}`}>{statLine(p.forward)}</span>
+                              <span className={`text-right ${toneOf(p.backdated.cents) ?? "text-slate-500"}`}>{statLine(p.backdated)}</span>
+                            </summary>
+                            <div className="pb-2">
+                              <MiniBars data={days} valueKey="usd" height={36} />
+                              <p className="mt-1 text-xs text-slate-500">$ per day · today: {picks}</p>
+                            </div>
+                          </details>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              } />
+  );
+}
+
 /** One market's gated-vs-raw bars for a fifteen tile: gated leads (it is the live rule), raw is the control. */
 function SeriesBars({ labels, fifteen, lines }: {
   labels: string[]; fifteen: FifteenPayload | null;
@@ -1053,6 +1110,7 @@ export default function Strategies({ embedded = false }: { embedded?: boolean } 
       <div className="mt-2 grid min-w-0 grid-cols-2 gap-2 sm:mt-3 sm:grid-cols-3 sm:gap-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
         <DashCard title="How the 15-minute rule trades" sub="Rule, trade record, timing, every market"
                   detail={fifteenDetail} />
+        <ScheduleBoardCard />
         <DashCard title="What we learned" meta={`${LEARNED.length}`} sub={`${LEARNED[0].date} · ${LEARNED[0].text}`}
                   detail={
                     <ul className="space-y-2">
