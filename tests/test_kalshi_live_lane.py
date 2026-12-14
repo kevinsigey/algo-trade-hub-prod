@@ -71,6 +71,19 @@ class FakeLivePortfolio:
     def get_orders(self, status=None, ticker=None):
         return []
 
+    # Resting orders (2026-12-14): what the exchange's order record says now.
+    order_status = "resting"
+    order_fill = "0.00"
+    canceled: list = []
+
+    def get_order(self, order_id):
+        return {"order_id": order_id, "status": self.order_status,
+                "fill_count": self.order_fill}
+
+    def cancel_order(self, order_id):
+        self.canceled = [*self.canceled, order_id]
+        return {}
+
     def get_historical_orders(self, ticker):
         return []
 
@@ -1549,8 +1562,37 @@ def test_fast_decision_sends_at_its_own_price_not_the_rest_quote(db):
     seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True)])
     summary = lane.run_once(db, portfolio, NOW)
     assert summary["placed"] == 1
-    assert portfolio.placed[0]["limit_price_cents"] == 41   # decision ask + 1c
-    assert len(portfolio.placed) == 1        # unfilled or not, no re-cross on a REST quote
+    assert portfolio.placed[0]["limit_price_cents"] == 39   # rests 1c under the decision price
+    assert portfolio.placed[0]["time_in_force"] == "good_till_canceled"
+    assert len(portfolio.placed) == 1        # unfilled or not, no re-cross
+
+
+def test_resting_order_is_cancelled_after_its_rest_then_resolved_from_the_exchange(db):
+    portfolio = FakeLivePortfolio()
+    portfolio.fill_count = "0.00"
+    seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True)])
+    lane.run_once(db, portfolio, NOW)
+    row = db.db[lane.ORDERS][0]
+    assert row["status"] == "placed" and row.get("skip_reason") is None
+    lane.run_once(db, portfolio, NOW + timedelta(seconds=10))
+    assert portfolio.canceled == []                         # still inside its rest
+    lane.run_once(db, portfolio, NOW + timedelta(seconds=60))
+    assert portfolio.canceled == [row["kalshi_order_id"]]   # the exchange kept it past expiry
+    portfolio.order_status = "canceled"
+    lane.run_once(db, portfolio, NOW + timedelta(seconds=70))
+    row = db.db[lane.ORDERS][0]
+    assert (row["status"], row["skip_reason"]) == ("unfilled", "rest_unfilled")
+
+
+def test_resting_order_that_fills_later_becomes_filled(db):
+    portfolio = FakeLivePortfolio()
+    portfolio.fill_count = "0.00"
+    seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True)])
+    lane.run_once(db, portfolio, NOW)
+    portfolio.order_status, portfolio.order_fill = "executed", "1.00"
+    lane.run_once(db, portfolio, NOW + timedelta(seconds=20))
+    row = db.db[lane.ORDERS][0]
+    assert row["status"] == "filled" and row["contracts_filled"] == 1
 
 
 def test_value_history_records_moves_and_an_hourly_heartbeat():

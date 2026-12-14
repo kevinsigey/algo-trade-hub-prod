@@ -113,6 +113,10 @@ CEILING_SLIPPAGE = 0.03
 # execution; legacy rows carry 0.
 AGGRESSION = 0.01
 RECROSS_SUFFIX = "-r1"
+# Resting orders (Kevin, 2026-12-14; replay in oil-limit-study/replay.py): a fast decision
+# bids 1c under its signal price and rests 30 s instead of crossing IOC at ask + 1c.
+REST_S = 30
+REST_IMPROVE = 0.01
 
 SENT_STATUSES = ("placed", "filled", "unfilled", "settled")
 
@@ -908,6 +912,46 @@ def _resolve_adopted(order: dict, row: dict) -> dict:
     return patch
 
 
+def _resolve_resting(supa, portfolio, rows: list[dict], now: datetime,
+                     summary: dict) -> None:
+    """Resting orders ('placed'): the exchange's order record settles each once it is
+    terminal; one still resting past its expiry (plus a grace) is cancelled, so a bid
+    never sits to the close if the exchange ignored the expiry."""
+    for r in rows:
+        if r["status"] != "placed" or not r.get("kalshi_order_id"):
+            continue
+        order = portfolio.get_order(r["kalshi_order_id"])
+        if not order:
+            continue
+        if order.get("status") == "resting":
+            if r.get("sent_at") and now >= _dt(r["sent_at"]) + timedelta(seconds=REST_S + 10):
+                try:
+                    portfolio.cancel_order(r["kalshi_order_id"])
+                except Exception as exc:  # noqa: BLE001 -- retried next pass
+                    summary["errors"].append(f"cancel {r['ticker']}: {exc}")
+            continue
+        if order.get("status") == "expired":  # an expiry reads as a cancel
+            order = {**order, "status": "canceled"}
+        patch = _resolve_adopted(order, r)
+        if not patch:
+            continue
+        if patch["status"] == "unfilled":
+            patch["skip_reason"] = "rest_unfilled"
+            summary["unfilled"] += 1
+        else:
+            summary["filled"] += 1
+            _alert(supa, target=r["target"], event="fill",
+                   title=f"Kalshi live fill: {r['ticker']}",
+                   body=(f"Resting bid filled: {patch['contracts_filled']} x {r['ticker']} "
+                         f"({r['side']}) at {patch['fill_price']} against a signal "
+                         f"{r['frozen_quote']}. Held to settlement. Real money account."),
+                   evidence={"ticker": r["ticker"], "side": r["side"],
+                             "filled": patch["contracts_filled"],
+                             "fill_price": patch["fill_price"]})
+        _update(supa, r, patch)
+        r.update(patch)
+
+
 def _reconcile(supa, portfolio, rows: list[dict], now: datetime,
                summary: dict) -> None:
     """Close out placed rows: adopt fill counts from the exchange's
@@ -952,6 +996,7 @@ def _reconcile(supa, portfolio, rows: list[dict], now: datetime,
                 r.update(patch)
             else:
                 absent.add(id(r))
+    _resolve_resting(supa, portfolio, open_rows, now, summary)
     fills = _fills_by_ticker(portfolio, open_rows, summary)
     settled_map = store.fetch_settlements(
         supa, [r["target"] for r in open_rows])
@@ -1469,15 +1514,19 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
         notional_today += contracts * reserve
         window["contracts"] += contracts
         window["cost"] += contracts * reserve
-        limit1 = limit_price(price, side_prob(d["model_prob"], d["side"]))
+        rest = bool(d.get("fast"))
+        p_side = side_prob(d["model_prob"], d["side"])
+        limit1 = (max(0.01, round(min(price - REST_IMPROVE, max_price(p_side)), 2)) if rest
+                  else limit_price(price, p_side))
+        expiry = min(_utcnow() + timedelta(seconds=REST_S), _dt(d["close_time"]) - CANCEL_BUFFER)
         sent_at = now + timedelta(seconds=time.monotonic() - t0)  # the send, not the pass start
         try:
             order = portfolio.create_order(
                 ticker=d["ticker"], side=d["side"], count=contracts,
                 limit_price_cents=int(round(limit1 * 100)),
                 client_order_id=base_row["client_order_id"],
-                expiration_ts=int(_dt(d["close_time"]).timestamp()),
-                time_in_force="immediate_or_cancel")
+                expiration_ts=int((expiry if rest else _dt(d["close_time"])).timestamp()),
+                time_in_force="good_till_canceled" if rest else "immediate_or_cancel")
         except Exception as exc:  # noqa: BLE001 -- reconcile owns the claim
             summary["errors"].append(f"place {d['target']}: {exc}")
             if row.get("id") is not None:
@@ -1500,7 +1549,8 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
         patch = {"kalshi_order_id": order.get("order_id"),
                  "sent_at": _iso(sent_at), "latency_s": round(latency, 1),
                  "contracts_filled": filled, "attempts": 1,
-                 "status": "filled" if filled > 0 else "unfilled"}
+                 "status": ("placed" if rest and filled < contracts
+                            else "filled" if filled > 0 else "unfilled")}
         if filled > 0:
             patch["filled_attempt"] = 1
             fill_price, fee, flag = _executed(order, d["side"], filled, limit1)
@@ -1509,7 +1559,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
             patch["slippage"] = round(fill_price - float(d["cost"]), 4)
             if flag:
                 patch["last_error"] = flag
-        else:
+        elif not rest:  # a resting order stays placed; _reconcile resolves it
             # One bounded re-cross (2026-11-25 amendment): the same
             # decision's contracts are already reserved above -- the
             # first IOC filled nothing, so the re-send is the same
@@ -1604,7 +1654,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                              "fill_price": patch["fill_price"],
                              "frozen_quote": d["cost"],
                              "fee_usd": patch["fee_usd"]})
-        else:
+        elif not rest:
             summary["unfilled"] += 1
     return summary
 
