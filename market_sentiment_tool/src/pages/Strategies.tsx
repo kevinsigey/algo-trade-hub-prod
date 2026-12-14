@@ -115,30 +115,6 @@ function ShareBar({ share, tone = "bg-sky-400/80" }: { share: number | null; ton
   );
 }
 
-/** Book vs SPY since inception, from the portfolio payload's own curve. No axis words — the legend is two chips. */
-function CurveSpark({ curve, height = "h-16" }: { curve: { portfolio_pct: number; spy_pct: number }[]; height?: string }) {
-  if (curve.length < 2) return null;
-  const vals = curve.flatMap((p) => [p.portfolio_pct, p.spy_pct]);
-  const min = Math.min(...vals, 0), max = Math.max(...vals, 0);
-  const span = max - min || 1;
-  const line = (key: "portfolio_pct" | "spy_pct") =>
-    curve.map((p, i) => `${((i / (curve.length - 1)) * 100).toFixed(1)},${(30 - ((p[key] - min) / span) * 28 - 1).toFixed(1)}`).join(" ");
-  const zeroY = 30 - ((0 - min) / span) * 28 - 1;
-  return (
-    <div>
-      <svg viewBox="0 0 100 32" preserveAspectRatio="none" className={`${height} w-full`} role="img" aria-label="Portfolio curve against SPY">
-        <line x1="0" x2="100" y1={zeroY} y2={zeroY} stroke="#334155" strokeWidth="0.5" />
-        <polyline points={line("spy_pct")} fill="none" stroke="#64748b" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
-        <polyline points={line("portfolio_pct")} fill="none" stroke="#34d399" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-      </svg>
-      <div className="mt-1 flex gap-3 text-[11px] text-slate-400">
-        <span className="inline-flex items-center gap-1"><span className="h-1.5 w-3 rounded bg-emerald-400" /> Book</span>
-        <span className="inline-flex items-center gap-1"><span className="h-1.5 w-3 rounded bg-slate-500" /> SPY</span>
-      </div>
-    </div>
-  );
-}
-
 type WhereCell = { n: number; cents: number; low95: number | null } | null;
 type WherePayload = {
   label?: string; generated_at?: string; sample_note?: string;
@@ -275,6 +251,31 @@ function ScheduleBoardCard() {
   );
 }
 
+const RESEARCH: { what: string; when: string }[] = [
+  { what: "Crypto: buy heavy favorites (YES at 90¢+, NO when YES is 10¢ or less), six months of history", when: "Dec 14" },
+  { what: "Crypto: final-minute lag between Kalshi's price and the settlement index", when: "first read Dec 20, test to Jan 3" },
+  { what: "Crypto: Hyperliquid perp moves ahead of Kalshi's BTC/ETH book", when: "first read Dec 20, test to Jan 3" },
+  { what: "Oil: skip fills right after the perp moved our way (paper, live only if it holds)", when: "scored nightly" },
+  { what: "Oil: rerun the lag, fill and time-of-day studies on more data", when: "Jan 10" },
+];
+
+/** What the hub is testing next and when each reads (Kevin, 2026-12-13). Rules fixed before results. */
+function ResearchCard() {
+  return (
+    <DashCard title="Research in progress" meta={`${RESEARCH.length}`} sub={`${RESEARCH[0].when} · ${RESEARCH[0].what}`}
+              detail={
+                <ul className="space-y-2">
+                  {RESEARCH.map((r) => (
+                    <li key={r.what} className="flex gap-3 text-sm">
+                      <span className="w-36 shrink-0 tabular-nums text-slate-500">{r.when}</span>
+                      <span className="text-slate-300">{r.what}</span>
+                    </li>
+                  ))}
+                </ul>
+              } />
+  );
+}
+
 /** One market's gated-vs-raw bars for a fifteen tile: gated leads (it is the live rule), raw is the control. */
 function SeriesBars({ labels, fifteen, lines }: {
   labels: string[]; fifteen: FifteenPayload | null;
@@ -328,27 +329,6 @@ interface TileSpec {
   /** The plain read where the strategy has a gate: true proven, false not yet; omitted when it has none. */
   proven?: boolean;
   visual: ReactNode; stats: ReactNode; children: ReactNode;
-  /** A live model's dashboard card: headline, quick stats, its always-open graph. Its detail is visual + stats + children. */
-  card?: { value: ReactNode; valueClass?: string; sub: ReactNode; graph: ReactNode; hint?: string };
-}
-
-/** The tile's one chip: the proven read where it has a gate, else its stage. */
-function TileChip({ spec }: { spec: TileSpec }) {
-  if (spec.proven != null) {
-    return <span className={`hidden rounded-full border px-1.5 py-0.5 text-[10px] font-medium sm:inline ${spec.proven ? "border-emerald-500/50 text-emerald-300" : "border-slate-600 text-slate-400"}`}>{spec.proven ? "Proven" : "Not proven yet"}</span>;
-  }
-  return <span className={`hidden rounded-full border px-1.5 py-0.5 text-[10px] font-medium sm:inline ${STAGE_TONE[spec.stage]}`}>{spec.chipLabel ?? spec.stage}</span>;
-}
-
-/** A live model as a dashboard card; the click opens every word the old tile held. */
-function LiveCard({ spec }: { spec: TileSpec & { card: NonNullable<TileSpec["card"]> } }) {
-  return (
-    <DashCard title={spec.name} meta={<TileChip spec={spec} />} value={spec.card.value} valueClass={spec.card.valueClass}
-              sub={<span className="hidden sm:inline">{spec.card.sub}</span>} hint={spec.card.hint}
-              detail={<div id={spec.id} className="space-y-4"><p className="text-xs tabular-nums text-slate-400 sm:hidden">{spec.card.sub}</p>{spec.visual}{spec.stats}{spec.children}</div>}>
-      {spec.card.graph}
-    </DashCard>
-  );
 }
 
 /** One strategy tile: visual + headline numbers at rest; every word of explanation lives in the expansion. */
@@ -438,6 +418,10 @@ function RecordLine({ text, tone }: { text: string | null; tone?: string }) {
 
 /** What we learned, newest first. Append a row here when a finding lands. */
 const LEARNED: { date: string; text: string }[] = [
+  { date: "2026-12-13", text: "Crypto 15-minute markets: six months of models on Coinbase minute prices failed the locked holdout (−1.1¢ a trade). Kalshi's crypto prices are well calibrated; the tests left are the final-minute index lag and buying heavy favorites." },
+  { date: "2026-12-13", text: "Oil fills right after the perp moved our way pay less: +3.6¢ against +14.2¢ a trade. They still win, so skipping them cuts total profit about 9%; the guard stays on paper until it proves itself." },
+  { date: "2026-12-12", text: "Kalshi oil prices take in about 70% of a perp move within half a second, then stop; the edge is speed, and Kalshi's mid beats our model's price at every minute. 5–6 PM ET loses (−16.5¢)." },
+  { date: "2026-12-07", text: "Oil news predicts how much the price moves, not which way." },
   { date: "2026-12-03", text: "Every 15-minute rule is now judged the same way: its likely range must clear +2¢ at the end of a day, counting from Dec 3. Read on past days, the oil rule 'Model favors the side' would have passed on Nov 30 and slipped back the next day, so a pass is a proposal to check, not proof." },
   { date: "2026-12-03", text: "Kalshi oil prices move before Hyperliquid's quote reaches us, so there is no lag to trade. A stop-loss would sell close to its price, but it isn't shown to make money: −2.4¢ a contract against holding across all windows, +2.6¢ (−3 to +8) on the oil rule's own picks." },
   { date: "2026-12-02", text: "Newer tests are judged by their band, not a fixed trade count. A true 10¢ edge takes about 330 trades to confirm alone, and about 610 among 47 models." },
@@ -447,6 +431,9 @@ const LEARNED: { date: string; text: string }[] = [
   { date: "2026-11-20", text: "The v2-oil shadow was killed." },
   { date: "2026-11-20", text: "Sports were removed from the hub." },
 ];
+
+/** The live schedule (tradehub/kalshi_live_lane.py SCHEDULE, #709). */
+const SCHEDULE_TEXT = "Schedule (ET): midnight–6 AM trend-agree YES · 6 AM–noon trend-agree NO · noon–6 PM side50 NO · 6 PM–midnight side50 YES. Nothing trades around the 5–6 PM halt.";
 
 const REAL_MONEY = <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">REAL MONEY</span>;
 
@@ -475,7 +462,7 @@ function PilotCard() {
     .sort((a, b) => String(a.window_close ?? a.created_at).localeCompare(String(b.window_close ?? b.created_at)))
     .map((o) => ({ pnl: (run += o.pnl ?? 0) }));
   const wins = (full?.orders ?? []).filter((o) => o.pnl != null && o.pnl > 0).length;
-  const blurb = "A $10 live pilot runs the 15-minute oil rule on WTI & Brent with real money. Figures are admin-only.";
+  const blurb = "A $10 live pilot trades WTI & Brent 15-minute markets with real money, one rule and side per block of the day. Figures are admin-only.";
   const link = (
     <Link to="/portfolio?book=kalshi" className="relative z-10 inline-flex items-center gap-1 text-xs text-emerald-300 hover:text-emerald-200">
       Kalshi live book <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -486,9 +473,10 @@ function PilotCard() {
               value={full ? (full.balance == null ? "—" : usdPlain(full.balance)) : "Admin only"}
               valueClass={full ? "text-white" : "text-slate-400"}
               sub={full ? <><span className={toneOf(full.pnl_since_start)}>{money(full.pnl_since_start)}</span> since start · <span className={full.halted ? "text-rose-300" : undefined}>{status}</span></> : <span className="hidden sm:inline">{blurb}</span>}
-              hint="The 15-minute oil rule on WTI & Brent, live on a real Kalshi account. Open for every trade and its P&L."
+              hint="The time-of-day oil schedule on WTI & Brent, live on a real Kalshi account. Open for the schedule, every trade and its P&L."
               detail={
                 <div className="space-y-3">
+                  <p className="text-xs text-slate-400">{SCHEDULE_TEXT}</p>
                   {full ? (
                     <>
                       <p className={`text-sm font-medium ${full.halted ? "text-rose-300" : "text-slate-400"}`}>{status}</p>
@@ -516,22 +504,6 @@ function PilotCard() {
   );
 }
 
-const x100 = (v: number | null | undefined) => (v == null ? null : v * 100);
-
-/** Small labelled bar groups for a card (one group per market; dimmed bars are the control). */
-function LabeledBars({ groups, height = 36 }: { groups: { label: string; bars: { v: number | null; dim?: boolean }[] }[]; height?: number }) {
-  if (groups.length === 0) return <div style={{ height }} className="flex items-center text-xs text-slate-500">—</div>;
-  const data = groups.flatMap((g) => g.bars.map((b) => ({ v: b.v ?? 0, dim: !!b.dim })));
-  return (
-    <div>
-      <MiniBars data={data} valueKey="v" height={height} dim={(d) => d.dim} />
-      <div className="mt-0.5 grid text-center text-[10px] text-slate-500" style={{ gridTemplateColumns: `repeat(${groups.length}, minmax(0, 1fr))` }}>
-        {groups.map((g) => <span key={g.label} className="truncate">{g.label}</span>)}
-      </div>
-    </div>
-  );
-}
-
 /**
  * Strategies (Kevin, 2026-11-05; split per market 2026-11-09; visual tiles 2026-11-09): every rule
  * that trades or paper-trades as a tile — its record drawn (bars, curves) with a few headline
@@ -542,14 +514,12 @@ function LabeledBars({ groups, height = 36 }: { groups: { label: string; bars: {
  * bottom as a closed book: the final record on the tile, the post-mortem in its one expansion.
  * The market pages keep the live reads; the Track record keeps whether the reads are right;
  * this page keeps whether trading on them pays.
- * One scoreboard (Kevin, 2026-12-03): three live cards, then every 15-minute rule in one table on one
+ * Live row (Kevin, 2026-12-13): the real-money pilot and its schedule's paper versions. One scoreboard
+ * (Kevin, 2026-12-03): then every 15-minute rule in one table on one
  * scale, judged by the same band (pages/strategies/Scoreboard), then everything else behind a click.
  */
 /** `embedded`: drawn inside Strategy Lab's Prediction markets tab, which owns the page title. */
 export default function Strategies({ embedded = false }: { embedded?: boolean } = {}) {
-  const portfolio = useJson<{ scoreboard?: { return_pct: number | null; ahead_pts: number | null };
-                              curve?: { t: string; portfolio_pct: number; spy_pct: number }[] }>("/api/portfolio");
-  const ideas = useJson<{ live_books?: string[] }[]>("/api/ideas");
   const [fifteenDone, setFifteenDone] = useState(false);
   const fifteen = useJson<FifteenPayload>("/api/oil/fifteen-rule", () => setFifteenDone(true));
   const strike = useJson<{ settled?: number; hits?: number; hit_rate?: number | null; net_per_contract?: number | null;
@@ -564,9 +534,6 @@ export default function Strategies({ embedded = false }: { embedded?: boolean } 
   const sniper = useJson<{ overall?: { count: number; hit_rate: number } }>("/api/crypto/sniper-verdict");
   const served = useJson<{ trials?: ServedTrial[] }>("/api/strategies/trials");
 
-  // Trading on at least one book; `live` on this payload is the shadow record's state, not trading.
-  const live = Array.isArray(ideas) ? ideas.filter((i) => (i.live_books ?? []).length > 0).length : null;
-  const ahead = portfolio?.scoreboard?.ahead_pts;
 
   // One market's line for the 15-minute rule: the gated record leads (it is the live rule);
   // a market with no gated trades yet falls back to its raw record and says so.
@@ -857,55 +824,7 @@ export default function Strategies({ embedded = false }: { embedded?: boolean } 
 
   const tiles: TileSpec[] = [
     {
-      id: "stock-ideas", name: "Stock ideas", stage: "Live paper account",
-      card: {
-        value: ahead == null ? "—" : `${signed(ahead)} pts`, valueClass: toneOf(ahead) ?? "text-slate-200",
-        sub: `vs SPY since start · ${live == null ? "—" : `${live} idea${live === 1 ? "" : "s"} trading`}`,
-        graph: (
-          <div>
-            {portfolio?.curve && portfolio.curve.length > 1 ? <CurveSpark curve={portfolio.curve} height="h-8 sm:h-10" />
-              : <div className="flex h-8 items-center text-xs text-slate-500 sm:h-10">—</div>}
-            <Link to="/portfolio" className="relative z-10 mt-1 hidden items-center sm:inline-flex gap-1 text-xs text-emerald-300 hover:text-emerald-200">
-              Portfolio <ArrowRight className="h-3 w-3" aria-hidden="true" />
-            </Link>
-          </div>
-        ),
-      },
-      visual: portfolio?.curve ? <CurveSpark curve={portfolio.curve} /> : null,
-      stats: (
-        <div>
-          <p className="text-sm tabular-nums text-slate-300">
-            <span className={`text-xl font-semibold ${toneOf(ahead) ?? "text-slate-200"}`}>{ahead == null ? "—" : signed(ahead)}</span>
-            {" pts vs SPY since start"}
-          </p>
-          <RecordLine text={live == null ? null : `${live} idea${live === 1 ? "" : "s"} trading`} />
-        </div>
-      ),
-      children: (
-        <section aria-label="Stock ideas">
-          <p className="text-sm text-slate-400">
-            Workshop ideas that cleared their gates hold their stock baskets on the paper account at their set sizes; a morning job rebalances them.
-          </p>
-          <p className="mt-2 text-sm text-slate-400">
-            The live ideas trade the paper stock accounts; their holdings, sizes and P&amp;L are on the Portfolio, and
-            every idea's backtest and shadow record is on Ideas.
-          </p>
-          <div className="mt-2 flex gap-4 text-sm">
-            <Link to="/portfolio" className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200">Portfolio <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>
-            <Link to="/ideas" className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200">Ideas <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>
-          </div>
-        </section>
-      ),
-    },
-    {
       id: "hourly-picks", name: "WTI hourly strike", stage: "Paper record",
-      card: {
-        value: strike?.settled ? `${Math.round(((strike.hits ?? 0) / strike.settled) * 100)}%` : "—",
-        valueClass: toneOf(strike?.net_per_contract) ?? "text-slate-200",
-        sub: strike?.settled == null ? "—" : `${strike.hits} of ${strike.settled} hit${strike.net_per_contract == null ? "" : ` · ${cent1(strike.net_per_contract)} a contract`}`,
-        graph: <LabeledBars groups={Object.entries(strike?.by_segment ?? {}).map(([k, v]) => ({ label: k.replace("v2_", ""), bars: [{ v: x100(v.net_per_contract) }] }))} />,
-        hint: "Hit rate of the graded picks; bars are net cents a contract by picker segment",
-      },
       visual: (
         <div className="flex items-center gap-2">
           <span className="w-14 shrink-0 text-[11px] text-slate-400">Hit rate</span>
@@ -1093,15 +1012,14 @@ export default function Strategies({ embedded = false }: { embedded?: boolean } 
     },
   ];
 
-  const RETIRED = new Set(["sniper", "gap-tracker"]);
+  const RETIRED = new Set(["hourly-picks", "sniper", "gap-tracker"]);
   return (
     <div className={embedded ? "" : "mx-auto max-w-7xl px-4 py-3 sm:py-5 md:px-6"}>
       {!embedded && <h1 className="text-xl font-bold sm:text-2xl tracking-tight text-white">Strategies</h1>}
       <section aria-label="Live" className="mt-3">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
+        <div className="grid gap-2 sm:grid-cols-2 sm:gap-3">
           <PilotCard />
-          {tiles.filter((t): t is TileSpec & { card: NonNullable<TileSpec["card"]> } => !!t.card)
-            .map((spec) => <LiveCard key={spec.id} spec={spec} />)}
+          <ScheduleBoardCard />
         </div>
       </section>
 
@@ -1110,7 +1028,7 @@ export default function Strategies({ embedded = false }: { embedded?: boolean } 
       <div className="mt-2 grid min-w-0 grid-cols-2 gap-2 sm:mt-3 sm:grid-cols-3 sm:gap-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
         <DashCard title="How the 15-minute rule trades" sub="Rule, trade record, timing, every market"
                   detail={fifteenDetail} />
-        <ScheduleBoardCard />
+        <ResearchCard />
         <DashCard title="What we learned" meta={`${LEARNED.length}`} sub={`${LEARNED[0].date} · ${LEARNED[0].text}`}
                   detail={
                     <ul className="space-y-2">
