@@ -160,10 +160,40 @@ def boosting(past, _days):
     return keep
 
 
+def edge(t: dict) -> float | None:
+    """Model win chance minus the ask minus the fee, at the 1 s send."""
+    return t["x"][0] - t["ask"] - rule.fee(t["ask"]) if "x" in t else None
+
+
+def bigger_edge_second(ts: list[dict]) -> list[dict]:
+    """The live cap's paper alternative: a second bet in a window (the other oil ticker) only
+    when its edge beats the first bet's."""
+    first, out = {}, []
+    for t in sorted(ts, key=lambda t: t["ns"]):
+        f = first.get(t["close"])
+        if f is None:
+            first[t["close"]] = t
+            out.append(t)
+        elif f is not True and edge(t) is not None and edge(f) is not None and edge(t) > edge(f):
+            first[t["close"]] = True
+            out.append(t)
+    return out
+
+
+def frozen_window(window):
+    """The frozen schedule with a different per-window rule than live's one bet."""
+    def pick(past, days):
+        return frozen(past, days)
+    pick.window = window
+    return pick
+
+
 POLICIES = {
     "frozen schedule (live)": frozen,
     "frozen schedule, skip chasing fills": frozen_by_chase(False),
     "frozen schedule, chasing fills only": frozen_by_chase(True),
+    "frozen schedule, 2nd bet if bigger edge": frozen_window(bigger_edge_second),
+    "frozen schedule, no window cap": frozen_window(lambda ts: ts),
     "adaptive, all past days": adaptive(None, 10),
     "adaptive, last 7 days": adaptive(7, 10),
     "adaptive, last 5 days": adaptive(5, 8),
@@ -191,7 +221,7 @@ def walk(trades: list[dict], pick) -> list[dict]:
         chosen = pick([t for t in trades if t["day"] < d], days[:i])
         today = [t for t in trades if t["day"] == d]
         kept = chosen(today) if callable(chosen) else [t for t in today if t["combo"] in chosen.get(t["block"], ())]
-        out += one_per_window(kept)
+        out += getattr(pick, "window", one_per_window)(kept)
     return out
 
 
