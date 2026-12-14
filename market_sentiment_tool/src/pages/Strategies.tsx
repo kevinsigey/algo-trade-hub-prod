@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, ChevronDown } from "lucide-react";
 
+import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { DashCard, MiniBars, Spark } from "@/pages/portfolio/shared";
 import { FifteenBoard, Scoreboard, signed, toneOf, usdPlain, type Board, type ServedTrial } from "@/pages/strategies/Scoreboard";
 
@@ -199,11 +200,13 @@ type SchedulePolicy = { backdated: BoardStats; forward: BoardStats; by_day: Reco
                         picks_today: Record<string, string[]> | string };
 type ScheduleBoardPayload = { generated_at?: string; forward_from?: string; policies?: Record<string, SchedulePolicy> };
 
-const LINE_COLORS = ["#34d399", "#38bdf8", "#a78bfa", "#fbbf24", "#94a3b8", "#f472b6", "#64748b", "#e2e8f0"];
+// Eight versions need eight colours you can tell apart on slate: the live schedule keeps emerald.
+const LINE_COLORS = ["#34d399", "#38bdf8", "#f472b6", "#fbbf24", "#a78bfa", "#fb923c", "#2dd4bf", "#e2e8f0"];
 const ctsOf = (b: BoardStats) => (b.n === 0 || b.cents == null ? null : b.cents);
 const usdOf = (b: BoardStats) => `${(b.usd ?? 0) >= 0 ? "+" : "−"}$${Math.abs(b.usd ?? 0).toFixed(2)}`;
 const fmtC = (v: number | null) => (v == null ? "—" : `${signed(v)}¢`);
 const SCHED_COLS = "grid grid-cols-[minmax(0,1fr)_4.5rem_4.5rem_4rem] items-center gap-x-2";
+const TIP = { background: "#0f172a", border: "1px solid #334155", fontSize: 12 };
 
 function StatBox({ label, value, tone, sub }: { label: string; value: string; tone?: string; sub: string }) {
   return (
@@ -215,78 +218,124 @@ function StatBox({ label, value, tone, sub }: { label: string; value: string; to
   );
 }
 
+/** The schedule's full view (Kevin, 2026-12-14): a tall chart with one clearly coloured line per version;
+ *  hovering a row or a line brings that version forward and dims the rest, and a click pins it and
+ *  shows that version's own figures under the chart. */
+function ScheduleDetail({ rows, since, forwardFrom }: { rows: [string, SchedulePolicy][]; since: string; forwardFrom?: string }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const [pinned, setPinned] = useState<number | null>(null);
+  const focus = hover ?? pinned;
+  const live = rows[0][1];
+  const liveRe = ctsOf(live.backdated);
+  const days = [...new Set(rows.flatMap(([, p]) => Object.keys(p.by_day)))].sort();
+  const sums = rows.map(() => 0);
+  const cum = days.map((d) => Object.fromEntries([["d", d], ...rows.map(([, p], i) => [`p${i}`, +(sums[i] += p.by_day[d] ?? 0).toFixed(2)])]));
+  const best = rows.slice(1).filter(([, p]) => ctsOf(p.backdated) != null)
+    .sort(([, a], [, b]) => (ctsOf(b.backdated) ?? 0) - (ctsOf(a.backdated) ?? 0))[0];
+  const bestGap = best && liveRe != null ? ctsOf(best[1].backdated)! - liveRe : null;
+  const shown = pinned != null ? rows[pinned] : null;
+  const toggle = (i: number) => setPinned((p) => (p === i ? null : i));
+  const picksOf = (p: SchedulePolicy) => (typeof p.picks_today === "string" ? p.picks_today
+    : Object.entries(p.picks_today).map(([k, v]) => `${k}: ${v.join(", ") || "sit out"}`).join(" · "));
+  return (
+    <div>
+      <div className="grid grid-cols-3 gap-2">
+        <StatBox label={`Live since ${since}`} value={fmtC(ctsOf(live.forward))} tone={toneOf(ctsOf(live.forward))}
+                 sub={live.forward.n ? `a trade · ${live.forward.n} trades · ${usdOf(live.forward)}` : "no trades yet"} />
+        <StatBox label="Replay, Nov 30 – Dec 11" value={fmtC(liveRe)} tone={toneOf(liveRe)}
+                 sub={`a trade · ${live.backdated.n} trades · ${usdOf(live.backdated)}`} />
+        <StatBox label="Best paper version" value={bestGap == null ? "—" : bestGap > 0 ? `${signed(bestGap)}¢` : "Live leads"}
+                 tone={bestGap != null && bestGap > 0 ? "text-amber-300" : "text-emerald-300"}
+                 sub={bestGap == null ? "no paper trades yet" : bestGap > 0 ? `${best![0]} beats live on the replay` : "no version beats it on the replay"} />
+      </div>
+      <div className="mt-3 h-64 sm:h-80" role="img" aria-label="Dollars summed by day, one line per version">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={cum} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} onMouseLeave={() => setHover(null)}>
+            <CartesianGrid stroke="#1e293b" vertical={false} />
+            <XAxis dataKey="d" tickFormatter={(d: string) => d.slice(5)} stroke="#64748b" fontSize={11} minTickGap={20} />
+            <YAxis tickFormatter={(v: number) => `$${v.toFixed(0)}`} stroke="#64748b" fontSize={11} width={40} />
+            <Tooltip contentStyle={TIP} labelFormatter={(d: string) => d}
+                     formatter={(v: number, key: string) => [`${v >= 0 ? "+" : "−"}$${Math.abs(v).toFixed(2)}`, rows[Number(key.slice(1))]?.[0] ?? key]} />
+            {forwardFrom && <ReferenceLine x={forwardFrom} stroke="#64748b" strokeDasharray="4 4"
+                                           label={{ value: "live from here", fill: "#94a3b8", fontSize: 11, position: "insideTopRight" }} />}
+            <ReferenceLine y={0} stroke="#475569" />
+            {rows.map((_, i) => (
+              <Line key={i} type="monotone" dataKey={`p${i}`} dot={false} isAnimationActive={false}
+                    stroke={LINE_COLORS[i % LINE_COLORS.length]}
+                    strokeWidth={focus === i ? 3.5 : i === 0 && focus == null ? 2.75 : 1.75}
+                    strokeOpacity={focus == null || focus === i ? 1 : 0.12}
+                    activeDot={focus == null || focus === i ? { r: 4 } : false}
+                    onMouseEnter={() => setHover(i)} onClick={() => toggle(i)} style={{ cursor: "pointer" }} />
+            ))}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <p className="text-[11px] text-slate-500">$ summed by day, one contract a trade. Hover a version to bring its line forward; click to pin it and see its figures.</p>
+      {shown && (
+        <section aria-label={`${shown[0]} figures`} className="mt-2 rounded-md border px-3 py-2"
+                 style={{ borderColor: LINE_COLORS[pinned! % LINE_COLORS.length] }}>
+          <p className="text-sm font-medium text-white">{shown[0]}</p>
+          <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <StatBox label={`Since ${since}`} value={fmtC(ctsOf(shown[1].forward))} tone={toneOf(ctsOf(shown[1].forward))}
+                     sub={shown[1].forward.n ? `${shown[1].forward.n} trades · ${usdOf(shown[1].forward)}` : "no trades yet"} />
+            <StatBox label="Replay" value={fmtC(ctsOf(shown[1].backdated))} tone={toneOf(ctsOf(shown[1].backdated))}
+                     sub={`${shown[1].backdated.n} trades · ${usdOf(shown[1].backdated)}`} />
+            <StatBox label="Replay won" value={shown[1].backdated.win_rate == null ? "—" : `${Math.round(shown[1].backdated.win_rate * 100)}%`}
+                     sub={shown[1].backdated.ci95_cents != null ? `range ±${shown[1].backdated.ci95_cents.toFixed(1)}¢ a trade` : "—"} />
+            <StatBox label="vs live, replay" value={pinned === 0 || liveRe == null || ctsOf(shown[1].backdated) == null ? "—" : `${signed(ctsOf(shown[1].backdated)! - liveRe)}¢`}
+                     tone={pinned === 0 || liveRe == null || ctsOf(shown[1].backdated) == null ? undefined : toneOf(ctsOf(shown[1].backdated)! - liveRe)}
+                     sub="a trade" />
+          </div>
+          <p className="mt-1.5 text-xs text-slate-400">Today: {picksOf(shown[1])}</p>
+        </section>
+      )}
+      <div className={`${SCHED_COLS} mt-3 px-1 text-[11px] text-slate-500`}>
+        <span>Version</span><span className="text-right">Since {since}</span><span className="text-right">Replay</span><span className="text-right">vs live</span>
+      </div>
+      <ul className="space-y-1" onMouseLeave={() => setHover(null)}>
+        {rows.map(([name, p], i) => {
+          const re = ctsOf(p.backdated), fw = ctsOf(p.forward);
+          const gap = i === 0 || re == null || liveRe == null ? null : re - liveRe;
+          const dim = focus != null && focus !== i;
+          return (
+            <li key={name}>
+              <button type="button" aria-pressed={pinned === i} onClick={() => toggle(i)}
+                      onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)}
+                      className={`${SCHED_COLS} w-full rounded-md px-1 py-2 text-left text-xs tabular-nums transition-opacity hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 ${dim ? "opacity-30" : ""} ${pinned === i ? "bg-slate-900 ring-1 ring-slate-600" : ""}`}>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="h-1 w-4 shrink-0 rounded-full" style={{ background: LINE_COLORS[i % LINE_COLORS.length] }} aria-hidden="true" />
+                  <span className={`truncate ${i === 0 ? "font-medium text-white" : "text-slate-200"}`}>{name}</span>
+                </span>
+                <span className={`text-right text-sm font-semibold ${toneOf(fw) ?? "text-slate-500"}`}>{fmtC(fw)}</span>
+                <span className={`text-right text-sm font-semibold ${toneOf(re) ?? "text-slate-500"}`}>{fmtC(re)}</span>
+                <span className={`text-right ${gap == null ? "text-slate-500" : toneOf(gap)}`}>{gap == null ? "—" : `${signed(gap)}¢`}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 /** The nightly oil schedule scoreboard (tradehub.research.schedule_board, Kevin 2026-12-13): the live
- *  time-of-day schedule and every paper version of it, one contract a trade. Kevin, 2026-12-14: boxed
- *  numbers and one line per version, so it reads at a glance; a row opens only its extra detail. */
+ *  time-of-day schedule and every paper version of it, one contract a trade. */
 function ScheduleBoardCard() {
   const board = useJson<ScheduleBoardPayload>("/api/oil/schedule-board");
   const rows = Object.entries(board?.policies ?? {});
   if (!rows.length) return null;
   const live = rows[0][1];
   const lead = live.forward.n > 0 ? live.forward : live.backdated;
-  const days = [...new Set(rows.flatMap(([, p]) => Object.keys(p.by_day)))].sort();
-  const sums = rows.map(() => 0);
-  const cum = days.map((d) => Object.fromEntries([["d", d], ...rows.map(([, p], i) => [`p${i}`, +(sums[i] += p.by_day[d] ?? 0).toFixed(2)])]));
-  const lines = rows.map((_, i) => ({ key: `p${i}`, color: LINE_COLORS[i % LINE_COLORS.length], width: i === 0 ? 2.5 : 1.25 }));
   const liveRe = ctsOf(live.backdated);
-  const best = rows.slice(1).filter(([, p]) => ctsOf(p.backdated) != null)
-    .sort(([, a], [, b]) => (ctsOf(b.backdated) ?? 0) - (ctsOf(a.backdated) ?? 0))[0];
-  const bestGap = best && liveRe != null ? ctsOf(best[1].backdated)! - liveRe : null;
   const since = board?.forward_from ? new Date(`${board.forward_from}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "forward";
+  let sum = 0;
+  const spark = [...Object.keys(live.by_day)].sort().map((d) => ({ d, v: +(sum += live.by_day[d]).toFixed(2) }));
   return (
     <DashCard title="Oil schedule — live vs paper versions" meta={`${rows.length}`}
               value={lead.cents == null ? "—" : `${signed(lead.cents)}¢`} valueClass={toneOf(lead.cents) ?? "text-white"}
               sub={`a trade · ${live.forward.n > 0 ? `live, ${live.forward.n} trades since ${since}` : "replay (no live trades yet)"} · replay ${fmtC(liveRe)}`}
-              detail={
-                <div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <StatBox label={`Live since ${since}`} value={fmtC(ctsOf(live.forward))} tone={toneOf(ctsOf(live.forward))}
-                             sub={live.forward.n ? `a trade · ${live.forward.n} trades · ${usdOf(live.forward)}` : "no trades yet"} />
-                    <StatBox label="Replay, Nov 30 – Dec 11" value={fmtC(liveRe)} tone={toneOf(liveRe)}
-                             sub={`a trade · ${live.backdated.n} trades · ${usdOf(live.backdated)}`} />
-                    <StatBox label="Best paper version" value={bestGap == null ? "—" : bestGap > 0 ? `${signed(bestGap)}¢` : "Live leads"}
-                             tone={bestGap != null && bestGap > 0 ? "text-amber-300" : "text-emerald-300"}
-                             sub={bestGap == null ? "no paper trades yet" : bestGap > 0 ? `${best![0]} beats live on the replay` : "no version beats it on the replay"} />
-                  </div>
-                  <div className="mt-3" role="img" aria-label="Dollars summed by day, one line per version">
-                    <Spark data={cum} lines={lines} height={140} grid />
-                  </div>
-                  <p className="text-[11px] text-slate-500">$ summed by day, one contract a trade. Thick green line: the live schedule.</p>
-                  <div className={`${SCHED_COLS} mt-3 text-[11px] text-slate-500`}>
-                    <span>Version</span><span className="text-right">Since {since}</span><span className="text-right">Replay</span><span className="text-right">vs live</span>
-                  </div>
-                  <ul className="divide-y divide-slate-800/70">
-                    {rows.map(([name, p], i) => {
-                      const re = ctsOf(p.backdated), fw = ctsOf(p.forward);
-                      const gap = i === 0 || re == null || liveRe == null ? null : re - liveRe;
-                      const picks = typeof p.picks_today === "string" ? p.picks_today
-                        : Object.entries(p.picks_today).map(([k, v]) => `${k}: ${v.join(", ") || "sit out"}`).join(" · ");
-                      return (
-                        <li key={name}>
-                          <details>
-                            <summary className={`${SCHED_COLS} cursor-pointer list-none py-1.5 text-xs tabular-nums [&::-webkit-details-marker]:hidden`}>
-                              <span className="flex min-w-0 items-center gap-1.5">
-                                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: LINE_COLORS[i % LINE_COLORS.length] }} aria-hidden="true" />
-                                <span className={`truncate ${i === 0 ? "font-medium text-white" : "text-slate-200"}`}>{name}</span>
-                              </span>
-                              <span className={`text-right text-sm font-semibold ${toneOf(fw) ?? "text-slate-500"}`}>{fmtC(fw)}</span>
-                              <span className={`text-right text-sm font-semibold ${toneOf(re) ?? "text-slate-500"}`}>{fmtC(re)}</span>
-                              <span className={`text-right ${gap == null ? "text-slate-500" : toneOf(gap)}`}>{gap == null ? "—" : `${signed(gap)}¢`}</span>
-                            </summary>
-                            <p className="pb-2 pl-3.5 text-xs tabular-nums text-slate-400">
-                              Since {since}: {p.forward.n ? `${p.forward.n} trades, ${usdOf(p.forward)}${p.forward.ci95_cents != null ? `, ±${p.forward.ci95_cents.toFixed(1)}¢` : ""}` : "no trades yet"}
-                              {" "}· Replay: {p.backdated.n} trades, {usdOf(p.backdated)}{p.backdated.ci95_cents != null ? `, ±${p.backdated.ci95_cents.toFixed(1)}¢` : ""}
-                              {p.backdated.win_rate != null ? `, ${Math.round(p.backdated.win_rate * 100)}% won` : ""}
-                              <span className="block text-slate-500">Today: {picks}</span>
-                            </p>
-                          </details>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              }>
-      {cum.length > 1 && <Spark data={cum} lines={[lines[0]]} height={40} />}
+              detail={<ScheduleDetail rows={rows} since={since} forwardFrom={board?.forward_from} />}>
+      {spark.length > 1 && <Spark data={spark} lines={[{ key: "v", color: LINE_COLORS[0], width: 2 }]} height={40} />}
     </DashCard>
   );
 }
