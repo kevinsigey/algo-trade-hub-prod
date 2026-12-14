@@ -20,12 +20,12 @@ import os
 import statistics as st
 import sys
 from collections import defaultdict
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from tradehub.kalshi_live_lane import LIVE_SERIES, SCHEDULE
 from tradehub import oil_fifteen_rule as rule
+from tradehub.kalshi_live_lane import LIVE_SERIES, SCHEDULE
 from tradehub.research import side50_live_price as s
 
 ET = ZoneInfo("America/New_York")
