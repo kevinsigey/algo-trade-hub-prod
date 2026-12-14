@@ -74,6 +74,15 @@ def test_the_chase_halves_show_the_frozen_picks_plus_their_skip():
     assert sb.picks_today(sb.frozen_by_chase(True), [], [])["skips"] == ["all but chasing fills"]
 
 
+def test_second_bet_in_a_window_only_when_its_edge_is_bigger():
+    def t(ns, close, p, ask=0.5):
+        return {"ns": ns, "close": close, "x": [p], "ask": ask}
+    a, b, c, d = t(1, "w1", 0.6), t(2, "w1", 0.7), t(3, "w1", 0.9), t(4, "w2", 0.6)
+    assert sb.bigger_edge_second([c, b, a, d]) == [a, b, d]      # max two a window
+    assert sb.bigger_edge_second([t(1, "w", 0.7), t(2, "w", 0.6)]) == [t(1, "w", 0.7)]
+    assert sb.bigger_edge_second([t(1, "w", 0.7), {"ns": 2, "close": "w"}]) == [t(1, "w", 0.7)]
+
+
 def test_the_route_serves_the_board_and_reads_empty_without_it(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
