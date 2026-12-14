@@ -94,7 +94,7 @@ const rowNames = (list: HTMLElement) => rowLabels(list).map((l) => l.split(/[,:]
 const rowOf = (list: HTMLElement, name: string) => within(list).getByRole("button", { name: new RegExp(`^${name}[,:]`) });
 
 describe("Strategies", () => {
-  it("shows the oil schedule scoreboard: live first, forward and replay per version, days on click", async () => {
+  it("shows the oil schedule scoreboard: boxed numbers, one line per version, detail on click", async () => {
     const pol = (fwd: Record<string, number>, cents: number) => ({
       backdated: { n: 131, cents, ci95_cents: 7.5, usd: 12.83, win_rate: 0.6 }, forward: fwd,
       by_day: { "2026-12-03": 0.74 }, picks_today: { "00-06 ET": ["trend-yes"] } });
@@ -104,7 +104,10 @@ describe("Strategies", () => {
     expect(within(card).getByText("+9.8¢")).toBeInTheDocument();
     const view = await open("Oil schedule — live vs paper versions");
     expect(within(view).getByText("frozen schedule, skip chasing fills")).toBeInTheDocument();
-    expect(within(view).getAllByText("131 · +9.8¢ ±7.5 · +$12.83").length).toBe(1);
+    expect(within(view).getByText("frozen schedule, skip chasing fills beats live on the replay")).toBeInTheDocument();
+    expect(within(view).getByRole("img", { name: "Dollars summed by day, one line per version" })).toBeInTheDocument();
+    fireEvent.click(within(view).getByText("frozen schedule (live)"));
+    expect(within(view).getAllByText(/Replay: 131 trades, \+\$12\.83, ±7\.5¢, 60% won/).length).toBeGreaterThan(0);
   });
 
   it("orders the page: two live cards, the scoreboard, then the bottom cards; the old names are gone", async () => {
@@ -308,22 +311,29 @@ describe("Strategies", () => {
     expect(within(view).getByText("Running")).toBeInTheDocument();
   });
 
-  it("lists the main rule once per market, WTI and Brent as one Oil row when the pooled card exists", async () => {
+  it("leads with the oil model's three answers in boxes, WTI and Brent folded into Oil when the pooled card exists", async () => {
     const live = (series: string, n: number, net: number, p: number) => boardModel("live", "Live rule", series, n, 300, net, edge(p));
     page({ account_start: 20, commodities: [
-      { series: "OIL", commodity: "Oil (WTI + Brent)", pooled: true, models: [live("OIL", 80, 6, 0.9)] },
+      { series: "OIL", commodity: "Oil (WTI + Brent)", pooled: true, models: [live("OIL", 80, 6, 0.97)] },
       wti([live("KXWTI15M", 40, 5, 0.99)]),
       { series: "KXBRENT15M", commodity: "Brent", models: [live("KXBRENT15M", 40, 7, 0.98)] },
       { series: "KXGOLD15M", commodity: "Gold", models: [live("KXGOLD15M", 30, 2, 0.5)] },
-      { series: "KXNATGAS15M", commodity: "Natural gas", models: [live("KXNATGAS15M", 50, 4, 0.7)] }] });
-    const main = await screen.findByRole("list", { name: "Main rule, by market" });
-    expect(rowNames(main)).toEqual(["Main rule · Oil", "Main rule · Natural gas", "Main rule · Gold"]);
-    expect(within(main).getByRole("button", { name: /^Main rule · Oil: 80 trades, average \+6\.0¢/ })).toBeInTheDocument();
-    // The main rule is never one of the variations; with no variations there is no such list.
-    expect(screen.queryByRole("list", { name: "Variations on trial" })).toBeNull();
+      { series: "KXNATGAS15M", commodity: "Natural gas", models: [live("KXNATGAS15M", 50, -4, 0.3)] }] });
+    const model = await screen.findByRole("button", { name: /^Oil model: 80 trades, average \+6\.0¢, chance 97%/ });
+    expect(within(model).getByText("+6.0¢")).toBeInTheDocument();
+    expect(within(model).getByText("−3.2¢")).toBeInTheDocument();   // the unlucky end of the band
+    expect(within(model).getByText("97%")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^WTI model/ })).toBeNull();
+    const markets = screen.getByRole("list", { name: "Other markets' models" });
+    expect(rowNames(markets)).toEqual(["Gold model", "Natural gas model"]);
+    const gas = rowOf(markets, "Natural gas model");
+    expect(within(gas).getByLabelText("Making money? no")).toBeInTheDocument();
+    expect(within(gas).getByLabelText("Clears the 2¢ bar? not yet")).toBeInTheDocument();
+    expect(within(gas).getByLabelText("Real, not luck? no")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Tweaks to the oil model" })).toBeNull();
   });
 
-  it("puts the real-price average on the Oil row only, once the real-price test has one", async () => {
+  it("puts the real-price average on the Oil model only, once the real-price test has one", async () => {
     const live = (series: string) => boardModel("live", "Live rule", series, 80, 300, 6, edge(0.9));
     const board = { account_start: 20, commodities: [
       { series: "OIL", commodity: "Oil (WTI + Brent)", pooled: true, models: [live("OIL")] },
@@ -331,14 +341,13 @@ describe("Strategies", () => {
     const trial = { id: "oil-real-ask", name: "Oil at the real price", tests: "?", n: 30, needed: 330, unit: "trades",
                     score: -4.1, score_label: "¢ a contract", status: "recording", note: "not bought: 38 no longer worth buying" };
     page(board, { "/api/strategies/trials": { trials: [{ ...trial, n: 29 }] } });
-    const empty = await screen.findByRole("list", { name: "Main rule, by market" });
     await screen.findByText(/1 other tests/);
-    expect(empty).not.toHaveTextContent("real price");
+    expect(screen.queryByText(/real price/)).toBeNull();
     cleanup();
     page(board, { "/api/strategies/trials": { trials: [trial] } });
-    fireEvent.click(await screen.findByRole("button", { name: /^Main rule · Oil, real price −4\.1¢, 30 trades: 80 trades/ }));
-    expect(screen.getAllByText(/^real price /)).toHaveLength(1);
-    const view = screen.getByRole("dialog", { name: "Main rule · Oil" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Oil model: 80 trades/ }));
+    expect(screen.getByText(/real price −4\.1¢, 30 trades/)).toBeInTheDocument();
+    const view = screen.getByRole("dialog", { name: "Oil model" });
     expect(within(view).getByText(/30 trades were still worth buying and made −4\.1¢ a contract/)).toBeInTheDocument();
     expect(within(view).getByText("not bought: 38 no longer worth buying")).toBeInTheDocument();
   });
@@ -346,72 +355,68 @@ describe("Strategies", () => {
   it("never says the running main rule has stopped when its verdict is a drop", async () => {
     page({ account_start: 20, commodities: [
       { series: "KXGOLD15M", commodity: "Gold", models: [boardModel("live", "Live rule", "KXGOLD15M", 300, 300, -4, { ...edge(0.1), verdict: "drop" })] }] });
-    fireEvent.click(await screen.findByRole("button", { name: /^Main rule · Gold: .*, Dropped$/ }));
-    const view = screen.getByRole("dialog", { name: "Main rule · Gold" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Gold model: .*, Dropped$/ }));
+    const view = screen.getByRole("dialog", { name: "Gold model" });
     expect(within(view).getByText(/Nothing stops by itself; Kevin decides\./)).toBeInTheDocument();
   });
 
-  it("opens each market's main row to every rule on that market, a dropped test marked as judged on all markets", async () => {
+  it("opens a model into its answers and line charts only, never the list of rules again", async () => {
     page({ account_start: 20, verdicts: { "v4-late-window-shadow": "killed" }, commodities: [
       { series: "KXSILVER15M", commodity: "Silver", accuracy: null, models: [
         boardModel("live", "Live rule", "KXSILVER15M", 126, 300, 2, edge(0.72)),
-        boardModel("v4-late-window-shadow", "x", "KXSILVER15M", 372, 100, 8.2, edge(0.98)),
-        boardModel("v4-edge20-shadow", "x", "KXSILVER15M", 6, 100, -11, edge(0.4))] },
-      { series: "KXGOLD15M", commodity: "Gold", models: [boardModel("v4-late-window-shadow", "x", "KXGOLD15M", 50, 100, -3, edge(0.2))] }] });
-    fireEvent.click(await screen.findByRole("button", { name: /^Main rule · Silver: / }));
-    const view = screen.getByRole("dialog", { name: "Main rule · Silver" });
-    const rules = within(view).getByRole("list", { name: "Rules on Silver" });
-    expect(rowNames(rules)).toEqual(["Late entry", "Main rule"]);
-    expect(rowLabels(rules)[0]).toMatch(/^Late entry, dropped on all markets: 372 trades, average \+8\.2¢, .*Dropped$/);
-    expect(within(view).getByText("1 too new to judge: 20¢ edge or more")).toBeInTheDocument();
+        boardModel("v4-late-window-shadow", "x", "KXSILVER15M", 372, 100, 8.2, edge(0.98))] }] });
+    fireEvent.click(await screen.findByRole("button", { name: /^Silver model: / }));
+    const view = screen.getByRole("dialog", { name: "Silver model" });
+    expect(within(view).getByRole("region", { name: "Silver record" })).toBeInTheDocument();
+    expect(within(view).queryByRole("list")).toBeNull();
+    expect(within(view).queryByText("Late entry")).toBeNull();
   });
 
-  it("shows WTI and Brent as their own rows when there is no pooled oil card", async () => {
+  it("shows WTI and Brent as their own model boxes when there is no pooled oil card", async () => {
     const live = (series: string) => boardModel("live", "Live rule", series, 40, 300, 5, edge(series === "KXWTI15M" ? 0.9 : 0.8));
     page({ account_start: 20, commodities: [wti([live("KXWTI15M")]),
       { series: "KXBRENT15M", commodity: "Brent", models: [live("KXBRENT15M")] }] });
-    const main = await screen.findByRole("list", { name: "Main rule, by market" });
-    expect(rowNames(main)).toEqual(["Main rule · WTI", "Main rule · Brent"]);
+    expect(await screen.findByRole("button", { name: /^WTI model: / })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Brent model: / })).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Other markets' models" })).toBeNull();
   });
 
   const RANKED = () => ({ account_start: 20, commodities: [
     { series: "OIL", commodity: "Oil (WTI + Brent)", pooled: true,
-      models: [boardModel("v4-edge20-shadow", "x", "OIL", 140, 100, 11.4, { ...edge(0.95), progress: { n: 12, needed: 100, legs: { n: false, low95: false, paired: false } } })] },
+      models: [boardModel("live", "Live rule", "OIL", 400, 300, 6, edge(0.99)),
+               boardModel("v4-edge20-shadow", "x", "OIL", 140, 100, 11.4, { ...edge(0.95), progress: { n: 12, needed: 100, legs: { n: false, low95: false, paired: false } } })] },
     wti([boardModel("v4-edge20-shadow", "x", "KXWTI15M", 72, 100, 30, edge(0.99)),
          boardModel("v4-no-gold-shadow", "x", "KXWTI15M", 30, 100, 3, edge(0.9)),
          boardModel("v4-spread3-shadow", "x", "KXWTI15M", 25, 100, 2, edge(0.8)),
          boardModel("v4-side50-shadow", "x", "KXWTI15M", 22, 100, 1, edge(0.7)),
+         boardModel("v4-per-commodity-shadow", "x", "KXWTI15M", 21, 100, 1, edge(0.65)),
          // Furthest along by progress, lowest chance: ranking by progress would put it first.
          boardModel("v2-blend-shadow", "x", "KXWTI15M", 99, 100, 0.5, { ...edge(0.6), progress: { n: 99, needed: 100, legs: { n: true, low95: false, paired: false } } })]),
     { series: "KXNATGAS15M", commodity: "Natural gas", models: [boardModel("v4-late-window-shadow", "x", "KXNATGAS15M", 60, 100, 9, edge(0.6))] },
     { series: "KXGOLD15M", commodity: "Gold", models: [boardModel("v4-late-window-shadow", "x", "KXGOLD15M", 41, 100, 7.7, edge(0.85))] }] });
 
-  it("ranks the variations by paper-edge chance, five at rest, with plain names and one market's figures", async () => {
+  it("lists oil's tweaks by chance, five at rest, each against the oil model; other markets' tweaks under Show all", async () => {
     page(RANKED());
-    const list = await screen.findByRole("list", { name: "Variations on trial" });
-    expect(rowNames(list)).toEqual(["20¢ edge or more", "No gold", "Late entry", "Wide quotes only", "Model favors the side"]);
-    const labels = rowLabels(list);
-    // The pooled oil record, not WTI's (its trades are already inside it).
-    expect(labels[0]).toMatch(/^20¢ edge or more, Oil: 140 trades, average \+11\.4¢, band .*, chance 95%, Testing$/);
-    // Best of two markets: Gold's figures, not the first market's.
-    expect(labels[2]).toMatch(/^Late entry, Gold, best of 2: 41 trades, average \+7\.7¢, band .*, chance 85%, Testing$/);
-    expect(labels.join(" ")).not.toMatch(/v\d-|-shadow|Blend with Kalshi/);
-    expect(screen.getByRole("button", { name: /1 more on trial/ })).toBeInTheDocument();
-    expect(within(list).queryByRole("button", { name: /^Main rule/ })).toBeNull();
-    // The sixth sits behind Show all.
-    fireEvent.click(screen.getByRole("button", { name: /Show all/ }));
-    const all = screen.getByRole("dialog", { name: "Every rule and test" });
-    expect(rowNames(within(all).getByRole("list", { name: "On trial" }))).toHaveLength(6);
-    expect(rowNames(within(all).getByRole("list", { name: "On trial" })).at(-1)).toBe("Blend with Kalshi's price");
+    const list = await screen.findByRole("list", { name: "Tweaks to the oil model" });
+    expect(rowNames(list)).toEqual(["20¢ edge or more", "No gold", "Wide quotes only", "Model favors the side", "Best minute per market"]);
+    // The pooled oil record, not WTI's, and +5.4¢ over the oil model's +6.0¢.
+    expect(rowLabels(list)[0]).toMatch(/^20¢ edge or more, Oil: 140 trades, average \+11\.4¢, chance 95%, Testing$/);
+    expect(within(rowOf(list, "20¢ edge or more")).getByText("+5.4¢")).toBeInTheDocument();
+    expect(rowLabels(list).join(" ")).not.toMatch(/v\d-|-shadow|Blend with Kalshi/);
+    const line = screen.getByRole("button", { name: /Show all/ });
+    expect(line).toHaveTextContent("1 more oil tweaks · 1 on other markets");
+    fireEvent.click(line);
+    const all = within(screen.getByRole("dialog", { name: "Every rule and test" }));
+    expect(rowNames(all.getByRole("list", { name: "Tweaks to the oil model" })).at(-1)).toBe("Blend with Kalshi's price");
+    expect(rowLabels(all.getByRole("list", { name: "Tweaks on other markets" }))[0]).toMatch(/^Late entry, Gold, best of 2: 41 trades/);
   });
 
-  it("shows three variations on a phone, still with Show all", async () => {
+  it("shows three oil tweaks on a phone, still with Show all", async () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("max-width"), addEventListener: () => {}, removeEventListener: () => {} }));
     page(RANKED());
-    const list = await screen.findByRole("list", { name: "Variations on trial" });
-    expect(rowNames(list)).toEqual(["20¢ edge or more", "No gold", "Late entry"]);
-    expect(screen.getByRole("button", { name: /3 more on trial/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Show all/ })).toBeInTheDocument();
+    const list = await screen.findByRole("list", { name: "Tweaks to the oil model" });
+    expect(rowNames(list)).toEqual(["20¢ edge or more", "No gold", "Wide quotes only"]);
+    expect(screen.getByRole("button", { name: /3 more oil tweaks/ })).toBeInTheDocument();
   });
 
   it("takes status only from the lasting verdicts: eligible Propose, killed Dropped, never one market's band", async () => {
@@ -425,18 +430,17 @@ describe("Strategies", () => {
       { series: "KXNATGAS15M", commodity: "Natural gas", models: [boardModel("live", "Live rule", "KXNATGAS15M", 90, 300, 4, edge(0.8, { verdict: "promote" }))] },
       wti([t("v4-no-gold-shadow", 0.1), t("v4-late-window-shadow", 0.99), t("v4-spread3-shadow", 0.9, { verdict: "promote" }),
            t("v4-side50-shadow", 0.8, { verdict: "drop" })])] });
-    const main = await screen.findByRole("list", { name: "Main rule, by market" });
     const status = (l: string) => l.split(", ").at(-1);
-    expect(rowLabels(main).map(status)).toEqual(["Propose", "Testing", "Dropped"]);
-    expect(rowNames(main)).toEqual(["Main rule · Oil", "Main rule · Natural gas", "Main rule · Gold"]);
-    const vars = screen.getByRole("list", { name: "Variations on trial" });
+    expect(status((await screen.findByRole("button", { name: /^Oil model/ })).getAttribute("aria-label")!)).toBe("Propose");
+    const markets = screen.getByRole("list", { name: "Other markets' models" });
+    expect(rowLabels(markets).map(status)).toEqual(["Testing", "Dropped"]);
+    const tweaks = screen.getByRole("list", { name: "Tweaks to the oil model" });
     // Propose first even with the lowest chance; the band-only promote and drop stay Testing; killed is not at rest.
-    expect(rowNames(vars)).toEqual(["No gold", "Wide quotes only", "Model favors the side"]);
-    expect(rowLabels(vars).map(status)).toEqual(["Propose", "Testing", "Testing"]);
+    expect(rowNames(tweaks)).toEqual(["No gold", "Wide quotes only", "Model favors the side"]);
+    expect(rowLabels(tweaks).map(status)).toEqual(["Propose", "Testing", "Testing"]);
     fireEvent.click(screen.getByRole("button", { name: /Show all/ }));
     const dropped = within(screen.getByRole("dialog", { name: "Every rule and test" })).getByRole("list", { name: "Dropped" });
     expect(rowNames(dropped)).toEqual(["Late entry"]);
-    expect(rowLabels(dropped)[0].split(", ").at(-1)).toBe("Dropped");
   });
 
   it("keeps dropped and too-new rules off the page, counts them, and lists them under Show all", async () => {
@@ -446,15 +450,15 @@ describe("Strategies", () => {
       m("oil-big-gap-v1", 50, { edge: null }),         // under five days: no band yet
       m("v4-no-gold-shadow", 50, {}),                  // old payload: no edge key at all, enough trades
       m("v4-edge20-shadow", 90, edge(0.2))])] });
-    const list = await screen.findByRole("list", { name: "Variations on trial" });
+    const list = await screen.findByRole("list", { name: "Tweaks to the oil model" });
     expect(rowNames(list)).toEqual(["No gold"]);
+    expect(within(rowOf(list, "No gold")).getByLabelText("Clears the 2¢ bar? too new")).toBeInTheDocument();
     const line = screen.getByRole("button", { name: /Show all/ });
     expect(line).toHaveTextContent("2 too new to judge · 1 dropped");
     fireEvent.click(line);
     const all = within(screen.getByRole("dialog", { name: "Every rule and test" }));
     expect(rowNames(all.getByRole("list", { name: /^Too new to judge/ })).sort()).toEqual(["15-point gap or more", "Wide quotes only"]);
     expect(rowNames(all.getByRole("list", { name: "Dropped" }))).toEqual(["20¢ edge or more"]);
-    expect(rowNames(all.getByRole("list", { name: "On trial" }))).toEqual(["No gold"]);
   });
 
   it("lists other tests under Show all with the same three statuses", async () => {
@@ -482,13 +486,13 @@ describe("Strategies", () => {
     page({ account_start: 20, commodities: [
       wti([boardModel("oil-trend-agree-v1", "x", "KXWTI15M", 37, 150, 4, edge(0.9))]),
       { series: "KXBRENT15M", commodity: "Brent", models: [boardModel("oil-trend-agree-v1", "x", "KXBRENT15M", 20, 150, -2, edge(0.4))] }] });
-    const list = await screen.findByRole("list", { name: "Variations on trial" });
+    const list = await screen.findByRole("list", { name: "Tweaks to the oil model" });
     fireEvent.click(rowOf(list, "Agrees with last move"));
     const view = screen.getByRole("dialog", { name: /Agrees with last move/ });
     expect(within(view).getByRole("region", { name: "WTI record" })).toBeInTheDocument();
     expect(within(view).getByRole("region", { name: "Brent record" })).toBeInTheDocument();
     expect(within(view).getAllByText(/Simulated account/)).toHaveLength(2);
-    expect(within(view).getByText(/37 trades/)).toBeInTheDocument();
+    expect(within(view).getAllByText(/37 trades/).length).toBeGreaterThan(0);
   });
 
   it("says the scoreboard is unavailable when the board is missing or empty", async () => {
@@ -498,7 +502,7 @@ describe("Strategies", () => {
     unmount();
     page({ account_start: 20, commodities: [] });
     expect(within(await scoreboard()).getByText("Scoreboard unavailable.")).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "Main rule, by market" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Tweaks to the oil model" })).toBeNull();
   });
 });
 
@@ -515,7 +519,7 @@ describe("RuleRecord", () => {
     expect(screen.getByText("$24.00")).toBeInTheDocument();
     expect(screen.getByText("+40¢")).toBeInTheDocument();
     expect(screen.getByText("−20¢")).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: /Result by day, 2 days/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Running total by day, 2 days/ })).toBeInTheDocument();
   });
 });
 

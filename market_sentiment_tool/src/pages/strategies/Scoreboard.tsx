@@ -1,5 +1,6 @@
+import { Check, Clock, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Bar, BarChart, Cell, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { FullView } from "@/components/Panel";
 import { Fig, PEEK } from "@/pages/portfolio/shared";
@@ -156,127 +157,131 @@ export function scoreRows(board: Board | null | undefined, others: ServedTrial[]
   return { main: main.sort(rowOrder), tests: tests.sort(rowOrder) };
 }
 
-// ------------------------------------------------------------ the band, drawn
+// ------------------------------------------------------------ the three questions
 
-const LO = -30, HI = 55, BAR = 2;
-const at = (v: number) => `${((Math.min(HI, Math.max(LO, v)) - LO) / (HI - LO)) * 100}%`;
-
-/** One rule's band on the board's shared scale: line = band, dot = average so far, dashes = the +2¢ bar.
- * A band past either end of the scale runs to the edge; its numbers are in the row's record. */
-function Band({ m }: { m: BoardModel }) {
+const BAR = 2;
+type Ans = "yes" | "wait" | "no" | null;
+/** Every rule answers the same three questions (Kevin, 2026-12-14): making money, clears the +2¢ bar, real or luck. */
+function answers(m: BoardModel): { money: Ans; bar: Ans; real: Ans } {
   const e = m.edge;
-  const tone = !e ? "" : e.band_lo > BAR ? "bg-emerald-400/80" : e.band_hi < BAR ? "bg-rose-400/80" : "bg-slate-500";
+  return {
+    money: m.net_cents == null ? null : m.net_cents > 0 ? "yes" : "no",
+    bar: !e ? null : e.band_lo > BAR ? "yes" : e.band_hi < BAR ? "no" : "wait",
+    real: e?.p_edge == null ? null : e.p_edge >= 0.95 ? "yes" : e.p_edge < 0.5 ? "no" : "wait",
+  };
+}
+const ANS_WORD: Record<"yes" | "wait" | "no", string> = { yes: "yes", wait: "not yet", no: "no" };
+const ANS_TONE: Record<"yes" | "wait" | "no", string> = { yes: "text-emerald-300", wait: "text-amber-300", no: "text-rose-300" };
+const QUESTIONS = [
+  ["Making money?", "average after fees above 0"],
+  ["Clears the 2¢ bar?", "even the unlucky end is above +2¢"],
+  ["Real, not luck?", "95%+ sure the edge is above 0"],
+] as const;
+
+function Mark({ a, q }: { a: Ans; q: string }) {
+  if (!a) return <span className="text-center text-slate-600" aria-label={`${q} too new`}>—</span>;
+  const Icon = a === "yes" ? Check : a === "wait" ? Clock : X;
+  return <span className={`flex justify-center ${ANS_TONE[a]}`} aria-label={`${q} ${ANS_WORD[a]}`}><Icon className="h-4 w-4" aria-hidden="true" /></span>;
+}
+
+const pctOf = (m: BoardModel) => (m.edge?.p_edge == null ? "—" : `${Math.round(m.edge.p_edge * 100)}%`);
+const cents = (v: number | null | undefined) => (v == null ? "—" : `${signed(v)}¢`);
+
+/** The three answers as boxed numbers: the average, the unlucky end of the band, the chance it's real. */
+function AnswerBoxes({ m, compact = false }: { m: BoardModel; compact?: boolean }) {
+  const a = answers(m);
+  const box = (label: string, value: string, ans: Ans, sub?: string) => (
+    <div className="rounded-md bg-slate-950/60 px-2.5 py-2 ring-1 ring-slate-800">
+      <div className="text-[11px] text-slate-400">{label}</div>
+      <div className={`${compact ? "text-lg" : "text-xl sm:text-2xl"} font-semibold tabular-nums ${ans ? ANS_TONE[ans] : "text-slate-400"}`}>{value}</div>
+      {sub && <div className="text-[11px] text-slate-500">{sub}</div>}
+    </div>
+  );
   return (
-    <span className="relative block h-4" title={e ? `Band ${signed(e.band_lo)}¢ to ${signed(e.band_hi)}¢` : "No band yet"} aria-hidden="true">
-      <span className="absolute inset-y-0 border-l border-dashed border-emerald-500/60" style={{ left: at(BAR) }} />
-      {e && <span className={`absolute top-1/2 h-[3px] -translate-y-1/2 rounded ${tone}`}
-                  style={{ left: at(e.band_lo), right: `calc(100% - ${at(e.band_hi)})` }} />}
-      {m.net_cents != null && (
-        <span className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white" style={{ left: at(m.net_cents) }} />
-      )}
-    </span>
+    <div className="grid grid-cols-3 gap-2">
+      {box("1 · Average a trade", cents(m.net_cents), a.money, `${m.trades} trades`)}
+      {box("2 · Unlucky case", cents(m.edge?.band_lo), a.bar,
+           a.bar === "wait" && m.band_rule ? `needs +2¢ · ~${m.progress.needed} trades to know` : "needs +2¢")}
+      {box("3 · Chance it's real", pctOf(m), a.real, a.real === "yes" ? "not luck" : a.real === "wait" ? "could still be luck" : undefined)}
+    </div>
   );
 }
 
-const COLS = "grid grid-cols-[minmax(0,1fr)_3rem_2.75rem_4rem] items-center gap-x-1.5 sm:grid-cols-[minmax(0,15rem)_3.5rem_4.5rem_minmax(0,1fr)_4rem_5rem] sm:gap-x-4";
+/** One rule as a line: its average in bold, how far it sits from its market's model, and the three answers. */
+const LINE = "grid grid-cols-[minmax(0,1fr)_3.5rem_1.5rem_1.5rem_1.5rem] items-center gap-x-2 sm:grid-cols-[minmax(0,1fr)_4.5rem_4.5rem_2rem_2rem_2rem]";
 
-function ScoreRow({ r }: { r: Row }) {
+function RuleLine({ r, base, vsLabel = "vs model" }: { r: Row; base?: number | null; vsLabel?: string }) {
   const [open, setOpen] = useState(false);
-  const { lead: m } = r;
-  const net = m.net_cents == null ? "—" : `${signed(m.net_cents)}¢`;
-  const pct = m.edge?.p_edge == null ? "—" : `${Math.round(m.edge.p_edge * 100)}%`;
-  const band = m.edge ? `${signed(m.edge.band_lo)}¢ to ${signed(m.edge.band_hi)}¢` : "—";
-  const full = m.version === "live" && r.name !== "Main rule" ? `Main rule · ${r.name}` : r.name;
+  const m = r.lead;
+  const a = answers(m);
+  const diff = base == null || m.net_cents == null || m.version === "live" ? null : m.net_cents - base;
+  const full = m.version === "live" ? `${r.name} model` : r.name;
   return (
     <li>
       <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
-              aria-label={`${full}${r.where ? `, ${r.where}` : ""}: ${m.trades} trades, average ${net}, band ${band}, chance ${pct}, ${r.status}`}
-              className={`${COLS} w-full px-3 py-1 text-left text-xs tabular-nums text-slate-300 hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 sm:px-4`}>
-        <span className="sm:truncate">
+              aria-label={`${full}${r.where ? `, ${r.where}` : ""}: ${m.trades} trades, average ${cents(m.net_cents)}, chance ${pctOf(m)}, ${r.status}`}
+              className={`${LINE} w-full px-3 py-1.5 text-left text-xs tabular-nums text-slate-300 hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 sm:px-4`}>
+        <span className="min-w-0 leading-tight sm:truncate">
           <span className="text-sm font-medium text-white">{r.name}</span>
-          {r.where && <span className="block text-[11px] text-slate-400 sm:inline sm:text-xs"><span className="hidden sm:inline"> · </span>{r.where}</span>}
+          {r.where && !OIL.test(r.where) && <span className="text-slate-500"> · {r.where.replace(/^(Oil|WTI|Brent), /, "")}</span>}
+          {r.status !== "Testing" && <span className="ml-2"><StatusChip status={r.status} /></span>}
         </span>
-        <span className="hidden text-right sm:block">{m.trades}</span>
-        <span className={`text-right ${toneOf(m.net_cents) ?? "text-slate-400"}`}>{net}</span>
-        <span className="order-last col-span-full sm:order-none sm:col-span-1"><Band m={m} /></span>
-        <span className="text-right">{pct}</span>
-        <span className="text-right"><StatusChip status={r.status} /></span>
+        <span className={`text-right text-sm font-semibold ${toneOf(m.net_cents) ?? "text-slate-400"}`}>{cents(m.net_cents)}</span>
+        <span className={`hidden text-right sm:block ${diff == null ? "text-slate-500" : toneOf(diff)}`} title={vsLabel}>
+          {diff == null ? (m.version === "live" ? `${m.trades}` : "—") : `${signed(diff)}¢`}
+        </span>
+        <Mark a={a.money} q="Making money?" /><Mark a={a.bar} q="Clears the 2¢ bar?" /><Mark a={a.real} q="Real, not luck?" />
       </button>
-      {open && (
-        <FullView title={full} onClose={() => setOpen(false)}>
-          <p className="text-sm text-slate-300">{r.what}.</p>
-          <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-400"><StatusChip status={r.status} /> {whyOf(r)}</p>
-          {r.market && <MarketRules commodity={r.name} rows={r.market} acc={r.models[0]?.acc} />}
-          {m.version !== "live" && r.models.length > 1 && (
-            <p className="mt-2 text-xs text-slate-500">The row shows {r.where}. The verdict reads all its markets together.</p>
-          )}
-          {r.real && (
-            <p className="mt-2 text-sm text-slate-300">
-              The averages below use the price saved with the forecast, which is often out of date. At the price Kalshi showed when
-              the order would have gone out, {r.real.n} trades were still worth buying and made {signed(r.real.score!)}¢ a contract.
-              <span className="block text-slate-400">{r.real.note}</span>
-            </p>
-          )}
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {r.models.map(({ commodity, m: x, acc }) => (
-              <section key={x.series} aria-label={`${commodity} record`} className="rounded-md border border-slate-800 px-3 py-2">
-                <h4 className="text-sm font-semibold text-slate-100">{commodity}</h4>
-                <BoardModelRow m={x} spark={false} />
-                <RuleRecord m={x} />
-                {acc?.daily && <ModelVsKalshi acc={acc} />}
-              </section>
-            ))}
-          </div>
-        </FullView>
-      )}
+      {open && <RuleDetail r={r} title={full} onClose={() => setOpen(false)} />}
     </li>
   );
 }
 
-/** Every rule on one market, on the board's scale: tests too new to read fold into one line. */
-function MarketRules({ commodity, rows, acc }: { commodity: string; rows: Row[]; acc?: BoardAccuracy | null }) {
-  const shown = rows.filter((r) => !r.tooNew || r.lead.version === "live");
-  const fresh = rows.filter((r) => !shown.includes(r));
+/** A row's full view: what it does, its verdict, then each market's answers and line charts. Nothing from the page repeats. */
+function RuleDetail({ r, title, onClose }: { r: Row; title: string; onClose: () => void }) {
   return (
-    <section aria-label={`Every rule on ${commodity}`} className="mt-3 overflow-hidden rounded-lg border border-slate-800">
-      <h3 className="px-3 pt-2 text-sm font-semibold text-white sm:px-4">Every rule on {commodity}
-        {acc && <span className="ml-2 text-xs font-normal text-slate-400">model vs Kalshi, {acc.windows.toLocaleString()} windows: {acc.read}</span>}
-      </h3>
-      <ColumnHeads />
-      <ul aria-label={`Rules on ${commodity}`} className="divide-y divide-slate-800/70">{shown.map((r) => <ScoreRow key={r.id} r={r} />)}</ul>
-      {fresh.length > 0 && (
-        <p className="border-t border-slate-800 px-3 py-1.5 text-xs text-slate-500 sm:px-4">
-          {fresh.length} too new to judge: {fresh.map((r) => r.name).join(", ")}
+    <FullView title={title} onClose={onClose}>
+      <p className="text-sm text-slate-300">{r.what}.</p>
+      <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-400"><StatusChip status={r.status} /> {whyOf(r)}</p>
+      {r.real && (
+        <p className="mt-2 text-sm text-slate-300">
+          At the price Kalshi showed when the order would have gone out, {r.real.n} trades were still worth buying and
+          made {signed(r.real.score!)}¢ a contract.
+          <span className="block text-slate-400">{r.real.note}</span>
         </p>
       )}
-    </section>
+      <div className="mt-4 grid gap-3 lg:grid-cols-2">
+        {[...r.models].sort((a, b) => Number(b.m.series === "OIL") - Number(a.m.series === "OIL")).map(({ commodity, m: x, acc }) => (
+          <section key={x.series} aria-label={`${commodity} record`} className="rounded-md border border-slate-800 px-3 py-2">
+            <h4 className="mb-2 text-sm font-semibold text-slate-100">{commodity}</h4>
+            <AnswerBoxes m={x} compact />
+            <RuleRecord m={x} />
+            {acc?.daily && <ModelVsKalshi acc={acc} />}
+            <details className="mt-2 text-xs text-slate-500">
+              <summary className="cursor-pointer">Raw numbers</summary>
+              <BoardModelRow m={x} spark={false} />
+            </details>
+          </section>
+        ))}
+      </div>
+    </FullView>
   );
 }
 
-function Rows({ title, rows }: { title: string; rows: Row[] }) {
+function Lines({ title, rows, base, head = "vs model" }: { title: string; rows: Row[]; base: (r: Row) => number | null | undefined; head?: string }) {
   if (!rows.length) return null;
   return (
     <>
-      <h3 className="border-t border-slate-800 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-400 sm:px-4">{title}</h3>
-      <ul aria-label={title} className="divide-y divide-slate-800/70">{rows.map((r) => <ScoreRow key={r.id} r={r} />)}</ul>
+      <div className={`${LINE} border-t border-slate-800 px-3 pb-0.5 pt-2 text-[11px] text-slate-500 sm:px-4`} aria-hidden="true">
+        <span className="font-medium text-slate-400">{title}</span><span className="text-right">Average</span>
+        <span className="hidden text-right sm:block">{head}</span><span className="text-center">1</span><span className="text-center">2</span><span className="text-center">3</span>
+      </div>
+      <ul aria-label={title} className="divide-y divide-slate-800/60">
+        {rows.map((r) => <RuleLine key={r.id} r={r} base={base(r)} vsLabel={head} />)}
+      </ul>
     </>
   );
 }
-
-const ColumnHeads = () => (
-  <div className={`${COLS} px-3 py-1.5 text-[11px] text-slate-500 sm:px-4`} aria-hidden="true">
-    <span>Rule</span>
-    <span className="hidden text-right sm:block">Trades</span>
-    <span className="text-right">Average</span>
-    <span className="relative hidden h-4 sm:block">
-      <span className="absolute left-0">{signed(LO, 0)}¢</span>
-      <span className="absolute -translate-x-1/2 text-emerald-400/80" style={{ left: at(BAR) }}>{signed(BAR, 0)}¢</span>
-      <span className="absolute right-0">{signed(HI, 0)}¢</span>
-    </span>
-    <span className="text-right" title="Chance the paper edge is above zero, each average pulled toward the others by how noisy it is">Chance</span>
-    <span className="text-right">Status</span>
-  </div>
-);
 
 /** A test outside the 15-minute family: its own measure, the same three statuses. */
 function OtherTest({ t }: { t: ServedTrial }) {
@@ -310,52 +315,85 @@ function usePhone(): boolean {
   return phone;
 }
 
-/** Every 15-minute rule in one table on one scale: the main rule by market, then the best-ranked tests.
- * The rest (too new, dropped, tests outside the family) are one line and one click away. */
+const OIL = /^(Oil|WTI|Brent)$/;
+const commodityOf = (r: Row) => r.models.find((x) => x.m === r.lead)?.commodity ?? "";
+
+/** The model first, then its tweaks (Kevin, 2026-12-14): oil's model answers the three questions in boxes,
+ * every oil rule is a tweak on it, other markets are their own models. The rest is one click away. */
 export function Scoreboard({ board, others, loading = false }: { board: Board | null | undefined; others: ServedTrial[]; loading?: boolean }) {
   const [all, setAll] = useState(false);
+  const [openModel, setOpenModel] = useState<Row | null>(null);
   const peek = usePhone() ? 3 : PEEK;
   const { main, tests } = scoreRows(board, others);
+  const models = main.filter((r) => OIL.test(r.name));
+  const markets = main.filter((r) => !OIL.test(r.name));
+  const base = new Map<string, number | null>();
+  for (const c of board?.commodities ?? []) {
+    const live = c.models.find((m) => m.version === "live");
+    if (live) base.set(marketName(c.commodity), live.net_cents);
+  }
+  const baseOf = (r: Row) => base.get(commodityOf(r));
   const running = tests.filter((r) => r.status !== "Dropped" && (!r.tooNew || r.status === "Propose"));
+  const oilTweaks = running.filter((r) => OIL.test(commodityOf(r)));
+  const otherTweaks = running.filter((r) => !OIL.test(commodityOf(r)));
   const fresh = tests.filter((r) => r.status === "Testing" && r.tooNew);
   const dropped = tests.filter((r) => r.status === "Dropped");
-  const more = running.length - peek;
+  const more = oilTweaks.length - peek;
   return (
     <section aria-label="15-minute scoreboard" className="mt-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-3 pt-2 sm:px-4">
-        <h2 className="text-sm font-semibold text-white">15-minute rules <span className="font-normal text-slate-400">· paper, ¢ a contract after fees</span></h2>
-        <p className="flex items-center gap-x-3 text-[11px] text-slate-400">
-          <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-white" aria-hidden="true" /> average</span>
-          <span className="inline-flex items-center gap-1"><span className="h-[3px] w-4 rounded bg-slate-500" aria-hidden="true" /> likely range</span>
-          <span className="inline-flex items-center gap-1"
-                title="Read at the end of each day. The whole band above +2¢: proposed to Kevin. The whole band under it: dropped. Otherwise it keeps testing.">
-            <span className="h-3 border-l border-dashed border-emerald-500/80" aria-hidden="true" /> must clear +2¢
-          </span>
-        </p>
+      <div className="px-3 pt-2 sm:px-4">
+        <h2 className="text-sm font-semibold text-white">Is the model's edge real? <span className="font-normal text-slate-400">· 15-minute paper, ¢ a contract after fees</span></h2>
+        <ol className="mt-1.5 grid grid-cols-3 gap-2 text-[11px] text-slate-400" aria-label="The three questions">
+          {QUESTIONS.map(([q, why], i) => (
+            <li key={q}><span className="font-medium text-slate-200">{i + 1} · {q}</span><span className="hidden sm:inline"> {why}</span></li>
+          ))}
+        </ol>
       </div>
       {main.length + tests.length === 0 ? <p className="px-3 py-3 text-sm text-slate-500 sm:px-4">{loading ? "Loading the scoreboard…" : "Scoreboard unavailable."}</p> : (
         <>
-          <ColumnHeads />
-          <Rows title="Main rule, by market" rows={main} />
-          <Rows title="Variations on trial" rows={running.slice(0, peek)} />
+          {models.length > 0 && (
+            <div className={`grid gap-2 px-3 py-2 sm:px-4 ${models.length > 1 ? "sm:grid-cols-2" : ""}`}>
+              {models.map((r) => (
+                <button key={r.id} type="button" onClick={() => setOpenModel(r)} aria-haspopup="dialog"
+                        aria-label={`${r.name} model: ${r.lead.trades} trades, average ${cents(r.lead.net_cents)}, chance ${pctOf(r.lead)}, ${r.status}`}
+                        className="rounded-lg border border-slate-700 bg-slate-900 p-2.5 text-left hover:border-slate-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400">
+                  <p className="mb-2 text-xs text-slate-400">
+                    <span className="text-sm font-semibold text-white">{r.name} model</span> · the base every tweak below builds on
+                    {r.where && <span className="text-slate-500"> · {r.where}</span>}
+                  </p>
+                  <AnswerBoxes m={r.lead} />
+                </button>
+              ))}
+              {openModel && <RuleDetail r={openModel} title={`${openModel.name} model`} onClose={() => setOpenModel(null)} />}
+            </div>
+          )}
+          <Lines title="Tweaks to the oil model" rows={oilTweaks.slice(0, peek)} base={baseOf} />
+          <Lines title="Other markets' models" rows={markets} base={() => null} head="trades" />
         </>
       )}
-      <button type="button" onClick={() => setAll(true)} aria-haspopup="dialog"
-              className="flex w-full items-baseline justify-between gap-3 border-t border-slate-800 px-3 py-1.5 text-left text-xs text-slate-400 hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 sm:px-4">
-        <span className="min-w-0 truncate">
-          {[more > 0 && `${more} more on trial`, fresh.length > 0 && `${fresh.length} too new to judge`,
-            dropped.length > 0 && `${dropped.length} dropped`, others.length > 0 && `${others.length} other tests`].filter(Boolean).join(" · ")}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-3 py-1.5 text-[11px] text-slate-500 sm:px-4">
+        <span className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1 text-emerald-300"><Check className="h-3.5 w-3.5" aria-hidden="true" />yes</span>
+          <span className="inline-flex items-center gap-1 text-amber-300"><Clock className="h-3.5 w-3.5" aria-hidden="true" />not yet, keeps recording</span>
+          <span className="inline-flex items-center gap-1 text-rose-300"><X className="h-3.5 w-3.5" aria-hidden="true" />no</span>
         </span>
-        <span className="shrink-0 text-emerald-300">Show all</span>
-      </button>
+        <button type="button" onClick={() => setAll(true)} aria-haspopup="dialog"
+                className="flex min-w-0 items-baseline gap-3 text-left text-xs text-slate-400 hover:text-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400">
+          <span className="min-w-0 truncate">
+            {[more > 0 && `${more} more oil tweaks`, otherTweaks.length > 0 && `${otherTweaks.length} on other markets`,
+              fresh.length > 0 && `${fresh.length} too new to judge`, dropped.length > 0 && `${dropped.length} dropped`,
+              others.length > 0 && `${others.length} other tests`].filter(Boolean).join(" · ")}
+          </span>
+          <span className="shrink-0 text-emerald-300">Show all</span>
+        </button>
+      </div>
       {all && (
         <FullView title="Every rule and test" onClose={() => setAll(false)}>
           <div className="overflow-hidden rounded-lg border border-slate-800">
-            <ColumnHeads />
-            <Rows title="Main rule, by market" rows={main} />
-            <Rows title="On trial" rows={running} />
-            <Rows title="Too new to judge (under 10 trades or 5 days)" rows={fresh} />
-            <Rows title="Dropped" rows={dropped} />
+            <Lines title="Tweaks to the oil model" rows={oilTweaks} base={baseOf} />
+            <Lines title="Tweaks on other markets" rows={otherTweaks} base={baseOf} />
+            <Lines title="Too new to judge (under 10 trades or 5 days)" rows={fresh} base={baseOf} />
+            <Lines title="Dropped" rows={dropped} base={baseOf} />
             {others.length > 0 && (
               <>
                 <h3 className="border-t border-slate-800 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-400 sm:px-4">Other tests</h3>
@@ -381,6 +419,8 @@ export function ModelVsKalshi({ acc }: { acc: BoardAccuracy }) {
   const ahead = days.filter((x) => x.d > 0).length;
   const last3 = days.slice(-3);
   const recent = last3.reduce((a, x) => a + x.d * x.n, 0) / Math.max(1, last3.reduce((a, x) => a + x.n, 0));
+  let sum = 0;
+  const run = days.map((x) => ({ day: x.day, t: (sum += x.d) }));
   return (
     <div className="mt-3 border-t border-slate-800/70 pt-2">
       <p className="flex flex-wrap items-baseline gap-x-3 text-xs tabular-nums text-slate-400">
@@ -388,22 +428,19 @@ export function ModelVsKalshi({ acc }: { acc: BoardAccuracy }) {
         <span>model better on {ahead} of {days.length} days</span>
         <span>last 3 days <span className={toneOf(recent > 0 ? 1 : -1)}>{recent > 0 ? "model better" : "Kalshi better"}</span></span>
       </p>
-      <div className="mt-1 h-24" role="img" aria-label={`Model vs Kalshi by day: model better on ${ahead} of ${days.length} days`}>
+      <div className="mt-1 h-24" role="img" aria-label={`Model vs Kalshi, running total: model better on ${ahead} of ${days.length} days`}>
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={days} margin={{ top: 4, right: 6, bottom: 0, left: 0 }}>
+          <LineChart data={run} margin={{ top: 4, right: 6, bottom: 0, left: 0 }}>
             <XAxis dataKey="day" tickFormatter={(d: string) => d.slice(5)} stroke="#64748b" fontSize={11} minTickGap={24} />
             <YAxis stroke="#64748b" fontSize={11} width={44} tickFormatter={(v: number) => v.toFixed(0)} />
-            <Tooltip contentStyle={TIP} cursor={{ fill: "#1e293b" }}
-                     formatter={(v: number, _n: string, p: { payload?: { n: number } }) =>
-                       [`${v > 0 ? "model" : "Kalshi"} better by ${Math.abs(v).toFixed(1)} over ${p.payload?.n ?? "—"} windows`, "Day"]} />
+            <Tooltip contentStyle={TIP} formatter={(v: number) => [`${v > 0 ? "model" : "Kalshi"} ahead by ${Math.abs(v).toFixed(1)}`, "Running total"]} />
             <ReferenceLine y={0} stroke="#475569" />
-            <Bar dataKey="d" isAnimationActive={false}>
-              {days.map((x) => <Cell key={x.day} fill={x.d >= 0 ? "#34d399" : "#fb7185"} fillOpacity={0.85} />)}
-            </Bar>
-          </BarChart>
+            <Line type="monotone" dataKey="t" dot={false} strokeWidth={1.75} isAnimationActive={false}
+                  stroke={(run.at(-1)?.t ?? 0) >= 0 ? "#34d399" : "#fb7185"} />
+          </LineChart>
         </ResponsiveContainer>
       </div>
-      <p className="text-[11px] text-slate-500">Every settled window at minute {acc.minute}, accuracy gap ×1000 (Brier). Above 0: the model beat Kalshi's price that day</p>
+      <p className="text-[11px] text-slate-500">Running total of the daily accuracy gap (Brier ×1000, minute {acc.minute}, every settled window). Rising: the model is beating Kalshi's price</p>
     </div>
   );
 }
@@ -414,7 +451,8 @@ export function RuleRecord({ m }: { m: BoardModel }) {
   const a = m.account;
   const curve = a.curve.map((v, i) => ({ i, v }));
   const peak = a.curve.length ? Math.max(...a.curve) : a.start;
-  const days = (m.daily ?? []).map(([day, n, c]) => ({ day, n, c }));
+  let total = 0;
+  const days = (m.daily ?? []).map(([day, n, c]) => ({ day, n, c, t: (total += c) }));
   const best = days.length ? Math.max(...days.map((d) => d.c)) : null;
   const worst = days.length ? Math.min(...days.map((d) => d.c)) : null;
   const ret = ((a.balance - a.start) / a.start) * 100;
@@ -446,21 +484,21 @@ export function RuleRecord({ m }: { m: BoardModel }) {
       </dl>
       {days.length > 0 && (
         <>
-          <div className="mt-2 h-24" role="img" aria-label={`Result by day, ${days.length} days`}>
+          <div className="mt-2 h-24" role="img" aria-label={`Running total by day, ${days.length} days`}>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={days} margin={{ top: 4, right: 6, bottom: 0, left: 0 }}>
+              <LineChart data={days} margin={{ top: 4, right: 6, bottom: 0, left: 0 }}>
                 <XAxis dataKey="day" tickFormatter={(d: string) => d.slice(5)} stroke="#64748b" fontSize={11} minTickGap={24} />
                 <YAxis tickFormatter={(v: number) => `${v.toFixed(0)}¢`} stroke="#64748b" fontSize={11} width={44} />
-                <Tooltip contentStyle={TIP} cursor={{ fill: "#1e293b" }}
-                         formatter={(v: number, _n: string, p: { payload?: { n: number } }) => [`${signed(v, 0)}¢ over ${p.payload?.n ?? "—"} trades`, "Day"]} />
+                <Tooltip contentStyle={TIP}
+                         formatter={(v: number, _n: string, p: { payload?: { n: number; c: number } }) =>
+                           [`${signed(v, 0)}¢ so far (that day ${signed(p.payload?.c ?? 0, 0)}¢ over ${p.payload?.n ?? "—"} trades)`, "Running total"]} />
                 <ReferenceLine y={0} stroke="#475569" />
-                <Bar dataKey="c" isAnimationActive={false}>
-                  {days.map((d) => <Cell key={d.day} fill={d.c >= 0 ? "#34d399" : "#fb7185"} fillOpacity={0.85} />)}
-                </Bar>
-              </BarChart>
+                <Line type="monotone" dataKey="t" dot={false} strokeWidth={1.75} isAnimationActive={false}
+                      stroke={(days.at(-1)?.t ?? 0) >= 0 ? "#34d399" : "#fb7185"} />
+              </LineChart>
             </ResponsiveContainer>
           </div>
-          <p className="text-[11px] text-slate-500">Each day's result, ¢ a contract summed · {days.length} days traded</p>
+          <p className="text-[11px] text-slate-500">Running total, ¢ a contract summed · {days.length} days traded</p>
         </>
       )}
     </div>

@@ -199,55 +199,95 @@ type SchedulePolicy = { backdated: BoardStats; forward: BoardStats; by_day: Reco
                         picks_today: Record<string, string[]> | string };
 type ScheduleBoardPayload = { generated_at?: string; forward_from?: string; policies?: Record<string, SchedulePolicy> };
 
-const statLine = (b: BoardStats) => (b.n === 0 || b.cents == null ? "no trades yet"
-  : `${b.n} · ${signed(b.cents)}¢${b.ci95_cents != null ? ` ±${b.ci95_cents.toFixed(1)}` : ""} · ${(b.usd ?? 0) >= 0 ? "+" : "−"}$${Math.abs(b.usd ?? 0).toFixed(2)}`);
+const LINE_COLORS = ["#34d399", "#38bdf8", "#a78bfa", "#fbbf24", "#94a3b8", "#f472b6", "#64748b", "#e2e8f0"];
+const ctsOf = (b: BoardStats) => (b.n === 0 || b.cents == null ? null : b.cents);
+const usdOf = (b: BoardStats) => `${(b.usd ?? 0) >= 0 ? "+" : "−"}$${Math.abs(b.usd ?? 0).toFixed(2)}`;
+const fmtC = (v: number | null) => (v == null ? "—" : `${signed(v)}¢`);
+const SCHED_COLS = "grid grid-cols-[minmax(0,1fr)_4.5rem_4.5rem_4rem] items-center gap-x-2";
+
+function StatBox({ label, value, tone, sub }: { label: string; value: string; tone?: string; sub: string }) {
+  return (
+    <div className="rounded-md bg-slate-950/60 px-2.5 py-2 ring-1 ring-slate-800">
+      <div className="text-[11px] text-slate-400">{label}</div>
+      <div className={`text-xl font-semibold tabular-nums sm:text-2xl ${tone ?? "text-slate-300"}`}>{value}</div>
+      <div className="truncate text-[11px] text-slate-500">{sub}</div>
+    </div>
+  );
+}
 
 /** The nightly oil schedule scoreboard (tradehub.research.schedule_board, Kevin 2026-12-13): the live
- *  time-of-day schedule and every paper version of it, one contract a trade. Forward leads once it has trades. */
+ *  time-of-day schedule and every paper version of it, one contract a trade. Kevin, 2026-12-14: boxed
+ *  numbers and one line per version, so it reads at a glance; a row opens only its extra detail. */
 function ScheduleBoardCard() {
   const board = useJson<ScheduleBoardPayload>("/api/oil/schedule-board");
   const rows = Object.entries(board?.policies ?? {});
   if (!rows.length) return null;
-  const head = (p: SchedulePolicy) => (p.forward.n > 0 ? p.forward : p.backdated);
   const live = rows[0][1];
-  const lead = head(live);
+  const lead = live.forward.n > 0 ? live.forward : live.backdated;
+  const days = [...new Set(rows.flatMap(([, p]) => Object.keys(p.by_day)))].sort();
+  const sums = rows.map(() => 0);
+  const cum = days.map((d) => Object.fromEntries([["d", d], ...rows.map(([, p], i) => [`p${i}`, +(sums[i] += p.by_day[d] ?? 0).toFixed(2)])]));
+  const lines = rows.map((_, i) => ({ key: `p${i}`, color: LINE_COLORS[i % LINE_COLORS.length], width: i === 0 ? 2.5 : 1.25 }));
+  const liveRe = ctsOf(live.backdated);
+  const best = rows.slice(1).filter(([, p]) => ctsOf(p.backdated) != null)
+    .sort(([, a], [, b]) => (ctsOf(b.backdated) ?? 0) - (ctsOf(a.backdated) ?? 0))[0];
+  const bestGap = best && liveRe != null ? ctsOf(best[1].backdated)! - liveRe : null;
+  const since = board?.forward_from ? new Date(`${board.forward_from}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "forward";
   return (
     <DashCard title="Oil schedule — live vs paper versions" meta={`${rows.length}`}
               value={lead.cents == null ? "—" : `${signed(lead.cents)}¢`} valueClass={toneOf(lead.cents) ?? "text-white"}
-              sub={`Live schedule, ${live.forward.n > 0 ? `${live.forward.n} trades since ${board?.forward_from}` : "replay (no forward trades yet)"}`}
+              sub={`a trade · ${live.forward.n > 0 ? `live, ${live.forward.n} trades since ${since}` : "replay (no live trades yet)"} · replay ${fmtC(liveRe)}`}
               detail={
                 <div>
-                  <p className="mb-2 text-xs text-slate-400">
-                    One contract a trade, after fees. Replay is Nov 30 – Dec 11 on recorded ticks; forward counts from{" "}
-                    {board?.forward_from}. Only the first row trades real money; the rest are paper. Click a row for its days.
-                  </p>
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 text-xs text-slate-500">
-                    <span>Version</span><span className="text-right">Forward</span><span className="text-right">Replay</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    <StatBox label={`Live since ${since}`} value={fmtC(ctsOf(live.forward))} tone={toneOf(ctsOf(live.forward))}
+                             sub={live.forward.n ? `a trade · ${live.forward.n} trades · ${usdOf(live.forward)}` : "no trades yet"} />
+                    <StatBox label="Replay, Nov 30 – Dec 11" value={fmtC(liveRe)} tone={toneOf(liveRe)}
+                             sub={`a trade · ${live.backdated.n} trades · ${usdOf(live.backdated)}`} />
+                    <StatBox label="Best paper version" value={bestGap == null ? "—" : bestGap > 0 ? `${signed(bestGap)}¢` : "Live leads"}
+                             tone={bestGap != null && bestGap > 0 ? "text-amber-300" : "text-emerald-300"}
+                             sub={bestGap == null ? "no paper trades yet" : bestGap > 0 ? `${best![0]} beats live on the replay` : "no version beats it on the replay"} />
+                  </div>
+                  <div className="mt-3" role="img" aria-label="Dollars summed by day, one line per version">
+                    <Spark data={cum} lines={lines} height={140} grid />
+                  </div>
+                  <p className="text-[11px] text-slate-500">$ summed by day, one contract a trade. Thick green line: the live schedule.</p>
+                  <div className={`${SCHED_COLS} mt-3 text-[11px] text-slate-500`}>
+                    <span>Version</span><span className="text-right">Since {since}</span><span className="text-right">Replay</span><span className="text-right">vs live</span>
                   </div>
                   <ul className="divide-y divide-slate-800/70">
-                    {rows.map(([name, p]) => {
-                      const days = Object.entries(p.by_day).map(([d, usd]) => ({ d, usd }));
+                    {rows.map(([name, p], i) => {
+                      const re = ctsOf(p.backdated), fw = ctsOf(p.forward);
+                      const gap = i === 0 || re == null || liveRe == null ? null : re - liveRe;
                       const picks = typeof p.picks_today === "string" ? p.picks_today
                         : Object.entries(p.picks_today).map(([k, v]) => `${k}: ${v.join(", ") || "sit out"}`).join(" · ");
                       return (
                         <li key={name}>
-                          <details className="group/row">
-                            <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 py-1.5 text-xs tabular-nums [&::-webkit-details-marker]:hidden">
-                              <span className="truncate text-slate-200">{name}</span>
-                              <span className={`text-right ${toneOf(p.forward.cents) ?? "text-slate-500"}`}>{statLine(p.forward)}</span>
-                              <span className={`text-right ${toneOf(p.backdated.cents) ?? "text-slate-500"}`}>{statLine(p.backdated)}</span>
+                          <details>
+                            <summary className={`${SCHED_COLS} cursor-pointer list-none py-1.5 text-xs tabular-nums [&::-webkit-details-marker]:hidden`}>
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: LINE_COLORS[i % LINE_COLORS.length] }} aria-hidden="true" />
+                                <span className={`truncate ${i === 0 ? "font-medium text-white" : "text-slate-200"}`}>{name}</span>
+                              </span>
+                              <span className={`text-right text-sm font-semibold ${toneOf(fw) ?? "text-slate-500"}`}>{fmtC(fw)}</span>
+                              <span className={`text-right text-sm font-semibold ${toneOf(re) ?? "text-slate-500"}`}>{fmtC(re)}</span>
+                              <span className={`text-right ${gap == null ? "text-slate-500" : toneOf(gap)}`}>{gap == null ? "—" : `${signed(gap)}¢`}</span>
                             </summary>
-                            <div className="pb-2">
-                              <MiniBars data={days} valueKey="usd" height={36} />
-                              <p className="mt-1 text-xs text-slate-500">$ per day · today: {picks}</p>
-                            </div>
+                            <p className="pb-2 pl-3.5 text-xs tabular-nums text-slate-400">
+                              Since {since}: {p.forward.n ? `${p.forward.n} trades, ${usdOf(p.forward)}${p.forward.ci95_cents != null ? `, ±${p.forward.ci95_cents.toFixed(1)}¢` : ""}` : "no trades yet"}
+                              {" "}· Replay: {p.backdated.n} trades, {usdOf(p.backdated)}{p.backdated.ci95_cents != null ? `, ±${p.backdated.ci95_cents.toFixed(1)}¢` : ""}
+                              {p.backdated.win_rate != null ? `, ${Math.round(p.backdated.win_rate * 100)}% won` : ""}
+                              <span className="block text-slate-500">Today: {picks}</span>
+                            </p>
                           </details>
                         </li>
                       );
                     })}
                   </ul>
                 </div>
-              } />
+              }>
+      {cum.length > 1 && <Spark data={cum} lines={[lines[0]]} height={40} />}
+    </DashCard>
   );
 }
 
