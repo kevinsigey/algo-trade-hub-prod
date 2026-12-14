@@ -175,3 +175,13 @@ def test_shadows_see_only_series_they_price():
     assert "KXWTI15M" in tr.SHADOW_SERIES and "KXBTC15M" in tr.SHADOW_SERIES
     assert "KXSOL15M" in tr.KALSHI_SERIES and "KXSOL15M" not in tr.SHADOW_SERIES
     assert "KXSOL15M" not in tr.RAW_SERIES
+
+
+def test_shadow_filter_takes_trades_and_tops_without_raising():
+    from tradehub.scripts.tick_recorder import TopBook, shadow_wants
+    trade = TopBook().apply({"type": "trade", "msg": {"market_ticker": "KXWTI15M-26DEC140930-30",
+                             "yes_price_dollars": "0.31", "count_fp": "5", "taker_side": "yes"}})
+    assert shadow_wants(trade)
+    assert shadow_wants({"tk": "KXBRENT15M-26DEC140930-30", "bid": 0.3, "ask": 0.32})
+    assert not shadow_wants({"tk": "KXNOPE15M-26DEC140930-30", "bid": 0.5, "ask": 0.51})
+    assert not shadow_wants({"trade": {"tk": "KXNOPE15M-26DEC140930-30"}})

@@ -346,6 +346,13 @@ def _ws_headers() -> dict:
     return headers
 
 
+def shadow_wants(top: dict) -> bool:
+    """A book top or a trade of a series the shadows decide. Trade frames carry their
+    ticker one level down; a KeyError here dropped the socket every trade (Dec 13-14)."""
+    tk = top.get("tk") or (top.get("trade") or {}).get("tk") or ""
+    return tk.split("-")[0] in SHADOW_SERIES
+
+
 async def run_kalshi(sink: Sink, top_sink: Sink, shadows: list[Shadow] = ()) -> None:
     backoff = 2.0
     while True:
@@ -390,7 +397,7 @@ async def run_kalshi(sink: Sink, top_sink: Sink, shadows: list[Shadow] = ()) -> 
                         continue
                     if top:
                         top_sink.write({"recv_ns": ns, **top})
-                        for shadow in shadows if top["tk"].split("-")[0] in SHADOW_SERIES else ():
+                        for shadow in shadows if shadow_wants(top) else ():
                             shadow.call(shadow.live.on_top, ns, top)
                             shadow.call(shadow.publish)
         except Exception as exc:  # noqa: BLE001
