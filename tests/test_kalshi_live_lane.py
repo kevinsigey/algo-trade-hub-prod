@@ -385,27 +385,39 @@ def test_second_pass_on_same_decision_places_nothing(db):
 
 def test_window_cap_counts_open_contracts(db):
     seed_rows(db, [order_row(series=GAS, target="kalshi:KXNATGAS15M-x",
-                             ticker="KXNATGAS15M-x", contracts_requested=1,
-                             contracts_filled=1,
+                             ticker="KXNATGAS15M-x", contracts_requested=2,
+                             contracts_filled=2,
                              window_close=(NOW + timedelta(minutes=10)).isoformat(),
                              created_at="2026-11-23T16:55:00+00:00")])
     seed_open(db, [decision(WTI, 0)])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    # The window already holds its one contract: nothing more goes in.
+    # The window already holds its two contracts: nothing more goes in.
     assert summary["placed"] == 0
     skips = [r for r in db.db[lane.ORDERS] if r["status"] == "skipped_cap"]
     assert len(skips) == 1 and skips[0]["skip_reason"] == "window_cap"
 
 
-def test_wti_and_brent_closing_together_are_one_bet(db):
-    # Stage 0 (2026-12-11): one contract per window across WTI and Brent.
+def test_wti_and_brent_closing_together_both_bet_up_to_two_contracts(db):
+    # Kevin, 2026-12-14: two contracts per window across WTI and Brent (was one, Stage 0).
+    seed_rows(db, [order_row(series=GAS, target="kalshi:KXNATGAS15M-x",
+                             ticker="KXNATGAS15M-x", contracts_requested=1,
+                             contracts_filled=1,
+                             window_close=(NOW + timedelta(minutes=10)).isoformat(),
+                             created_at="2026-11-23T16:55:00+00:00")])
     seed_open(db, [decision(WTI, 0), decision(BRENT, 1)])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
     assert summary["placed"] == 1 and len(portfolio.placed) == 1
     skips = [r for r in db.db[lane.ORDERS] if r["status"] == "skipped_cap"]
     assert [r["skip_reason"] for r in skips] == ["window_cap"]
+
+
+def test_an_empty_window_takes_both_wti_and_brent(db):
+    seed_open(db, [decision(WTI, 0), decision(BRENT, 1)])
+    portfolio = FakeLivePortfolio()
+    summary = lane.run_once(db, portfolio, NOW)
+    assert summary["placed"] == 2 and len(portfolio.placed) == 2
 
 
 def _state(db):
