@@ -106,8 +106,14 @@ describe("Strategies", () => {
     expect(within(view).getByText("frozen schedule, skip chasing fills")).toBeInTheDocument();
     expect(within(view).getByText("frozen schedule, skip chasing fills beats live on the replay")).toBeInTheDocument();
     expect(within(view).getByRole("img", { name: "Dollars summed by day, one line per version" })).toBeInTheDocument();
-    fireEvent.click(within(view).getByText("frozen schedule (live)"));
-    expect(within(view).getAllByText(/Replay: 131 trades, \+\$12\.83, ±7\.5¢, 60% won/).length).toBeGreaterThan(0);
+    const row = within(view).getByRole("button", { name: /frozen schedule, skip chasing fills/ });
+    fireEvent.click(row);
+    expect(row).toHaveAttribute("aria-pressed", "true");
+    const figs = within(view).getByRole("region", { name: "frozen schedule, skip chasing fills figures" });
+    expect(within(figs).getByText("60%")).toBeInTheDocument();
+    expect(within(figs).getByText("+2.1¢")).toBeInTheDocument();
+    fireEvent.click(row);
+    expect(within(view).queryByRole("region", { name: /figures$/ })).toBeNull();
   });
 
   it("orders the page: two live cards, the scoreboard, then the bottom cards; the old names are gone", async () => {
