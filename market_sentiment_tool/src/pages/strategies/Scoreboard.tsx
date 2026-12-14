@@ -7,6 +7,7 @@ import { Fig, PEEK } from "@/pages/portfolio/shared";
 
 export const signed = (v: number, digits = 1) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}`;
 export const usdPlain = (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const usdSigned = (v: number) => `${v >= 0 ? "+" : "−"}$${Math.abs(v).toFixed(2)}`;
 export const toneOf = (v: number | null | undefined) => (v == null ? undefined : v >= 0 ? "text-emerald-300" : "text-rose-300");
 
 interface BoardAccount { start: number; balance: number; drawdown: number; bust: boolean;
@@ -208,7 +209,7 @@ function AnswerBoxes({ m, compact = false }: { m: BoardModel; compact?: boolean 
 }
 
 /** One rule as a line: its average in bold, how far it sits from its market's model, and the three answers. */
-const LINE = "grid grid-cols-[minmax(0,1fr)_3.5rem_1.5rem_1.5rem_1.5rem] items-center gap-x-2 sm:grid-cols-[minmax(0,1fr)_4.5rem_4.5rem_2rem_2rem_2rem]";
+const LINE = "grid grid-cols-[minmax(0,1fr)_3.25rem_2.5rem_2.5rem_2.5rem] items-center gap-x-1.5 sm:grid-cols-[minmax(0,1fr)_4.5rem_4.5rem_4rem_4rem_4rem] sm:gap-x-2";
 
 function RuleLine({ r, base, vsLabel = "vs model" }: { r: Row; base?: number | null; vsLabel?: string }) {
   const [open, setOpen] = useState(false);
@@ -274,7 +275,7 @@ function Lines({ title, rows, base, head = "vs model" }: { title: string; rows: 
     <>
       <div className={`${LINE} border-t border-slate-800 px-3 pb-0.5 pt-2 text-[11px] text-slate-500 sm:px-4`} aria-hidden="true">
         <span className="font-medium text-slate-400">{title}</span><span className="text-right">Average</span>
-        <span className="hidden text-right sm:block">{head}</span><span className="text-center">1</span><span className="text-center">2</span><span className="text-center">3</span>
+        <span className="hidden text-right sm:block">{head}</span><span className="text-center" title="Making money? Average after fees above 0">Profit</span><span className="text-center" title="Clears the 2¢ bar? Even the unlucky end above +2¢">Over 2¢</span><span className="text-center" title="Real, not luck? 95%+ sure the edge is above 0">Real</span>
       </div>
       <ul aria-label={title} className="divide-y divide-slate-800/60">
         {rows.map((r) => <RuleLine key={r.id} r={r} base={base(r)} vsLabel={head} />)}
@@ -473,14 +474,15 @@ export function RuleRecord({ m }: { m: BoardModel }) {
         </div>
       )}
       {curve.length > 1 && <p className="text-[11px] text-slate-500">Balance by trade: {usdPlain(a.start)} start (dashed), 10% of the balance a trade</p>}
-      <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-1.5">
+      <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-1.5 sm:grid-cols-4">
+        <Fig label="Account now" value={usdPlain(a.balance)} className={toneOf(a.balance - a.start)} hint={`Simulated: started at ${usdPlain(a.start)}, 10% of the balance a trade`} />
         <Fig label="Win rate" value={m.wins == null || !m.trades ? "—" : `${Math.round((m.wins / m.trades) * 100)}%`}
              hint={m.wins == null ? undefined : `${m.wins} of ${m.trades} trades won`} />
         <Fig label="Return" value={`${signed(ret, 0)}%`} className={toneOf(ret)} />
         <Fig label="Peak" value={usdPlain(peak)} />
         <Fig label="Max drawdown" value={usdPlain(a.drawdown)} className="text-rose-300" />
-        <Fig label="Best day" value={best == null ? "—" : `${signed(best, 0)}¢`} className={toneOf(best)} hint="¢ a contract, summed over the day" />
-        <Fig label="Worst day" value={worst == null ? "—" : `${signed(worst, 0)}¢`} className={toneOf(worst)} hint="¢ a contract, summed over the day" />
+        <Fig label="Best day" value={best == null ? "—" : usdSigned(best / 100)} className={toneOf(best)} hint="One contract a trade, summed over the day" />
+        <Fig label="Worst day" value={worst == null ? "—" : usdSigned(worst / 100)} className={toneOf(worst)} hint="One contract a trade, summed over the day" />
       </dl>
       {days.length > 0 && (
         <>
@@ -488,17 +490,17 @@ export function RuleRecord({ m }: { m: BoardModel }) {
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={days} margin={{ top: 4, right: 6, bottom: 0, left: 0 }}>
                 <XAxis dataKey="day" tickFormatter={(d: string) => d.slice(5)} stroke="#64748b" fontSize={11} minTickGap={24} />
-                <YAxis tickFormatter={(v: number) => `${v.toFixed(0)}¢`} stroke="#64748b" fontSize={11} width={44} />
+                <YAxis tickFormatter={(v: number) => usdSigned(v / 100)} stroke="#64748b" fontSize={11} width={52} />
                 <Tooltip contentStyle={TIP}
                          formatter={(v: number, _n: string, p: { payload?: { n: number; c: number } }) =>
-                           [`${signed(v, 0)}¢ so far (that day ${signed(p.payload?.c ?? 0, 0)}¢ over ${p.payload?.n ?? "—"} trades)`, "Running total"]} />
+                           [`${usdSigned(v / 100)} so far (that day ${usdSigned((p.payload?.c ?? 0) / 100)} over ${p.payload?.n ?? "—"} trades)`, "Running total"]} />
                 <ReferenceLine y={0} stroke="#475569" />
                 <Line type="monotone" dataKey="t" dot={false} strokeWidth={1.75} isAnimationActive={false}
                       stroke={(days.at(-1)?.t ?? 0) >= 0 ? "#34d399" : "#fb7185"} />
               </LineChart>
             </ResponsiveContainer>
           </div>
-          <p className="text-[11px] text-slate-500">Running total, ¢ a contract summed · {days.length} days traded</p>
+          <p className="text-[11px] text-slate-500">Running total in $, one contract a trade · {days.length} days traded</p>
         </>
       )}
     </div>

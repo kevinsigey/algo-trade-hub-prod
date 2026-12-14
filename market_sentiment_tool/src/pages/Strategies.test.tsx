@@ -517,8 +517,9 @@ describe("RuleRecord", () => {
     expect(screen.getByText("75%")).toBeInTheDocument();
     expect(screen.getByText("+15%")).toBeInTheDocument();
     expect(screen.getByText("$24.00")).toBeInTheDocument();
-    expect(screen.getByText("+40¢")).toBeInTheDocument();
-    expect(screen.getByText("−20¢")).toBeInTheDocument();
+    expect(screen.getAllByText("+$0.40").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("−$0.20").length).toBeGreaterThan(0);
+    expect(screen.getByText("$23.00")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: /Running total by day, 2 days/ })).toBeInTheDocument();
   });
 });
