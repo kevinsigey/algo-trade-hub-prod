@@ -467,7 +467,7 @@ export function PerformanceDetail({ pilot }: { pilot: KalshiLivePilot }) {
   const axis = { fill: "#64748b", fontSize: 11 };
   return (
     <div className="space-y-3">
-      <div className="h-64 sm:h-80" role="img" aria-label="Live account value over time">
+      <div className="h-56 sm:h-64" role="img" aria-label="Live account value over time">
         {curve.length < 2 ? <p className="text-xs text-slate-500">Not enough points to chart yet.</p> : (
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={curve} margin={{ top: 8, right: 12, bottom: 4, left: 4 }}>
