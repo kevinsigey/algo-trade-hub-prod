@@ -255,6 +255,22 @@ def worst_payable(row: dict) -> float:
     return max_price(ps)
 
 
+def committed(r: dict) -> int:
+    """Contracts a row counts against the daily ceilings. Every claimed row
+    counts (skips claim 0): a failed or pending claim may have been
+    accepted with its response lost. Resolved rows count what filled: an
+    unfilled order spent nothing (Kevin, 2026-12-15 -- misses had used up
+    the $25 and skipped 23 signals)."""
+    key = "contracts_filled" if r["status"] in ("unfilled", "settled") else "contracts_requested"
+    return int(r.get(key) or 0)
+
+
+def spend_today(todays: list[dict]) -> tuple[int, float]:
+    """(contracts, dollars) today's rows hold against the daily ceilings."""
+    return (sum(committed(r) for r in todays),
+            sum(committed(r) * worst_payable(r) for r in todays))
+
+
 # -- reads / writes -----------------------------------------------------------
 
 def _select(supa, table: str, filters: dict, order: str | None = None,
@@ -1398,15 +1414,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
 
     stage3 = bool((state.get("stage3") or {}).get("unlocked"))
     by_key = {(r["series"], r["target"]): r for r in rows}
-    # Every claimed row counts (skips claim 0): a failed or pending claim
-    # may have been accepted with its response lost. Resolved rows count
-    # what filled: an unfilled order spent nothing (Kevin, 2026-12-15 --
-    # misses had used up the $25 and skipped 23 signals).
-    def committed(r: dict) -> int:
-        key = "contracts_filled" if r["status"] in ("unfilled", "settled") else "contracts_requested"
-        return int(r.get(key) or 0)
-    contracts_today = sum(committed(r) for r in todays)
-    notional_today = sum(committed(r) * worst_payable(r) for r in todays)
+    contracts_today, notional_today = spend_today(todays)
     open_by_window: dict[tuple, dict] = {}
     for r in rows:
         if r["status"] in ("pending", "placed", "filled"):
@@ -1868,6 +1876,11 @@ def build_scoreboard(supa, now: datetime) -> dict:
                          bool((state.get("stage3") or {}).get("unlocked"))},
         },
         "daily_stop_usd": DAILY_STOP_USD,
+        # The daily spend ceiling as the lane counts it; resets midnight ET.
+        "spend_limit_usd": max_notional_per_day_usd(),
+        "spend_today_usd": round(spend_today(
+            [r for r in all_rows if _dt(r["created_at"]) >= now.astimezone(ET).replace(
+                hour=0, minute=0, second=0, microsecond=0)])[1], 2),
         "floor_usd": FLOOR_USD,
         "orders": [{
             "id": r.get("id"), "created_at": r.get("created_at"),

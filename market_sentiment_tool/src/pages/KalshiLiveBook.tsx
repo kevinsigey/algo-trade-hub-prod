@@ -269,6 +269,8 @@ export function KalshiBox({ k }: { k: KalshiRead }) {
       </div>
     );
   }
+  const spendLeft = p.spend_limit_usd == null || p.spend_today_usd == null ? null
+    : Math.max(0, Math.round((p.spend_limit_usd - p.spend_today_usd) * 100) / 100);
   const rows: [string, string, string?, string?][] = [
     ["Live balance", money(p.balance), undefined, "Cash in the live Kalshi account."],
     ["P&L since start", signed(p.pnl_since_start), tone(p.pnl_since_start), "Live profit or loss since the pilot began."],
@@ -300,6 +302,12 @@ export function KalshiBox({ k }: { k: KalshiRead }) {
         <Meter label="Cash above the floor" now={p.balance == null ? null : p.balance - p.floor_usd} of={p.balance ?? 0}
                text={p.balance == null ? "—" : `${money(p.balance - p.floor_usd)} over ${money(p.floor_usd)}`}
                hint="Trading stops when the balance falls below the floor." bar="bg-rose-400" />
+        {spendLeft != null && (
+          <Meter label="Daily spend limit" now={spendLeft} of={p.spend_limit_usd ?? 0}
+                 text={`${money(spendLeft)} of ${money(p.spend_limit_usd)} left`}
+                 hint="Filled and open orders today; at $0 new orders skip until midnight ET, when it resets."
+                 bar="bg-sky-400" />
+        )}
       </div>
     </section>
   );

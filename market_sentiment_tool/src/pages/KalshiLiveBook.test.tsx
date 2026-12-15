@@ -51,6 +51,12 @@ describe("Kalshi live book", () => {
     expect(screen.getByRole("meter", { name: "Edge gate" })).toHaveAttribute("aria-valuemax", "150");
   });
 
+  it("meters what is left of the daily spend limit", async () => {
+    show({ ...PILOT, spend_limit_usd: 25, spend_today_usd: 18.4 });
+    expect(await screen.findByText("$6.60 of $25.00 left")).toBeInTheDocument();
+    expect(screen.getByRole("meter", { name: "Daily spend limit" })).toHaveAttribute("aria-valuenow", "6.6");
+  });
+
   it("shows a dash, not a line, with fewer than 2 account-value points", async () => {
     show({ ...PILOT, value_curve: [] });
     expect((await screen.findAllByText("$10.25")).length).toBeGreaterThanOrEqual(1);
