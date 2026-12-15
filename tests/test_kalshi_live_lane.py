@@ -469,9 +469,9 @@ def test_reenabling_after_a_stage_floor_halt_starts_a_new_stage(db):
     assert stage["start_usd"] == 46.0 and "floor_hit_at" not in stage
 
 
-def test_daily_stop_at_exactly_two_dollars(db):
+def test_daily_stop_at_exactly_four_dollars(db):
     seed_rows(db, [
-        order_row(status="settled", pnl=-1.20,
+        order_row(status="settled", pnl=-3.20,
                   created_at="2026-11-23T15:00:00+00:00"),
         order_row(status="settled", pnl=-0.80, target="kalshi:KXWTI15M-y",
                   ticker="KXWTI15M-y",
@@ -480,9 +480,19 @@ def test_daily_stop_at_exactly_two_dollars(db):
     seed_open(db, [decision()])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    assert summary["daily_stop"] == 2.0
+    assert summary["daily_stop"] == 4.0
     assert portfolio.placed == []
     assert any(a["evidence"]["event"] == "daily_stop" for a in alerts(db))
+
+
+def test_two_dollars_down_bets_one_contract(db):
+    seed_rows(db, [order_row(status="settled", pnl=-2.00, created_at="2026-11-23T15:00:00+00:00")])
+    seed_open(db, [decision()])
+    portfolio = FakeLivePortfolio()
+    summary = lane.run_once(db, portfolio, NOW)
+    assert summary["downshift"] == 2.0 and "daily_stop" not in summary
+    assert len(portfolio.placed) == 1 and portfolio.placed[0]["count"] == 1   # $1 at 40c would be 2
+    assert any(a["evidence"]["event"] == "downshift" for a in alerts(db))
 
 
 def test_daily_stop_nets_wins_against_losses(db):
@@ -826,13 +836,13 @@ def test_settles_wti_and_brent_observations(db, monkeypatch):
 
 def test_daily_stop_keys_on_settlement_session(db):
     # Placed 23:50 ET yesterday, settled 00:05 ET today: today's loss.
-    seed_rows(db, [order_row(status="settled", pnl=-2.00,
+    seed_rows(db, [order_row(status="settled", pnl=-4.00,
                              created_at="2026-11-23T04:50:00+00:00",
                              window_close="2026-11-23T05:05:00+00:00")])
     seed_open(db, [decision()])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    assert summary["daily_stop"] == 2.0
+    assert summary["daily_stop"] == 4.0
     assert portfolio.placed == []
 
 
@@ -864,13 +874,13 @@ def test_close_buffer_rechecked_after_claim(monkeypatch):
 
 def test_daily_stop_counts_delayed_settlement(db):
     # Window closed yesterday ET, settled (and the loss booked) today.
-    seed_rows(db, [order_row(status="settled", pnl=-2.00,
+    seed_rows(db, [order_row(status="settled", pnl=-4.00,
                              window_close="2026-11-22T20:00:00+00:00",
                              settled_at="2026-11-23T14:00:00+00:00")])
     seed_open(db, [decision()])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    assert summary["daily_stop"] == 2.0
+    assert summary["daily_stop"] == 4.0
     assert portfolio.placed == []
 
 
@@ -1524,19 +1534,30 @@ def test_schedule_covers_every_hour_once():
     assert sorted(hours) == list(range(24))
 
 
-def test_fast_decisions_ignore_metals_that_are_only_paper(tmp_path):
+def test_fast_decisions_take_gold_and_silver_no_only(tmp_path):
     import json
-    path = tmp_path / "trend_live.json"
-    ns = int((NOW.timestamp() - 3) * 1e9)
-    # 11:59:57 ET: the morning block, trend NO.
-    row = lambda tk, series: {"ticker": tk, "series": series, "side": "no", "p": 0.31,
-                              "cost": 0.6, "decided_ns": ns,
-                              "close_time": "2026-11-23T17:15:00+00:00"}
-    path.write_text(json.dumps({"decisions": [row("KXGOLD15M-26NOV231200-00", "KXGOLD15M"),
-                                              row("KXWTI15M-26NOV231200-00", WTI)]}))
-    assert lane.LIVE_SERIES == {"KXWTI15M", "KXBRENT15M"}
-    got = _REAL_FAST_OPEN(None, NOW, paths={"trend": str(path)})
-    assert [d["series"] for d in got] == [WTI]        # the fresh gold row never reaches the lane
+    # 11:59:57 ET: the morning block, trend NO (oil); metals take NO from either rule.
+    row = lambda tk, series, side="no", lag=3: {
+        "ticker": tk, "series": series, "side": side, "p": 0.31, "cost": 0.6,
+        "decided_ns": int((NOW.timestamp() - lag) * 1e9), "close_time": "2026-11-23T17:15:00+00:00"}
+    trend, side50 = tmp_path / "trend_live.json", tmp_path / "side50_live.json"
+    trend.write_text(json.dumps({"decisions": [
+        row("KXGOLD15M-26NOV231200-00", "KXGOLD15M", lag=2),
+        row("KXCOPPER15M-26NOV231200-00", "KXCOPPER15M"),
+        row("KXWTI15M-26NOV231200-00", WTI)]}))
+    side50.write_text(json.dumps({"decisions": [
+        row("KXGOLD15M-26NOV231200-00", "KXGOLD15M", lag=4),       # earlier: this one bets
+        row("KXSILVER15M-26NOV231200-00", "KXSILVER15M", side="yes"),
+        row("KXBRENT15M-26NOV231200-00", "KXBRENT15M")]}))
+    got = _REAL_FAST_OPEN(None, NOW, paths={"trend": str(trend), "side50": str(side50)})
+    assert [(d["series"], d["rule"]) for d in got] == [("KXGOLD15M", "side50"), (WTI, "trend")]
+    # copper, silver YES and the off-schedule Brent (side50) never reach the lane
+
+
+def test_metals_and_oil_have_separate_window_caps():
+    assert lane.window_key(WTI, "t") != lane.window_key("KXGOLD15M", "t")
+    assert lane.window_key(WTI, "t") == lane.window_key("KXBRENT15M", "t")
+    assert lane.window_key("KXSILVER15M", "t") == lane.window_key("KXGOLD15M", "t")
 
 
 def test_fast_decisions_ignore_crypto_that_is_only_paper(tmp_path):

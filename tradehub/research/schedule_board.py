@@ -25,7 +25,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from tradehub import oil_fifteen_rule as rule
-from tradehub.kalshi_live_lane import LIVE_SERIES, SCHEDULE
+from tradehub.kalshi_live_lane import OIL_SERIES, SCHEDULE
 from tradehub.research import side50_live_price as s
 
 ET = ZoneInfo("America/New_York")
@@ -60,13 +60,13 @@ def seed_trades(path: Path = SEED) -> list[dict]:
 
 def forward_trades(root: Path, cache: Path) -> list[dict]:
     decided = {k: s.shadow_decisions(root, k) for k in ("trend", "side50")}
-    tickers = sorted({t for d in decided.values() for t in d if s.series_of(t) in LIVE_SERIES})
+    tickers = sorted({t for d in decided.values() for t in d if s.series_of(t) in OIL_SERIES})
     results = s.fetch_results(tickers, cache)
     out = []
     for kind, ds in decided.items():
         for t, d in ds.items():
             snd = d.get("sends", {}).get(str(s.PRIMARY_DELAY), {})
-            if s.series_of(t) not in LIVE_SERIES or snd.get("status") != "bought" \
+            if s.series_of(t) not in OIL_SERIES or snd.get("status") != "bought" \
                     or results.get(t) not in ("yes", "no"):
                 continue
             x = trade(kind, t, d["side"], d["decided_ns"], snd["ask"], results[t],

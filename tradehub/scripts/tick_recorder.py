@@ -80,7 +80,7 @@ KEEP_DAYS = 7   # 2026-12-13: crypto added; the Mac archive pulls nightly and ke
 KEEP_FOREVER = ("side50", "trend")   # the paper shadows' decisions: tiny, and schedule_board reads them all
 # Each rule's open decisions, rewritten as they are made. The live lane reads one of them
 # (kalshi_live_lane.FAST_FILE); since 2026-12-10 that is the trend-agree file. It trades only
-# KXWTI15M / KXBRENT15M (kalshi_live_lane.LIVE_SERIES): the other series' decisions are paper.
+# oil on its schedule plus gold/silver NO (kalshi_live_lane.LIVE_SERIES); the rest is paper.
 LIVE_DECISIONS = {"side50": "side50_live.json", "trend": "trend_live.json"}
 RAW_KEEP_DAYS = 1   # 2026-12-12: raw kalshi roughly triples with six series; the disk was at 88%
 RAW_FEEDS = ("kalshi",)

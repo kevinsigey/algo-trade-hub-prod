@@ -96,7 +96,10 @@ WINDOW_CAP_CONTRACTS = 6     # under $45: contracts open in one window
 DOLLAR_BET_USD = 1.00        # under $45: each bet buys about this much...
 DOLLAR_BET_MAX = 3           # ...capped here, so 5-12c longshots don't buy 8-20
 WINDOW_CAP_PCT = 0.05        # at $45+: window cost cap, share of balance
-DAILY_STOP_USD = 2.00        # net settled session loss that stops new orders
+# Kevin, 2026-12-14: at a $2 net session loss bets drop to 1 contract for the rest of the
+# ET session; at $4 the session stops (was: stop at $2).
+DOWNSHIFT_USD = 2.00         # net settled session loss that sizes every bet at 1 contract
+DAILY_STOP_USD = 4.00        # net settled session loss that stops new orders
 FLOOR_USD = 5.00             # balance below this halts the lane
 STAGE_FLOOR_PCT = 0.80       # once %-sizing starts: halt below 80% of the stage-start balance
 GATE1_FILLS = 50             # execution check at this many live fills
@@ -448,8 +451,25 @@ def scheduled(at: datetime) -> tuple[str, str]:
 
 FAST_FRESHNESS = timedelta(seconds=15)
 # The recorder also decides natgas, gold, silver and copper (paper shadow, 2026-12-12). The live
-# lane trades this allow-list only; a KXGOLD15M row in a decision file is never sent.
-LIVE_SERIES = frozenset({"KXWTI15M", "KXBRENT15M"})
+# lane trades this allow-list only; a KXCOPPER15M row in a decision file is never sent.
+OIL_SERIES = frozenset({"KXWTI15M", "KXBRENT15M"})
+# Kevin, 2026-12-14: gold and silver NO live, from either live-price rule, at any hour the
+# recorder decides (it skips the halt). Old metals rule's paper NO, Nov 9-Dec 14: gold+silver
+# +9.4c a trade (n=201, +-6.2, 26 days); YES lost on all three metals; copper NO +1.7c, left out.
+METALS_NO_SERIES = frozenset({"KXGOLD15M", "KXSILVER15M"})
+LIVE_SERIES = OIL_SERIES | METALS_NO_SERIES
+
+
+def wanted(series: str, rule_name: str, side: str, decided: datetime) -> bool:
+    """Metals: NO from either rule. Oil: the time-of-day schedule's rule and side."""
+    if series in METALS_NO_SERIES:
+        return side == "no"
+    return scheduled(decided) == (rule_name, side)
+
+
+def window_key(series: str, close_time: str) -> tuple[str, bool]:
+    """The window cap's bucket: oil (WTI and Brent are nearly one bet) and metals apart."""
+    return close_time, series in METALS_NO_SERIES
 
 
 def fast_open_decisions(supa, now: datetime, paths: dict[str, str] | None = None) -> list[dict]:
@@ -469,7 +489,7 @@ def fast_open_decisions(supa, now: datetime, paths: dict[str, str] | None = None
                 decided = datetime.fromtimestamp(int(d["decided_ns"]) / 1e9, timezone.utc)
                 if not timedelta(0) <= now - decided <= FAST_FRESHNESS:
                     continue
-                if scheduled(decided) != (rule_name, d["side"]):
+                if not wanted(d["series"], rule_name, d["side"], decided):
                     continue
                 out.append({"series": d["series"], "target": f"kalshi:{d['ticker']}",
                             "ticker": d["ticker"], "side": d["side"], "cost": float(d["cost"]),
@@ -479,9 +499,14 @@ def fast_open_decisions(supa, now: datetime, paths: dict[str, str] | None = None
             except (KeyError, TypeError, ValueError):
                 continue
     out.sort(key=lambda d: d["frozen_at"])
-    return [d for d in out if d["series"] in LIVE_SERIES
-            and d["series"] not in PAUSED_SERIES
-            and d["side"] not in PAUSED_SIDES]
+    seen: set[str] = set()   # both rules can decide one metals ticker: the earlier one bets
+    keep = []
+    for d in out:
+        if d["series"] in LIVE_SERIES and d["series"] not in PAUSED_SERIES \
+                and d["side"] not in PAUSED_SIDES and d["ticker"] not in seen:
+            seen.add(d["ticker"])
+            keep.append(d)
+    return keep
 
 
 def raw_open_decisions(supa, now: datetime, *, side50: bool = True) -> list[dict]:
@@ -1361,6 +1386,15 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                      "Real money account."),
                evidence={"session": session, "session_loss": round(session_loss, 2)})
         return summary
+    downshift = session_loss >= DOWNSHIFT_USD
+    if downshift:
+        summary["downshift"] = round(session_loss, 2)
+        _alert(supa, target=f"downshift:{session.isoformat()}", event="downshift",
+               title="Kalshi live pilot: 1-contract bets for the rest of the day",
+               body=(f"Settled live losses this ET session reached ${session_loss:.2f} "
+                     f"(downshift: ${DOWNSHIFT_USD:.2f}). Bets are 1 contract until the next "
+                     f"session; new orders stop at ${DAILY_STOP_USD:.2f}. Real money account."),
+               evidence={"session": session.isoformat(), "session_loss": round(session_loss, 2)})
 
     stage3 = bool((state.get("stage3") or {}).get("unlocked"))
     by_key = {(r["series"], r["target"]): r for r in rows}
@@ -1371,10 +1405,10 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
     notional_today = sum(
         int(r.get("contracts_requested") or 0) * worst_payable(r)
         for r in todays)
-    open_by_window: dict[str, dict] = {}
+    open_by_window: dict[tuple, dict] = {}
     for r in rows:
         if r["status"] in ("pending", "placed", "filled"):
-            agg = open_by_window.setdefault(r["window_close"],
+            agg = open_by_window.setdefault(window_key(r["series"], r["window_close"]),
                                             {"contracts": 0, "cost": 0.0})
             n = int(r.get("contracts_filled") or r.get("contracts_requested") or 0)
             agg["contracts"] += n
@@ -1457,7 +1491,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                              "exchange_balance": sizing_balance,
                              "balance": balance})
             continue
-        contracts = size_contracts(sizing_balance, price, stage3)
+        contracts = 1 if downshift else size_contracts(sizing_balance, price, stage3)
         contracts = min(contracts, max_per_order(),
                         max_contracts_per_day() - contracts_today)
         if contracts < 1:
@@ -1475,7 +1509,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
             if contracts < 1:
                 skip("skipped_cap", "daily_notional_cap")
                 continue
-        window = open_by_window.setdefault(d["close_time"],
+        window = open_by_window.setdefault(window_key(d["series"], d["close_time"]),
                                            {"contracts": 0, "cost": 0.0})
         if sizing_balance < STAGE3_BALANCE:
             if window["contracts"] + contracts > WINDOW_CAP_CONTRACTS:
