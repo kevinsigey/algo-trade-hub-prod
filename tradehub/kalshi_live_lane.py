@@ -37,7 +37,7 @@ import itertools
 import math
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -86,7 +86,8 @@ ET = ZoneInfo("America/New_York")
 
 # The pilot's fixed terms (preregistration, issue #590).
 STAGE3_BALANCE = 45.0        # stage-3 sizing starts at this balance
-STAGE3_PCT = 0.02            # ...at 2% of balance per decision
+# Kevin, 2026-12-15: a flat $2 bet once unlocked (was 2% of balance).
+STAGE3_BET_USD = 2.00        # ...each bet buys about this much, up to CEILING_PER_ORDER
 # Kevin, 2026-12-11 (docs/superpowers/specs/2026-12-11-live-lane-stage0.md): WTI and
 # Brent closing together are nearly one bet, so one contract per window across both.
 # Kevin, 2026-12-14: two. Schedule board replay +$16.29 uncapped vs +$12.83 at one (same
@@ -95,7 +96,7 @@ STAGE3_PCT = 0.02            # ...at 2% of balance per decision
 WINDOW_CAP_CONTRACTS = 6     # under $45: contracts open in one window
 DOLLAR_BET_USD = 1.00        # under $45: each bet buys about this much...
 DOLLAR_BET_MAX = 3           # ...capped here, so 5-12c longshots don't buy 8-20
-WINDOW_CAP_PCT = 0.05        # at $45+: window cost cap, share of balance
+WINDOW_CAP_STAGE3_USD = 5.00 # once $2 bets start: window cost cap (two bets at worst payable)
 # Kevin, 2026-12-14: at a $2 net session loss bets drop to 1 contract for the rest of the
 # ET session; at $4 the session stops (was: stop at $2).
 DOWNSHIFT_USD = 2.00         # net settled session loss that sizes every bet at 1 contract
@@ -159,14 +160,14 @@ def taker_fee_usd(contracts: int, price: float) -> float:
 def size_contracts(balance_usd: float, ask: float, stage3_unlocked: bool) -> int:
     """Under a $45 balance, or until the 150-trade gate has passed: a $1 bet,
     floor($1 / ask) contracts, 1 to DOLLAR_BET_MAX (Kevin, 2026-12-14; was 1 contract).
-    After that: max(1, floor(2% of balance / ask))."""
+    After that: a $2 bet, max(1, floor($2 / ask)); CEILING_PER_ORDER caps it."""
     if balance_usd < STAGE3_BALANCE or not stage3_unlocked:
         if ask <= 0:
             return 1
         return max(1, min(DOLLAR_BET_MAX, math.floor(DOLLAR_BET_USD / ask + 1e-9)))
     if ask <= 0:
         return 1
-    return max(1, math.floor(STAGE3_PCT * balance_usd / ask))
+    return max(1, math.floor(STAGE3_BET_USD / ask + 1e-9))
 
 
 def _env_ceiling(name: str, ceiling: float) -> float:
@@ -186,14 +187,38 @@ def max_per_order() -> int:
                             CEILING_PER_ORDER))
 
 
-def max_contracts_per_day() -> int:
+def max_contracts_per_day(limit_usd: float = CEILING_PER_DAY_NOTIONAL_USD) -> int:
+    """Scales with the spend limit: 100 contracts at $25 (4 per dollar)."""
     return int(_env_ceiling("KALSHI_LIVE_MAX_CONTRACTS_PER_DAY",
-                            CEILING_PER_DAY_CONTRACTS))
+                            CEILING_PER_DAY_CONTRACTS * limit_usd / CEILING_PER_DAY_NOTIONAL_USD))
 
 
-def max_notional_per_day_usd() -> float:
-    return _env_ceiling("KALSHI_LIVE_MAX_NOTIONAL_PER_DAY_USD",
-                        CEILING_PER_DAY_NOTIONAL_USD)
+def max_notional_per_day_usd(limit_usd: float = CEILING_PER_DAY_NOTIONAL_USD) -> float:
+    return _env_ceiling("KALSHI_LIVE_MAX_NOTIONAL_PER_DAY_USD", limit_usd)
+
+
+# Kevin, 2026-12-15: the daily spend limit steps up $5 after each profitable ET session
+# and down $5 after each losing one, between $25 and $100, so a good run grows it
+# without a runaway week. Derived from settled history: no stored state.
+SPEND_RAMP_FROM = date(2026, 12, 16)
+SPEND_RAMP_STEP_USD = 5.00
+SPEND_RAMP_MAX_USD = 100.00
+
+
+def daily_spend_limit(rows: list[dict], today: date) -> float:
+    """The day's spend ceiling from the lane's settled P&L on earlier sessions."""
+    by_day: dict[date, float] = {}
+    for r in rows:
+        if r.get("lane") != LANE or r["status"] != "settled":
+            continue
+        day = _dt(r.get("settled_at") or r["window_close"]).astimezone(ET).date()
+        if SPEND_RAMP_FROM <= day < today:
+            by_day[day] = by_day.get(day, 0.0) + float(r.get("pnl") or 0)
+    limit = CEILING_PER_DAY_NOTIONAL_USD
+    for day in sorted(by_day):
+        step = SPEND_RAMP_STEP_USD if by_day[day] > 0 else -SPEND_RAMP_STEP_USD if by_day[day] < 0 else 0
+        limit = min(SPEND_RAMP_MAX_USD, max(CEILING_PER_DAY_NOTIONAL_USD, limit + step))
+    return limit
 
 
 def max_slippage() -> float:
@@ -1385,6 +1410,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                                            microsecond=0)
     todays = [r for r in rows if _dt(r["created_at"]) >= day_start]
     session = now.astimezone(ET).date()
+    spend_limit = daily_spend_limit(rows, session)
     settled_today = [r for r in rows if r["status"] == "settled"
                      and _dt(r.get("settled_at") or r["window_close"])
                      .astimezone(ET).date() == session]
@@ -1503,7 +1529,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
             continue
         contracts = 1 if downshift else size_contracts(sizing_balance, price, stage3)
         contracts = min(contracts, max_per_order(),
-                        max_contracts_per_day() - contracts_today)
+                        max_contracts_per_day(spend_limit) - contracts_today)
         if contracts < 1:
             skip("skipped_cap", "daily_contract_cap")
             continue
@@ -1513,7 +1539,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
         # limit can reach the cap, so reserving at the ask could let a
         # fill land a hard ceiling a few cents over its line.
         reserve = max_price(side_prob(d["model_prob"], d["side"]))
-        room = max_notional_per_day_usd() - notional_today
+        room = max_notional_per_day_usd(spend_limit) - notional_today
         if contracts * reserve > room:
             contracts = int(room // reserve) if reserve > 0 else 0
             if contracts < 1:
@@ -1521,14 +1547,14 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                 continue
         window = open_by_window.setdefault(window_key(d["series"], d["close_time"]),
                                            {"contracts": 0, "cost": 0.0})
-        if sizing_balance < STAGE3_BALANCE:
+        if sizing_balance < STAGE3_BALANCE or not stage3:
             if window["contracts"] + contracts > WINDOW_CAP_CONTRACTS:
                 contracts = WINDOW_CAP_CONTRACTS - window["contracts"]
                 if contracts < 1:
                     skip("skipped_cap", "window_cap")
                     continue
         else:
-            room_w = WINDOW_CAP_PCT * sizing_balance - window["cost"]
+            room_w = WINDOW_CAP_STAGE3_USD - window["cost"]
             if contracts * reserve > room_w:
                 contracts = int(room_w // reserve) if reserve > 0 else 0
                 if contracts < 1:
@@ -1877,7 +1903,8 @@ def build_scoreboard(supa, now: datetime) -> dict:
         },
         "daily_stop_usd": DAILY_STOP_USD,
         # The daily spend ceiling as the lane counts it; resets midnight ET.
-        "spend_limit_usd": max_notional_per_day_usd(),
+        "spend_limit_usd": max_notional_per_day_usd(
+            daily_spend_limit(all_rows, now.astimezone(ET).date())),
         "spend_today_usd": round(spend_today(
             [r for r in all_rows if _dt(r["created_at"]) >= now.astimezone(ET).replace(
                 hour=0, minute=0, second=0, microsecond=0)])[1], 2),

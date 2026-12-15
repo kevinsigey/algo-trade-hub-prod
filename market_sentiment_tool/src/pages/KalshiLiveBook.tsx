@@ -302,15 +302,15 @@ export function KalshiBox({ k }: { k: KalshiRead }) {
         <Meter label="Cash above the floor" now={p.balance == null ? null : p.balance - p.floor_usd} of={p.balance ?? 0}
                text={p.balance == null ? "—" : `${money(p.balance - p.floor_usd)} over ${money(p.floor_usd)}`}
                hint="Trading stops when the balance falls below the floor." bar="bg-rose-400" />
-        <Meter label="% sizing unlock" now={p.gates.edge.settled} of={p.gates.edge.bar}
+        <Meter label="$2 bets unlock" now={p.gates.edge.settled} of={p.gates.edge.bar}
                text={p.gates.edge.stage3_unlocked ? "Unlocked"
                  : `${p.gates.edge.settled}/${p.gates.edge.bar} trades · ${money(p.balance)}/$45`}
-               hint="Bets switch from $1 to a share of the balance once 150 live trades have settled with a positive edge and the balance is $45+."
+               hint="Bets switch from $1 to $2 once 150 live trades have settled with a positive edge and the balance is $45+."
                bar="bg-amber-400" />
         {spendLeft != null && (
           <Meter label="Daily spend limit" now={spendLeft} of={p.spend_limit_usd ?? 0}
                  text={`${money(spendLeft)} of ${money(p.spend_limit_usd)} left`}
-                 hint="Filled and open orders today; at $0 new orders skip until midnight ET, when it resets."
+                 hint="Filled and open orders today; at $0 new orders skip until midnight ET. The limit rises $5 after a profitable day and falls $5 after a losing one ($25–$100)."
                  bar="bg-sky-400" />
         )}
       </div>
