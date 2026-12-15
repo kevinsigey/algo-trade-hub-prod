@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { sessionToken } from "@/components/RequireAdmin";
 import { TradingToggle } from "@/components/TradingToggle";
@@ -116,7 +117,10 @@ const SCHEDULE_RULES: [number, number, string][] = [
 ];
 const etHour = (iso: string) =>
   Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date(iso)));
-export const ruleOf = (lane?: string | null, createdAt?: string | null) => {
+/** Gold and silver NO, from either live-price rule (Dec 14–). */
+const METALS_NO = new Set(["KXGOLD15M", "KXSILVER15M"]);
+export const ruleOf = (lane?: string | null, createdAt?: string | null, series?: string | null) => {
+  if (series && METALS_NO.has(series)) return "Metals NO (gold, silver)";
   if (!lane) return "—";
   if (lane === "live-schedule-v1" && createdAt) {
     const h = etHour(createdAt);
@@ -125,19 +129,25 @@ export const ruleOf = (lane?: string | null, createdAt?: string | null) => {
   return LANE_RULES[lane] ?? lane;
 };
 
-/** Fills and settled P&L per rule, in first-seen order. */
-export function byRule(orders: KalshiLivePilot["orders"]): { rule: string; fills: number; settled: number; pnl: number }[] {
-  const out = new Map<string, { rule: string; fills: number; settled: number; pnl: number }>();
+export type Tally = { rule: string; fills: number; won: number; settled: number; pnl: number };
+/** Fills, wins and settled P&L per key, in first-seen order. */
+export function tally(orders: KalshiLivePilot["orders"], keyOf: (o: Order) => string): Tally[] {
+  const out = new Map<string, Tally>();
   for (const o of orders) {
     if (o.contracts_filled <= 0) continue;
-    const r = ruleOf(o.lane, o.created_at);
-    const row = out.get(r) ?? { rule: r, fills: 0, settled: 0, pnl: 0 };
+    const r = keyOf(o);
+    const row = out.get(r) ?? { rule: r, fills: 0, won: 0, settled: 0, pnl: 0 };
     row.fills += 1;
-    if (o.pnl != null) { row.settled += 1; row.pnl += o.pnl; }
+    if (o.pnl != null) { row.settled += 1; row.pnl += o.pnl; if (o.pnl > 0) row.won += 1; }
     out.set(r, row);
   }
   return [...out.values()];
 }
+/** Fills and settled P&L per rule, in first-seen order. */
+export const byRule = (orders: KalshiLivePilot["orders"]) => tally(orders, (o) => ruleOf(o.lane, o.created_at, o.series));
+/** Per market and side ("Brent 15m · YES"): where the money is made. */
+export const byMarket = (orders: KalshiLivePilot["orders"]) =>
+  tally(orders, (o) => marketName({ ...o, ticker: "", fill_price: null }));
 
 export function OrdersTable({ orders }: { orders: KalshiLivePilot["orders"] }) {
   return (
@@ -155,7 +165,7 @@ export function OrdersTable({ orders }: { orders: KalshiLivePilot["orders"] }) {
             return (
               <tr key={String(o.id ?? o.ticker)} className="border-t border-slate-800/70">
                 <td className="py-1 pr-2 text-slate-400">{et(o.created_at)}</td>
-                <td className="py-1 pr-2 text-slate-300">{ruleOf(o.lane, o.created_at)}</td>
+                <td className="py-1 pr-2 text-slate-300">{ruleOf(o.lane, o.created_at, o.series)}</td>
                 <td className="py-1 pr-2 font-semibold text-white">{o.ticker}</td>
                 <td className="py-1 pr-2 text-slate-200">{o.side.toUpperCase()}</td>
                 <td className="py-1 pr-2 text-slate-200">
@@ -406,6 +416,80 @@ export function pnlCurve(orders: Order[]): { t: string; cum: number }[] {
     .map((o) => ({ t: String(o.window_close ?? o.created_at ?? ""), cum: (cum += o.pnl as number) }));
 }
 
+/** One results table: best P&L first, five rows, Show all for the rest. */
+function ResultTable({ title, head, rows }: { title: string; head: string; rows: Tally[] }) {
+  const [all, setAll] = useState(false);
+  const sorted = [...rows].sort((a, b) => b.pnl - a.pnl);
+  const shown = all ? sorted : sorted.slice(0, PEEK);
+  const th = "pb-1 text-right font-normal";
+  return (
+    <section aria-label={title} className="rounded-xl border border-slate-800 p-3">
+      <h4 className="mb-2 text-xs font-semibold text-slate-300">{title}</h4>
+      <table className="w-full text-xs tabular-nums">
+        <thead><tr className="text-left text-[11px] text-slate-500">
+          <th className="pb-1 font-normal">{head}</th>
+          <th className={th} title="Filled orders">Trades</th>
+          <th className={th} title="Winners over settled trades">Won</th>
+          <th className={th} title="Settled P&L after fees">P&amp;L</th>
+          <th className={th} title="Settled P&L per settled trade">Per trade</th>
+        </tr></thead>
+        <tbody>
+          {shown.map((r) => {
+            const v = r.settled ? r.pnl : null;
+            return (
+              <tr key={r.rule} className="border-t border-slate-800/60">
+                <td className="py-1 pr-2 text-slate-300">{r.rule}</td>
+                <td className="py-1 text-right text-slate-300">{r.fills}</td>
+                <td className="py-1 text-right text-slate-300">{r.settled ? `${r.won}/${r.settled}` : "—"}</td>
+                <td className={`py-1 text-right font-semibold ${tone(v)}`}>{signed(v)}</td>
+                <td className={`py-1 text-right ${tone(v)}`}>{signed(v == null ? null : v / r.settled)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {sorted.length > PEEK && (
+        <button type="button" onClick={() => setAll((x) => !x)} aria-expanded={all}
+                className="mt-1 text-xs font-medium text-slate-400 hover:text-white">
+          {all ? "Show fewer" : `Show all ${sorted.length}`}
+        </button>
+      )}
+    </section>
+  );
+}
+
+const DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" });
+
+/** The Performance card opened: the account value in detail, the pilot's figures,
+ *  and where the money is made, by rule and by market. */
+export function PerformanceDetail({ pilot }: { pilot: KalshiLivePilot }) {
+  const curve = pilot.value_curve ?? [];
+  const axis = { fill: "#64748b", fontSize: 11 };
+  return (
+    <div className="space-y-3">
+      <div className="h-64 sm:h-80" role="img" aria-label="Live account value over time">
+        {curve.length < 2 ? <p className="text-xs text-slate-500">Not enough points to chart yet.</p> : (
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={curve} margin={{ top: 8, right: 12, bottom: 4, left: 4 }}>
+              <CartesianGrid vertical={false} stroke="#1e293b" strokeDasharray="3 3" />
+              <XAxis dataKey="t" tickFormatter={(t: string) => DAY.format(new Date(t))} minTickGap={40} tick={axis} stroke="#334155" />
+              <YAxis domain={["auto", "auto"]} tickFormatter={(v: number) => `$${v.toFixed(0)}`} width={40} tick={axis} stroke="#334155" />
+              <Tooltip contentStyle={{ background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}
+                       labelFormatter={(t) => et(String(t))} formatter={(v) => [money(Number(v)), "Account value"]} />
+              <Line type="monotone" dataKey="usd" stroke="#34d399" strokeWidth={2} dot={false} isAnimationActive={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+      <LivePilotCard pilot={pilot} />
+      <div className="grid gap-3 lg:grid-cols-2">
+        <ResultTable title="By rule" head="Rule" rows={byRule(pilot.orders)} />
+        <ResultTable title="By market" head="Market" rows={byMarket(pilot.orders)} />
+      </div>
+    </div>
+  );
+}
+
 /** Kalshi's two main cards, in the same frame as the paper books: Performance
  * (the pilot's P&L curve and progress) and Positions (open positions and recent
  * fills). No Trade card. */
@@ -429,7 +513,7 @@ export function KalshiMain({ k, open: open_ }: { k: KalshiRead; open?: "performa
                 sub={<>account value · <span className={tone(p.pnl_since_start)}>{signed(p.pnl_since_start)}</span> P&amp;L since start</>}
                 meta={<span className={REAL_MONEY_BADGE}>REAL MONEY</span>}
                 hint="The live pilot's scoreboard: P&L, fills and the two gates it must clear"
-                defaultOpen={open_ === "performance"} detailTitle="Live pilot" detail={<LivePilotCard pilot={p} />}>
+                defaultOpen={open_ === "performance"} detailTitle="Live pilot" detail={<PerformanceDetail pilot={p} />}>
         <div className="relative min-h-[150px] flex-1"
              title="The live account's value: cash plus open positions at market (cash only before Dec 8).">
           <div className="absolute inset-0">
