@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router-dom";
 
 import Portfolio from "@/pages/Portfolio";
+import { valueInRange } from "@/pages/KalshiLiveBook";
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
@@ -190,5 +191,23 @@ describe("Didn't fill reasons", () => {
     expect(missReason(missed)).toBe("ioc unfilled");
     expect(missCounts([refused, refused, missed])).toEqual([
       { reason: "refused: insufficient balance", n: 2 }, { reason: "ioc unfilled", n: 1 }]);
+  });
+});
+
+describe("valueInRange", () => {
+  const curve = [
+    { t: "2026-12-01T15:00:00Z", usd: 10 },
+    { t: "2026-12-14T15:00:00Z", usd: 20 },
+    { t: "2026-12-15T04:00:00Z", usd: 21 },   // Dec 14, 11 PM ET: yesterday
+    { t: "2026-12-15T14:00:00Z", usd: 24 },   // Dec 15, 9 AM ET
+    { t: "2026-12-15T17:00:00Z", usd: 26 },
+  ];
+  const now = new Date("2026-12-15T18:00:00Z");  // 1 PM ET
+  it("Today starts at midnight ET, carrying in the last point before it", () => {
+    expect(valueInRange(curve, "Today", now).map((p) => p.usd)).toEqual([21, 24, 26]);
+  });
+  it("1W keeps a week plus the carried-in point; All keeps everything", () => {
+    expect(valueInRange(curve, "1W", now).map((p) => p.usd)).toEqual([10, 20, 21, 24, 26]);
+    expect(valueInRange(curve, "All", now)).toHaveLength(5);
   });
 });
