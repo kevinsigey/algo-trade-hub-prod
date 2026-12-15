@@ -1740,3 +1740,16 @@ def test_scoreboard_shows_todays_spend_against_the_limit(db):
     board = lane.build_scoreboard(db, NOW)
     assert board["spend_limit_usd"] == 25.0
     assert board["spend_today_usd"] == 0.80
+
+
+def test_value_history_thins_old_points_to_one_per_15_minutes():
+    """Kevin, 2026-12-15: a week of cent moves nearly filled the 5,000 cap.
+    Points older than 2 days keep the last value per 15-minute window."""
+    old = [{"at": (NOW - timedelta(days=3, minutes=m)).isoformat(), "usd": 10 + m / 100}
+           for m in range(30, 0, -1)]  # 30 one-minute points, 3 days ago
+    recent = [{"at": (NOW - timedelta(minutes=m)).isoformat(), "usd": 20 + m / 100}
+              for m in range(30, 0, -1)]
+    h = lane._value_history({"value_history": {"points": old + recent}}, 25.0, NOW)
+    assert len(h) - 31 in (2, 3)          # 30 old minutes span 2-3 windows; recent kept whole
+    assert h[-1]["usd"] == 25.0
+    assert [p["at"] for p in h] == sorted(p["at"] for p in h)

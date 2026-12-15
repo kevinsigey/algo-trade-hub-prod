@@ -475,6 +475,20 @@ const DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", mon
 
 /** The Performance card opened: the account value in detail, the pilot's figures,
  *  and where the money is made, by rule and by market. */
+const withMs = (curve: { t: string; usd: number }[]) => curve.map((p) => ({ ...p, ms: Date.parse(p.t) }));
+
+/** Midnight-ET ticks, one per day the curve spans. */
+function dayTicks(curve: { ms: number }[]): number[] {
+  if (curve.length < 2) return [];
+  const out: number[] = [];
+  const seen = new Set<string>();
+  for (let ms = curve[0].ms; ms <= curve[curve.length - 1].ms; ms += 3_600_000) {
+    const d = DAY.format(new Date(ms));
+    if (!seen.has(d)) { seen.add(d); out.push(ms); }
+  }
+  return out;
+}
+
 export const VALUE_RANGES = ["Today", "1W", "1M", "All"] as const;
 export type ValueRange = (typeof VALUE_RANGES)[number];
 const HOUR = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
@@ -498,7 +512,7 @@ export function valueInRange(curve: { t: string; usd: number }[], range: ValueRa
 export function PerformanceDetail({ pilot, range = "All", onRange }: {
   pilot: KalshiLivePilot; range?: ValueRange; onRange?: (r: ValueRange) => void;
 }) {
-  const curve = useMemo(() => valueInRange(pilot.value_curve ?? [], range), [pilot.value_curve, range]);
+  const curve = useMemo(() => withMs(valueInRange(pilot.value_curve ?? [], range)), [pilot.value_curve, range]);
   const tick = range === "Today" ? HOUR : DAY;
   const axis = { fill: "#64748b", fontSize: 11 };
   return (
@@ -509,11 +523,13 @@ export function PerformanceDetail({ pilot, range = "All", onRange }: {
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={curve} margin={{ top: 8, right: 12, bottom: 4, left: 4 }}>
               <CartesianGrid vertical={false} stroke="#1e293b" strokeDasharray="3 3" />
-              <XAxis dataKey="t" tickFormatter={(t: string) => tick.format(new Date(t))} minTickGap={40} tick={axis} stroke="#334155" />
+              <XAxis dataKey="ms" type="number" scale="time" domain={["dataMin", "dataMax"]}
+                     ticks={range === "Today" ? undefined : dayTicks(curve)}
+                     tickFormatter={(ms: number) => tick.format(new Date(ms))} minTickGap={24} tick={axis} stroke="#334155" />
               <YAxis domain={["auto", "auto"]} tickFormatter={(v: number) => `$${v.toFixed(0)}`} width={40} tick={axis} stroke="#334155" />
               <Tooltip contentStyle={{ background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}
-                       labelFormatter={(t) => et(String(t))} formatter={(v) => [money(Number(v)), "Account value"]} />
-              <Line type="monotone" dataKey="usd" stroke="#34d399" strokeWidth={2} dot={false} isAnimationActive={false} />
+                       labelFormatter={(ms) => et(new Date(Number(ms)).toISOString())} formatter={(v) => [money(Number(v)), "Account value"]} />
+              <Line type="stepAfter" dataKey="usd" stroke="#34d399" strokeWidth={2} dot={false} isAnimationActive={false} />
             </LineChart>
           </ResponsiveContainer>
         )}
@@ -543,7 +559,7 @@ export function KalshiMain({ k, open: open_ }: { k: KalshiRead; open?: "performa
   const lost = fills.filter((o) => o.pnl != null && o.pnl <= 0).length;
   const open = fills.filter((o) => o.pnl == null).length;
   const settledPnl = curve.length ? curve[curve.length - 1].cum : null;
-  const valueCurve = valueInRange(p.value_curve ?? [], range);
+  const valueCurve = withMs(valueInRange(p.value_curve ?? [], range));
   const accountValue = p.balance == null ? null : p.balance + (p.positions_usd ?? 0);
   return (
     <div className="grid flex-1 gap-2 lg:grid-cols-2">
@@ -559,7 +575,7 @@ export function KalshiMain({ k, open: open_ }: { k: KalshiRead; open?: "performa
         <div className="relative min-h-[150px] flex-1"
              title="The live account's value: cash plus open positions at market (cash only before Dec 8).">
           <div className="absolute inset-0">
-            <Spark data={valueCurve} height="100%" grid live={{ key: "usd", pulse: p.state === "live" }}
+            <Spark data={valueCurve} height="100%" grid x="ms" curve="stepAfter" live={{ key: "usd", pulse: p.state === "live" }}
                    lines={[{ key: "usd", color: "#34d399", width: 2 }]} />
           </div>
         </div>

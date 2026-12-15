@@ -352,7 +352,12 @@ def _balance_usd(portfolio) -> tuple[float, dict[int, float], float] | None:
     return float(got["balance"]) / 100.0, by_exchange, positions
 
 
-VALUE_HISTORY_MAX = 5000
+VALUE_HISTORY_MAX = 20000
+# Points older than this keep only the last value in each 15-minute window: every
+# window's settled trades still show as a step, but a week no longer fills the cap
+# (Kevin, 2026-12-15: 4,598 of 5,000 points in the first week).
+VALUE_THIN_AFTER = timedelta(days=2)
+VALUE_THIN_BUCKET_S = 15 * 60
 VALUE_HEARTBEAT = timedelta(hours=1)
 
 
@@ -364,7 +369,15 @@ def _value_history(state: dict, value: float, now: datetime) -> list[dict] | Non
     if hist and abs(hist[-1]["usd"] - value) < 0.005 and \
             now - _dt(hist[-1]["at"]) < VALUE_HEARTBEAT:
         return None
-    return (hist + [{"at": _iso(now), "usd": round(value, 2)}])[-VALUE_HISTORY_MAX:]
+    hist.append({"at": _iso(now), "usd": round(value, 2)})
+    cutoff = now - VALUE_THIN_AFTER
+    old = {}
+    for p in hist:
+        t = _dt(p["at"])
+        if t < cutoff:
+            old[int(t.timestamp()) // VALUE_THIN_BUCKET_S] = p  # last point in the window wins
+    recent = [p for p in hist if _dt(p["at"]) >= cutoff]
+    return (list(old.values()) + recent)[-VALUE_HISTORY_MAX:]
 
 
 def _exchange_balance(portfolio, ticker: str, total: float,
