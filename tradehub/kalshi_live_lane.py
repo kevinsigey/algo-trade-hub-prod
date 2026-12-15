@@ -96,7 +96,10 @@ WINDOW_CAP_CONTRACTS = 6     # under $45: contracts open in one window
 DOLLAR_BET_USD = 1.00        # under $45: each bet buys about this much...
 DOLLAR_BET_MAX = 3           # ...capped here, so 5-12c longshots don't buy 8-20
 WINDOW_CAP_PCT = 0.05        # at $45+: window cost cap, share of balance
-DAILY_STOP_USD = 2.00        # net settled session loss that stops new orders
+# Kevin, 2026-12-14: at a $2 net session loss bets drop to 1 contract for the rest of the
+# ET session; at $4 the session stops (was: stop at $2).
+DOWNSHIFT_USD = 2.00         # net settled session loss that sizes every bet at 1 contract
+DAILY_STOP_USD = 4.00        # net settled session loss that stops new orders
 FLOOR_USD = 5.00             # balance below this halts the lane
 STAGE_FLOOR_PCT = 0.80       # once %-sizing starts: halt below 80% of the stage-start balance
 GATE1_FILLS = 50             # execution check at this many live fills
@@ -1383,6 +1386,15 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                      "Real money account."),
                evidence={"session": session, "session_loss": round(session_loss, 2)})
         return summary
+    downshift = session_loss >= DOWNSHIFT_USD
+    if downshift:
+        summary["downshift"] = round(session_loss, 2)
+        _alert(supa, target=f"downshift:{session.isoformat()}", event="downshift",
+               title="Kalshi live pilot: 1-contract bets for the rest of the day",
+               body=(f"Settled live losses this ET session reached ${session_loss:.2f} "
+                     f"(downshift: ${DOWNSHIFT_USD:.2f}). Bets are 1 contract until the next "
+                     f"session; new orders stop at ${DAILY_STOP_USD:.2f}. Real money account."),
+               evidence={"session": session.isoformat(), "session_loss": round(session_loss, 2)})
 
     stage3 = bool((state.get("stage3") or {}).get("unlocked"))
     by_key = {(r["series"], r["target"]): r for r in rows}
@@ -1479,7 +1491,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                              "exchange_balance": sizing_balance,
                              "balance": balance})
             continue
-        contracts = size_contracts(sizing_balance, price, stage3)
+        contracts = 1 if downshift else size_contracts(sizing_balance, price, stage3)
         contracts = min(contracts, max_per_order(),
                         max_contracts_per_day() - contracts_today)
         if contracts < 1:

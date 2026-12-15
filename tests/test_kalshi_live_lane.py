@@ -469,9 +469,9 @@ def test_reenabling_after_a_stage_floor_halt_starts_a_new_stage(db):
     assert stage["start_usd"] == 46.0 and "floor_hit_at" not in stage
 
 
-def test_daily_stop_at_exactly_two_dollars(db):
+def test_daily_stop_at_exactly_four_dollars(db):
     seed_rows(db, [
-        order_row(status="settled", pnl=-1.20,
+        order_row(status="settled", pnl=-3.20,
                   created_at="2026-11-23T15:00:00+00:00"),
         order_row(status="settled", pnl=-0.80, target="kalshi:KXWTI15M-y",
                   ticker="KXWTI15M-y",
@@ -480,9 +480,19 @@ def test_daily_stop_at_exactly_two_dollars(db):
     seed_open(db, [decision()])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    assert summary["daily_stop"] == 2.0
+    assert summary["daily_stop"] == 4.0
     assert portfolio.placed == []
     assert any(a["evidence"]["event"] == "daily_stop" for a in alerts(db))
+
+
+def test_two_dollars_down_bets_one_contract(db):
+    seed_rows(db, [order_row(status="settled", pnl=-2.00, created_at="2026-11-23T15:00:00+00:00")])
+    seed_open(db, [decision()])
+    portfolio = FakeLivePortfolio()
+    summary = lane.run_once(db, portfolio, NOW)
+    assert summary["downshift"] == 2.0 and "daily_stop" not in summary
+    assert len(portfolio.placed) == 1 and portfolio.placed[0]["count"] == 1   # $1 at 40c would be 2
+    assert any(a["evidence"]["event"] == "downshift" for a in alerts(db))
 
 
 def test_daily_stop_nets_wins_against_losses(db):
@@ -826,13 +836,13 @@ def test_settles_wti_and_brent_observations(db, monkeypatch):
 
 def test_daily_stop_keys_on_settlement_session(db):
     # Placed 23:50 ET yesterday, settled 00:05 ET today: today's loss.
-    seed_rows(db, [order_row(status="settled", pnl=-2.00,
+    seed_rows(db, [order_row(status="settled", pnl=-4.00,
                              created_at="2026-11-23T04:50:00+00:00",
                              window_close="2026-11-23T05:05:00+00:00")])
     seed_open(db, [decision()])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    assert summary["daily_stop"] == 2.0
+    assert summary["daily_stop"] == 4.0
     assert portfolio.placed == []
 
 
@@ -864,13 +874,13 @@ def test_close_buffer_rechecked_after_claim(monkeypatch):
 
 def test_daily_stop_counts_delayed_settlement(db):
     # Window closed yesterday ET, settled (and the loss booked) today.
-    seed_rows(db, [order_row(status="settled", pnl=-2.00,
+    seed_rows(db, [order_row(status="settled", pnl=-4.00,
                              window_close="2026-11-22T20:00:00+00:00",
                              settled_at="2026-11-23T14:00:00+00:00")])
     seed_open(db, [decision()])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    assert summary["daily_stop"] == 2.0
+    assert summary["daily_stop"] == 4.0
     assert portfolio.placed == []
 
 
