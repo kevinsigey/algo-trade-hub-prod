@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { sessionToken } from "@/components/RequireAdmin";
 import { TradingToggle } from "@/components/TradingToggle";
 import { GET_JSON_TIMEOUT_MS, getJson } from "@/lib/getJson";
 import { fmtUsd, tone } from "@/lib/paperPortfolio";
-import { DashCard, Fig, PEEK, PeekRows, REFRESH_MS, Spark } from "@/pages/portfolio/shared";
+import { DashCard, Fig, PEEK, PeekRows, REFRESH_MS, Segments, Spark } from "@/pages/portfolio/shared";
 import type { FellShadowBlock, KalshiDemoPayload, KalshiLivePilot, KalshiLivePilotAdminOnly } from "@/lib/kalshiDemo";
 
 export const REAL_MONEY_BADGE = "rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300";
@@ -475,17 +475,41 @@ const DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", mon
 
 /** The Performance card opened: the account value in detail, the pilot's figures,
  *  and where the money is made, by rule and by market. */
-export function PerformanceDetail({ pilot }: { pilot: KalshiLivePilot }) {
-  const curve = pilot.value_curve ?? [];
+export const VALUE_RANGES = ["Today", "1W", "1M", "All"] as const;
+export type ValueRange = (typeof VALUE_RANGES)[number];
+const HOUR = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
+
+/** The value curve from the range's start (midnight ET for Today), keeping the
+ * last point before it so the line starts at the value carried in. */
+export function valueInRange(curve: { t: string; usd: number }[], range: ValueRange, now: Date = new Date()) {
+  if (range === "All") return curve;
+  let since: number;
+  if (range === "Today") {
+    const etNow = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
+    since = now.getTime() - (etNow.getTime() - new Date(etNow).setHours(0, 0, 0, 0));
+  } else {
+    since = now.getTime() - (range === "1W" ? 7 : 30) * 86_400_000;
+  }
+  const first = curve.findIndex((pt) => new Date(pt.t).getTime() >= since);
+  if (first === -1) return curve.slice(-1);
+  return curve.slice(Math.max(0, first - 1));
+}
+
+export function PerformanceDetail({ pilot, range = "All", onRange }: {
+  pilot: KalshiLivePilot; range?: ValueRange; onRange?: (r: ValueRange) => void;
+}) {
+  const curve = useMemo(() => valueInRange(pilot.value_curve ?? [], range), [pilot.value_curve, range]);
+  const tick = range === "Today" ? HOUR : DAY;
   const axis = { fill: "#64748b", fontSize: 11 };
   return (
     <div className="space-y-3">
+      {onRange && <div className="flex justify-end"><Segments<ValueRange> label="Chart range" options={VALUE_RANGES} value={range} onChange={onRange} /></div>}
       <div className="h-56 sm:h-64" role="img" aria-label="Live account value over time">
         {curve.length < 2 ? <p className="text-xs text-slate-500">Not enough points to chart yet.</p> : (
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={curve} margin={{ top: 8, right: 12, bottom: 4, left: 4 }}>
               <CartesianGrid vertical={false} stroke="#1e293b" strokeDasharray="3 3" />
-              <XAxis dataKey="t" tickFormatter={(t: string) => DAY.format(new Date(t))} minTickGap={40} tick={axis} stroke="#334155" />
+              <XAxis dataKey="t" tickFormatter={(t: string) => tick.format(new Date(t))} minTickGap={40} tick={axis} stroke="#334155" />
               <YAxis domain={["auto", "auto"]} tickFormatter={(v: number) => `$${v.toFixed(0)}`} width={40} tick={axis} stroke="#334155" />
               <Tooltip contentStyle={{ background: "#0f172a", border: "1px solid #334155", fontSize: 12 }}
                        labelFormatter={(t) => et(String(t))} formatter={(v) => [money(Number(v)), "Account value"]} />
@@ -507,6 +531,7 @@ export function PerformanceDetail({ pilot }: { pilot: KalshiLivePilot }) {
  * (the pilot's P&L curve and progress) and Positions (open positions and recent
  * fills). No Trade card. */
 export function KalshiMain({ k, open: open_ }: { k: KalshiRead; open?: "performance" | "positions" }) {
+  const [range, setRange] = useState<ValueRange>("All");
   const p = k.pilot;
   if (!p) return null;
   const orders = p.orders;
@@ -518,7 +543,7 @@ export function KalshiMain({ k, open: open_ }: { k: KalshiRead; open?: "performa
   const lost = fills.filter((o) => o.pnl != null && o.pnl <= 0).length;
   const open = fills.filter((o) => o.pnl == null).length;
   const settledPnl = curve.length ? curve[curve.length - 1].cum : null;
-  const valueCurve = p.value_curve ?? [];
+  const valueCurve = valueInRange(p.value_curve ?? [], range);
   const accountValue = p.balance == null ? null : p.balance + (p.positions_usd ?? 0);
   return (
     <div className="grid flex-1 gap-2 lg:grid-cols-2">
@@ -526,7 +551,11 @@ export function KalshiMain({ k, open: open_ }: { k: KalshiRead; open?: "performa
                 sub={<>account value · <span className={tone(p.pnl_since_start)}>{signed(p.pnl_since_start)}</span> P&amp;L since start</>}
                 meta={<span className={REAL_MONEY_BADGE}>REAL MONEY</span>}
                 hint="The live pilot's scoreboard: P&L, fills and the two gates it must clear"
-                defaultOpen={open_ === "performance"} detailTitle="Live pilot" detail={<PerformanceDetail pilot={p} />}>
+                defaultOpen={open_ === "performance"} detailTitle="Live pilot"
+                detail={<PerformanceDetail pilot={p} range={range} onRange={setRange} />}>
+        <div className="relative z-10 mb-1 flex justify-end">
+          <Segments<ValueRange> label="Performance range" options={VALUE_RANGES} value={range} onChange={setRange} />
+        </div>
         <div className="relative min-h-[150px] flex-1"
              title="The live account's value: cash plus open positions at market (cash only before Dec 8).">
           <div className="absolute inset-0">
