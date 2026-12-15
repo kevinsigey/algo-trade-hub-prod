@@ -601,6 +601,20 @@ def test_daily_notional_ceiling_skip(db, monkeypatch):
     assert row["skip_reason"] == "daily_notional_cap"
 
 
+def test_unfilled_orders_do_not_use_up_the_daily_caps(db, monkeypatch):
+    """Kevin, 2026-12-15: orders that never filled spent nothing, so they
+    no longer count toward the daily notional or contract ceilings."""
+    monkeypatch.setenv("KALSHI_LIVE_MAX_NOTIONAL_PER_DAY_USD", "1.00")
+    monkeypatch.setenv("KALSHI_LIVE_MAX_CONTRACTS_PER_DAY", "3")
+    seed_rows(db, [order_row(status="unfilled", contracts_requested=3,
+                             contracts_filled=0, target="kalshi:KXWTI15M-old",
+                             ticker="KXWTI15M-old", created_at=NOW.isoformat())])
+    seed_open(db, [decision()])
+    portfolio = FakeLivePortfolio()
+    lane.run_once(db, portfolio, NOW)
+    assert len(portfolio.placed) == 1
+
+
 def test_balance_unavailable_pauses_without_rows(db):
     portfolio = FakeLivePortfolio(balance_cents=None)
     seed_open(db, [decision()])
@@ -1257,12 +1271,12 @@ def test_adopted_recross_fill_marks_the_second_attempt(db):
     assert row["fill_price"] == 0.41 and "last_error" not in row
 
 
-def test_earlier_unfilled_claims_count_at_the_worst_payable(db, monkeypatch):
+def test_earlier_open_claims_count_at_the_worst_payable(db, monkeypatch):
     """CodeRabbit on PR #620: across passes, a claim with no known fill
     counts at frozen + cap, not its ask. .43 + .43 > .85 refuses; the old
     ask-based count (.40 + .43) would have placed."""
     monkeypatch.setenv("KALSHI_LIVE_MAX_NOTIONAL_PER_DAY_USD", "0.85")
-    seed_rows(db, [order_row(status="unfilled", live_ask=0.40, client_order_id="kl-old",
+    seed_rows(db, [order_row(status="placed", live_ask=0.40, client_order_id="kl-old",
                              created_at=NOW.isoformat())])
     portfolio = FakeLivePortfolio(balance_cents=1000)
     seed_open(db, [decision()])
