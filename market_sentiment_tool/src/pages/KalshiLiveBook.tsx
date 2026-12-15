@@ -310,7 +310,7 @@ export function KalshiBox({ k }: { k: KalshiRead }) {
         {spendLeft != null && (
           <Meter label="Daily spend limit" now={spendLeft} of={p.spend_limit_usd ?? 0}
                  text={`${money(spendLeft)} of ${money(p.spend_limit_usd)} left`}
-                 hint="Filled and open orders today; at $0 new orders skip until midnight ET. The limit rises $5 after a profitable day and falls $5 after a losing one ($25–$100)."
+                 hint="Filled and open orders this trading day (18:00 ET to 18:00 ET); at $0 new orders skip until 18:00 ET. The limit rises $5 after a profitable day and falls $5 after a losing one ($50–$150)."
                  bar="bg-sky-400" />
         )}
       </div>
