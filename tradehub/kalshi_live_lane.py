@@ -1399,12 +1399,14 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
     stage3 = bool((state.get("stage3") or {}).get("unlocked"))
     by_key = {(r["series"], r["target"]): r for r in rows}
     # Every claimed row counts (skips claim 0): a failed or pending claim
-    # may have been accepted with its response lost.
-    contracts_today = sum(int(r.get("contracts_requested") or 0)
-                          for r in todays)
-    notional_today = sum(
-        int(r.get("contracts_requested") or 0) * worst_payable(r)
-        for r in todays)
+    # may have been accepted with its response lost. Resolved rows count
+    # what filled: an unfilled order spent nothing (Kevin, 2026-12-15 --
+    # misses had used up the $25 and skipped 23 signals).
+    def committed(r: dict) -> int:
+        key = "contracts_filled" if r["status"] in ("unfilled", "settled") else "contracts_requested"
+        return int(r.get(key) or 0)
+    contracts_today = sum(committed(r) for r in todays)
+    notional_today = sum(committed(r) * worst_payable(r) for r in todays)
     open_by_window: dict[tuple, dict] = {}
     for r in rows:
         if r["status"] in ("pending", "placed", "filled"):
