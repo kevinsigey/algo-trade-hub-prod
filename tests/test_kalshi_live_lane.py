@@ -1699,3 +1699,22 @@ def test_the_lane_trades_trend_agree_from_the_recorders_trend_file():
     assert lane.SCHEDULE_FILES["trend"].endswith("trend_live.json")
     assert lane.SCHEDULE_FILES["side50"].endswith("side50_live.json")
     assert "time of day" in lane.RULE["name"].lower() and lane.RULE["since"] == "2026-12-12"
+
+
+def test_scoreboard_shows_todays_spend_against_the_limit(db):
+    """Kevin, 2026-12-15: the page meters the $25 daily spend, counted the
+    way the lane counts it -- fills at their price, misses at nothing,
+    yesterday not at all."""
+    seed_rows(db, [
+        order_row(status="settled", contracts_requested=2, contracts_filled=2,
+                  fill_price=0.40, pnl=1.0, outcome=1, target="kalshi:a", ticker="a",
+                  created_at=NOW.isoformat()),
+        order_row(status="unfilled", contracts_requested=3, contracts_filled=0,
+                  target="kalshi:b", ticker="b", created_at=NOW.isoformat()),
+        order_row(status="settled", contracts_requested=1, contracts_filled=1,
+                  fill_price=0.50, pnl=0.5, outcome=1, target="kalshi:c", ticker="c",
+                  created_at="2026-11-22T15:00:00+00:00"),
+    ])
+    board = lane.build_scoreboard(db, NOW)
+    assert board["spend_limit_usd"] == 25.0
+    assert board["spend_today_usd"] == 0.80

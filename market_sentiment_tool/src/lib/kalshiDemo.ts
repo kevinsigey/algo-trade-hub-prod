@@ -35,6 +35,9 @@ export interface KalshiLivePilot {
   };
   daily_stop_usd: number;
   floor_usd: number;
+  /** Today's spend against the daily limit (resets midnight ET); absent on old payloads. */
+  spend_limit_usd?: number;
+  spend_today_usd?: number;
   /** Skip-if-price-fell shadow (#625): display only, absent on old payloads. */
   fell_shadow?: {
     threshold: number;
