@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, XAxis, YAxis } from "recharts";
 
 import { FullView, Panel } from "@/components/Panel";
 import { sessionToken } from "@/components/RequireAdmin";
@@ -84,7 +84,7 @@ export function Fig({ label, value, className = "text-white", hint }: {
 
 /** A sparkline: one or more series, no axes. Decorative inside a card -- the
  * open view carries the readable chart. */
-export function Spark<T extends object>({ data, lines, height = 48, grid, live }: {
+export function Spark<T extends object>({ data, lines, height = 48, grid, live, x, curve = "monotone" }: {
   data: T[];
   lines: { key: keyof T & string; color: string; dashed?: boolean; width?: number }[];
   /** Pixels, or "100%" to fill a positioned parent. */
@@ -93,6 +93,10 @@ export function Spark<T extends object>({ data, lines, height = 48, grid, live }
   grid?: boolean;
   /** Mark the latest point of one line with an emerald dot, pulsing while `pulse`. */
   live?: { key: keyof T & string; pulse: boolean };
+  /** A numeric key (epoch ms) to space points by time instead of by index. */
+  x?: keyof T & string;
+  /** Line shape; "stepAfter" shows each change as a jump. */
+  curve?: "monotone" | "linear" | "stepAfter";
 }) {
   if (data.length < 2) return <div style={{ height }} className="flex items-center text-xs text-slate-500">—</div>;
   return (
@@ -100,9 +104,10 @@ export function Spark<T extends object>({ data, lines, height = 48, grid, live }
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={data} margin={{ top: 2, right: 0, bottom: 2, left: 0 }}>
           {grid && <CartesianGrid vertical={false} stroke={GRID_STROKE} strokeDasharray="3 3" />}
+          {x && <XAxis hide dataKey={x} type="number" scale="time" domain={["dataMin", "dataMax"]} />}
           <YAxis hide domain={["auto", "auto"]} />
           {lines.map((l) => (
-            <Line key={l.key} type="monotone" dataKey={l.key} stroke={l.color} strokeWidth={l.width ?? 1.5}
+            <Line key={l.key} type={curve} dataKey={l.key} stroke={l.color} strokeWidth={l.width ?? 1.5}
                   strokeDasharray={l.dashed ? "3 2" : undefined} dot={live?.key === l.key ? liveDot(data.length - 1, live.pulse) : false} isAnimationActive={false} connectNulls={false} />
           ))}
         </LineChart>
