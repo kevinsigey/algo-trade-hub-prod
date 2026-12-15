@@ -174,8 +174,30 @@ def test_sizing_table():
     assert lane.size_contracts(10.0, 0.33, False) == 3
     assert lane.size_contracts(10.0, 0.05, False) == 3   # capped
     assert lane.size_contracts(10.0, 0.70, False) == 1
-    assert lane.size_contracts(45.0, 0.40, True) == 2    # floor(0.90/0.40)
-    assert lane.size_contracts(200.0, 0.40, True) == 10
+    assert lane.size_contracts(45.0, 0.40, True) == 5    # $2 bet: floor(2/0.40)
+    assert lane.size_contracts(200.0, 0.40, True) == 5   # flat $2, not a share of balance
+    assert lane.size_contracts(45.0, 0.70, True) == 2
+
+
+def test_daily_spend_limit_steps_5_per_session_between_25_and_100():
+    """Kevin, 2026-12-15: +$5 after a profitable ET session, -$5 after a
+    losing one, from Dec 16, never under $25 or over $100."""
+    from datetime import date
+
+    def day(d, pnl, lane_=lane.LANE):
+        return order_row(status="settled", pnl=pnl, lane=lane_, target=f"kalshi:{d}{pnl}",
+                         settled_at=f"2026-12-{d:02d}T18:00:00+00:00")
+    rows = [day(15, 9.0),                  # before the ramp: ignored
+            day(16, 1.0), day(16, 0.5),    # +5 -> 30
+            day(17, 2.0),                  # +5 -> 35
+            day(18, -1.0),                 # -5 -> 30
+            day(19, 3.0, "live-raw-v1"),   # another lane: ignored
+            day(20, 4.0)]                  # today: not yet counted
+    assert lane.daily_spend_limit(rows, date(2026, 12, 20)) == 30.0
+    assert lane.daily_spend_limit([day(16, -1.0)], date(2026, 12, 20)) == 25.0
+    many = [day(d, 1.0) for d in range(16, 32)]
+    assert lane.daily_spend_limit(many, date(2027, 1, 5)) == 100.0
+    assert lane.max_contracts_per_day(30.0) == 120
 
 
 def test_ceilings_env_may_lower_never_raise(monkeypatch):

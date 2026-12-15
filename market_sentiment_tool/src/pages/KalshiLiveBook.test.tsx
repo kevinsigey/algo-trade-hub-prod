@@ -57,10 +57,10 @@ describe("Kalshi live book", () => {
     expect(screen.getByRole("meter", { name: "Daily spend limit" })).toHaveAttribute("aria-valuenow", "6.6");
   });
 
-  it("meters progress to percent sizing: settled trades and balance", async () => {
+  it("meters progress to $2 bets: settled trades and balance", async () => {
     show(PILOT);
     expect(await screen.findByText("1/150 trades · $10.25/$45")).toBeInTheDocument();
-    expect(screen.getByRole("meter", { name: "% sizing unlock" })).toHaveAttribute("aria-valuemax", "150");
+    expect(screen.getByRole("meter", { name: "$2 bets unlock" })).toHaveAttribute("aria-valuemax", "150");
   });
 
   it("shows a dash, not a line, with fewer than 2 account-value points", async () => {
