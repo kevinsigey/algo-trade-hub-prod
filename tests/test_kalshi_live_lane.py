@@ -168,9 +168,12 @@ def test_fee_rounds_up_per_order():
 
 
 def test_sizing_table():
-    assert lane.size_contracts(10.0, 0.40, False) == 1
-    assert lane.size_contracts(44.99, 0.40, True) == 1
-    assert lane.size_contracts(45.0, 0.40, False) == 1   # gate unpassed
+    assert lane.size_contracts(10.0, 0.40, False) == 2   # $1 bet: floor(1/0.40)
+    assert lane.size_contracts(44.99, 0.40, True) == 2
+    assert lane.size_contracts(45.0, 0.40, False) == 2   # gate unpassed: still $1 bets
+    assert lane.size_contracts(10.0, 0.33, False) == 3
+    assert lane.size_contracts(10.0, 0.05, False) == 3   # capped
+    assert lane.size_contracts(10.0, 0.70, False) == 1
     assert lane.size_contracts(45.0, 0.40, True) == 2    # floor(0.90/0.40)
     assert lane.size_contracts(200.0, 0.40, True) == 10
 
@@ -195,8 +198,9 @@ def test_guard_refusal_places_nothing(db):
     assert db.db.get(lane.ORDERS, []) == []
 
 
-def test_places_one_contract_under_45(db):
+def test_places_a_one_dollar_bet_under_45(db):
     portfolio = FakeLivePortfolio(balance_cents=1000)  # $10
+    portfolio.fill_count = "2.00"
     seed_open(db, [decision()])
     summary = lane.run_once(db, portfolio, NOW)
     assert summary["placed"] == 1 and summary["filled"] == 1
@@ -204,15 +208,15 @@ def test_places_one_contract_under_45(db):
     assert len(rows) == 1
     row = rows[0]
     assert row["status"] == "filled"
-    assert row["contracts_requested"] == 1
-    assert row["contracts_filled"] == 1
+    assert row["contracts_requested"] == 2      # $1 at a 40c ask
+    assert row["contracts_filled"] == 2
     # The fake's response carries no fill price, so the lane records the
     # limit as the worst case -- since the 2026-11-25 amendment that
     # limit is the ask + 1c (41c here), not the ask itself.
     assert portfolio.placed[0]["limit_price_cents"] == 41
     assert row["fill_price"] == 0.41
     assert row["attempts"] == 1 and row["filled_attempt"] == 1
-    assert row["fee_usd"] == 0.02
+    assert row["fee_usd"] == 0.04   # ceil(7% x 2 x 0.41 x 0.59)
     assert row["client_order_id"] == f"kl-{row['ticker']}"
     assert row["latency_s"] == 120.0
     assert any(a["evidence"]["event"] == "fill" for a in alerts(db))
@@ -385,24 +389,25 @@ def test_second_pass_on_same_decision_places_nothing(db):
 
 def test_window_cap_counts_open_contracts(db):
     seed_rows(db, [order_row(series=GAS, target="kalshi:KXNATGAS15M-x",
-                             ticker="KXNATGAS15M-x", contracts_requested=2,
-                             contracts_filled=2,
+                             ticker="KXNATGAS15M-x", contracts_requested=6,
+                             contracts_filled=6,
                              window_close=(NOW + timedelta(minutes=10)).isoformat(),
                              created_at="2026-11-23T16:55:00+00:00")])
     seed_open(db, [decision(WTI, 0)])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    # The window already holds its two contracts: nothing more goes in.
+    # The window already holds its six contracts: nothing more goes in.
     assert summary["placed"] == 0
     skips = [r for r in db.db[lane.ORDERS] if r["status"] == "skipped_cap"]
     assert len(skips) == 1 and skips[0]["skip_reason"] == "window_cap"
 
 
-def test_wti_and_brent_closing_together_both_bet_up_to_two_contracts(db):
-    # Kevin, 2026-12-14: two contracts per window across WTI and Brent (was one, Stage 0).
+def test_wti_and_brent_closing_together_share_six_contracts(db):
+    # Kevin, 2026-12-14: two $1 bets per window across WTI and Brent, six contracts in all.
+    # Four already open: WTI takes the last two, Brent is capped.
     seed_rows(db, [order_row(series=GAS, target="kalshi:KXNATGAS15M-x",
-                             ticker="KXNATGAS15M-x", contracts_requested=1,
-                             contracts_filled=1,
+                             ticker="KXNATGAS15M-x", contracts_requested=4,
+                             contracts_filled=4,
                              window_close=(NOW + timedelta(minutes=10)).isoformat(),
                              created_at="2026-11-23T16:55:00+00:00")])
     seed_open(db, [decision(WTI, 0), decision(BRENT, 1)])
