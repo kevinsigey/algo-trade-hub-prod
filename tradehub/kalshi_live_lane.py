@@ -91,7 +91,10 @@ STAGE3_PCT = 0.02            # ...at 2% of balance per decision
 # Brent closing together are nearly one bet, so one contract per window across both.
 # Kevin, 2026-12-14: two. Schedule board replay +$16.29 uncapped vs +$12.83 at one (same
 # cents a trade); the two bets share an outcome 42 of 44 windows, so a bad window loses double.
-WINDOW_CAP_CONTRACTS = 2     # under $45: contracts open in one window
+# Kevin, 2026-12-14: $1 bets of up to 3 contracts, so two bets fill six.
+WINDOW_CAP_CONTRACTS = 6     # under $45: contracts open in one window
+DOLLAR_BET_USD = 1.00        # under $45: each bet buys about this much...
+DOLLAR_BET_MAX = 3           # ...capped here, so 5-12c longshots don't buy 8-20
 WINDOW_CAP_PCT = 0.05        # at $45+: window cost cap, share of balance
 DAILY_STOP_USD = 2.00        # net settled session loss that stops new orders
 FLOOR_USD = 5.00             # balance below this halts the lane
@@ -151,11 +154,13 @@ def taker_fee_usd(contracts: int, price: float) -> float:
 
 
 def size_contracts(balance_usd: float, ask: float, stage3_unlocked: bool) -> int:
-    """The pilot's sizing table (preregistration): 1 contract under a
-    $45 balance, and 1 contract at any balance until the 150-trade gate
-    has passed; only then max(1, floor(2% of balance / ask))."""
+    """Under a $45 balance, or until the 150-trade gate has passed: a $1 bet,
+    floor($1 / ask) contracts, 1 to DOLLAR_BET_MAX (Kevin, 2026-12-14; was 1 contract).
+    After that: max(1, floor(2% of balance / ask))."""
     if balance_usd < STAGE3_BALANCE or not stage3_unlocked:
-        return 1
+        if ask <= 0:
+            return 1
+        return max(1, min(DOLLAR_BET_MAX, math.floor(DOLLAR_BET_USD / ask + 1e-9)))
     if ask <= 0:
         return 1
     return max(1, math.floor(STAGE3_PCT * balance_usd / ask))
