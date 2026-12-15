@@ -103,6 +103,27 @@ describe("Kalshi live book", () => {
     expect(within(screen.getByRole("table")).getByText("1.0¢")).toBeInTheDocument();
   });
 
+  it("the Performance full view charts the account and splits P&L by rule and by market", async () => {
+    const o = (id: number, series: string, side: string, pnl: number | null, created_at: string) => ({
+      ...PILOT.orders[0], id, series, side, pnl, created_at, ticker: `${series}-${id}`, lane: "live-schedule-v1" });
+    show({ ...PILOT, value_curve: [{ t: "2026-12-14T15:00:00Z", usd: 12 }, { t: "2026-12-14T16:00:00Z", usd: 13 }],
+           orders: [o(1, "KXWTI15M", "no", 0.6, "2026-12-14T16:00:00Z"),       // 11 ET: Trend NO (morning)
+                    o(2, "KXBRENT15M", "no", -0.2, "2026-12-14T16:30:00Z"),
+                    o(3, "KXGOLD15M", "no", 0.5, "2026-12-15T01:30:00Z"),       // metals, any hour
+                    o(4, "KXSILVER15M", "no", null, "2026-12-15T02:00:00Z")] });
+    fireEvent.click(await screen.findByRole("button", { name: "Open Performance" }));
+    expect(screen.getByRole("img", { name: "Live account value over time" })).toBeInTheDocument();
+    const rule = screen.getByRole("region", { name: "By rule" });
+    const morning = within(rule).getByText("Trend NO (morning)").closest("tr") as HTMLElement;
+    expect(within(morning).getByText("1/2")).toBeInTheDocument();
+    expect(within(morning).getByText("+$0.40")).toBeInTheDocument();
+    const metals = within(rule).getByText("Metals NO (gold, silver)").closest("tr") as HTMLElement;
+    expect(within(metals).getByText("2")).toBeInTheDocument();     // two trades, one settled
+    const market = screen.getByRole("region", { name: "By market" });
+    expect(within(market).getByText("Gold 15m · NO")).toBeInTheDocument();
+    expect(within(market).getByText("WTI 15m · NO")).toBeInTheDocument();
+  });
+
   it("the Performance full view shows the skip-if-price-fell shadow line", async () => {
     const block = (n: number) => ({ settled_fills: n, flagged: 1, flagged_pnl: -0.55, flagged_wins: 0,
                                     live_pnl: -1.1, shadow_pnl: -0.55 });
