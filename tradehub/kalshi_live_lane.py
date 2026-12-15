@@ -109,8 +109,9 @@ GATE2_TRADES = 150           # edge check at this many settled live trades
 
 # Hard ceilings in code. Env may lower, never raise.
 CEILING_PER_ORDER = 5
-CEILING_PER_DAY_CONTRACTS = 100
-CEILING_PER_DAY_NOTIONAL_USD = 25.0
+# Kevin, 2026-12-15: more trades while the whole system is tested ($25 -> $50, 100 -> 200).
+CEILING_PER_DAY_CONTRACTS = 200
+CEILING_PER_DAY_NOTIONAL_USD = 50.0
 CEILING_SLIPPAGE = 0.03
 
 # Execution amendment (Kevin, 2026-11-25, issue #619; preregistration
@@ -202,7 +203,22 @@ def max_notional_per_day_usd(limit_usd: float = CEILING_PER_DAY_NOTIONAL_USD) ->
 # without a runaway week. Derived from settled history: no stored state.
 SPEND_RAMP_FROM = date(2026, 12, 16)
 SPEND_RAMP_STEP_USD = 5.00
-SPEND_RAMP_MAX_USD = 100.00
+SPEND_RAMP_MAX_USD = 150.00
+# Kevin, 2026-12-15: the trading day runs 18:00 ET to 18:00 ET (Kalshi's evening
+# open), so evenings get a fresh limit instead of what the day left over. It is
+# named by the date it ends on.
+SESSION_START_HOUR = 18
+
+
+def session_of(at: datetime) -> date:
+    """The trading day an instant belongs to: 18:00 ET starts the next date's session."""
+    return (at.astimezone(ET) + timedelta(hours=24 - SESSION_START_HOUR)).date()
+
+
+def session_start(now: datetime) -> datetime:
+    """18:00 ET on the evening the current trading day began."""
+    d = session_of(now) - timedelta(days=1)
+    return datetime(d.year, d.month, d.day, SESSION_START_HOUR, tzinfo=ET)
 
 
 def daily_spend_limit(rows: list[dict], today: date) -> float:
@@ -211,7 +227,7 @@ def daily_spend_limit(rows: list[dict], today: date) -> float:
     for r in rows:
         if r.get("lane") != LANE or r["status"] != "settled":
             continue
-        day = _dt(r.get("settled_at") or r["window_close"]).astimezone(ET).date()
+        day = session_of(_dt(r.get("settled_at") or r["window_close"]))
         if SPEND_RAMP_FROM <= day < today:
             by_day[day] = by_day.get(day, 0.0) + float(r.get("pnl") or 0)
     limit = CEILING_PER_DAY_NOTIONAL_USD
@@ -1331,7 +1347,7 @@ def run_once(supa, portfolio, now: datetime) -> dict[str, Any]:
     try:
         state = _get_state(supa)
     except Exception as exc:  # noqa: BLE001 -- unread halt = halt this pass
-        session = now.astimezone(ET).date().isoformat()
+        session = session_of(now).isoformat()
         summary["halted"] = "state_unreadable"
         summary["errors"].append(f"state read: {exc}")
         _alert(supa, target=f"state-read:{session}", event="state_unreadable",
@@ -1419,14 +1435,12 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
     if _stage_floor(supa, state, balance, now, summary):
         return summary
 
-    day_start = now.astimezone(ET).replace(hour=0, minute=0, second=0,
-                                           microsecond=0)
+    day_start = session_start(now)
     todays = [r for r in rows if _dt(r["created_at"]) >= day_start]
-    session = now.astimezone(ET).date()
+    session = session_of(now)
     spend_limit = daily_spend_limit(rows, session)
     settled_today = [r for r in rows if r["status"] == "settled"
-                     and _dt(r.get("settled_at") or r["window_close"])
-                     .astimezone(ET).date() == session]
+                     and session_of(_dt(r.get("settled_at") or r["window_close"])) == session]
     # Net: the session's winners offset its losers (Kevin, 2026-12-08; it
     # had summed losing trades only, which stopped a day down 29c).
     session_loss = -sum(float(r.get("pnl") or 0) for r in settled_today)
@@ -1915,12 +1929,11 @@ def build_scoreboard(supa, now: datetime) -> dict:
                          bool((state.get("stage3") or {}).get("unlocked"))},
         },
         "daily_stop_usd": DAILY_STOP_USD,
-        # The daily spend ceiling as the lane counts it; resets midnight ET.
+        # The daily spend ceiling as the lane counts it; resets 18:00 ET.
         "spend_limit_usd": max_notional_per_day_usd(
-            daily_spend_limit(all_rows, now.astimezone(ET).date())),
+            daily_spend_limit(all_rows, session_of(now))),
         "spend_today_usd": round(spend_today(
-            [r for r in all_rows if _dt(r["created_at"]) >= now.astimezone(ET).replace(
-                hour=0, minute=0, second=0, microsecond=0)])[1], 2),
+            [r for r in all_rows if _dt(r["created_at"]) >= session_start(now)])[1], 2),
         "floor_usd": FLOOR_USD,
         "orders": [{
             "id": r.get("id"), "created_at": r.get("created_at"),
