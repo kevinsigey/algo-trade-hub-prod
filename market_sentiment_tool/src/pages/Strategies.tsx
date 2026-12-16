@@ -198,7 +198,10 @@ function FifteenWhereBlock() {
 type BoardStats = { n: number; cents?: number; ci95_cents?: number | null; usd?: number; win_rate?: number };
 type SchedulePolicy = { backdated: BoardStats; forward: BoardStats; by_day: Record<string, number>;
                         picks_today: Record<string, string[]> | string };
-type ScheduleBoardPayload = { generated_at?: string; forward_from?: string; policies?: Record<string, SchedulePolicy> };
+type MetalsRising = { from: string; all: BoardStats; kept: BoardStats; skipped: BoardStats;
+                      skipped_band?: { verdict: "promote" | "drop" | "inconclusive"; trades_at: number | null } };
+type ScheduleBoardPayload = { generated_at?: string; forward_from?: string; policies?: Record<string, SchedulePolicy>;
+                              metals_rising?: MetalsRising };
 
 // Eight versions need eight colours you can tell apart on slate: the live schedule keeps emerald.
 const LINE_COLORS = ["#34d399", "#38bdf8", "#f472b6", "#fbbf24", "#a78bfa", "#fb923c", "#2dd4bf", "#e2e8f0"];
@@ -337,6 +340,41 @@ function ScheduleBoardCard() {
               detail={<ScheduleDetail rows={rows} since={since} forwardFrom={board?.forward_from} />}>
       {spark.length > 1 && <Spark data={spark} lines={[{ key: "v", color: LINE_COLORS[0], width: 2 }]} height={40} />}
     </DashCard>
+  );
+}
+
+const RISING_VERDICT = {
+  drop: "Skipped bets aren't worth trading: the skip earns its keep",
+  promote: "Skipped bets make money: the skip would throw edge away",
+  inconclusive: "Not enough bets yet to call it",
+} as const;
+
+/** Paper shadow (Kevin, 2026-12-16): skip a gold/silver NO when the perp rose over the last 15 minutes.
+ *  Paper Nov 9-Dec 15: +1.8¢ a bet after a rise vs +15¢ otherwise; scored forward from Dec 16. */
+export function MetalsRisingCard({ m }: { m: MetalsRising | undefined }) {
+  if (!m) return null;
+  const sk = ctsOf(m.skipped), kp = ctsOf(m.kept);
+  const verdict = m.skipped_band?.verdict ?? "inconclusive";
+  const rows: [string, BoardStats][] = [["All metals NO", m.all], ["Kept (fell or flat)", m.kept], ["Skipped (rose)", m.skipped]];
+  return (
+    <DashCard title="Metals: skip NO after a 15-min rise" meta="paper"
+              value={sk == null ? "—" : `${signed(sk)}¢`} valueClass={toneOf(sk) ?? "text-white"}
+              sub={m.all.n === 0 ? `Paper, scoring from ${m.from} · updates nightly` : `skipped bets, a contract · kept ${fmtC(kp)} · ${m.all.n} bets`}
+              detail={
+                <div className="space-y-3 text-sm">
+                  <ul className="space-y-1">
+                    {rows.map(([label, b]) => (
+                      <li key={label} className="flex items-baseline justify-between gap-3 tabular-nums">
+                        <span className="text-slate-300">{label}</span>
+                        <span className="text-slate-500">{b.n} bets{b.win_rate == null ? "" : ` · ${Math.round(b.win_rate * 100)}% won`}</span>
+                        <span className={`w-16 text-right font-semibold ${toneOf(ctsOf(b)) ?? "text-slate-500"}`}>{fmtC(ctsOf(b))}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-slate-300">{RISING_VERDICT[verdict]}</p>
+                  <p className="text-xs text-slate-500">Paper only, live trading unchanged. Before Dec 16 (n=206): +1.8¢ a bet after a rise vs +15¢ otherwise.</p>
+                </div>
+              } />
   );
 }
 
@@ -611,6 +649,7 @@ function PilotCard() {
 export default function Strategies({ embedded = false }: { embedded?: boolean } = {}) {
   const [fifteenDone, setFifteenDone] = useState(false);
   const fifteen = useJson<FifteenPayload>("/api/oil/fifteen-rule", () => setFifteenDone(true));
+  const board = useJson<ScheduleBoardPayload>("/api/oil/schedule-board");
   const strike = useJson<{ settled?: number; hits?: number; hit_rate?: number | null; net_per_contract?: number | null;
                            by_segment?: Record<string, { settled: number; hits: number; net_per_contract: number | null }> }>("/api/oil/itm-record");
   const gaps = useJson<{ as_of?: string | null; entries_paused?: boolean;
@@ -1118,6 +1157,7 @@ export default function Strategies({ embedded = false }: { embedded?: boolean } 
         <DashCard title="How the 15-minute rule trades" sub="Rule, trade record, timing, every market"
                   detail={fifteenDetail} />
         <ResearchCard />
+        <MetalsRisingCard m={board?.metals_rising} />
         <DashCard title="What we learned" meta={`${LEARNED.length}`} sub={`${LEARNED[0].date} · ${LEARNED[0].text}`}
                   detail={
                     <ul className="space-y-2">

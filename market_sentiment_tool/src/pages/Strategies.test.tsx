@@ -540,3 +540,16 @@ describe("ModelVsKalshi", () => {
     expect(screen.getByText("model better")).toBeInTheDocument();
   });
 });
+
+describe("MetalsRisingCard", () => {
+  it("shows the skipped bets' cents and the verdict, and nothing without a block", async () => {
+    const { MetalsRisingCard } = await import("@/pages/Strategies");
+    const { container } = render(<MetalsRisingCard m={undefined} />);
+    expect(container.textContent).toBe("");
+    const s = (n: number, cents: number) => ({ n, cents, win_rate: 0.5, usd: (n * cents) / 100 });
+    render(<MemoryRouter><MetalsRisingCard m={{ from: "2026-12-16", all: s(30, 8), kept: s(18, 14), skipped: s(12, -1.5),
+      skipped_band: { verdict: "drop", trades_at: 12 } }} /></MemoryRouter>);
+    expect(screen.getByText("−1.5¢")).toBeTruthy();
+    expect(screen.getByText(/kept \+14(\.0)?¢ · 30 bets/)).toBeTruthy();
+  });
+});
