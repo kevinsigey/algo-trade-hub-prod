@@ -359,7 +359,7 @@ export function MetalsRisingCard({ m }: { m: MetalsRising | undefined }) {
   return (
     <DashCard title="Metals: skip NO after a 15-min rise" meta="paper"
               value={sk == null ? "—" : `${signed(sk)}¢`} valueClass={toneOf(sk) ?? "text-white"}
-              sub={m.all.n === 0 ? `Scoring from ${m.from} · first bets tonight` : `skipped bets, a contract · kept ${fmtC(kp)} · ${m.all.n} bets`}
+              sub={m.all.n === 0 ? `Paper, scoring from ${m.from} · updates nightly` : `skipped bets, a contract · kept ${fmtC(kp)} · ${m.all.n} bets`}
               detail={
                 <div className="space-y-3 text-sm">
                   <ul className="space-y-1">
