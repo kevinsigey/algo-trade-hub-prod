@@ -59,10 +59,11 @@ from tradehub.engines.fifteen_min import SERIES_COINS
 TICK_DIR = os.environ.get("TICK_DIR", "/cache/ticks")
 HL_WS = "wss://api.hyperliquid.xyz/ws"
 HL_COINS = ("xyz:CL", "xyz:BRENTOIL", "xyz:NATGAS", "xyz:GOLD", "xyz:SILVER", "xyz:COPPER",
-            "BTC", "ETH")  # fifteen_min.SERIES_COINS; crypto off Hyperliquid's native perps
+            "xyz:SP500", "xyz:JPY", "xyz:EUR", "xyz:PLATINUM", "BTC", "ETH")  # fifteen_min.SERIES_COINS; crypto off Hyperliquid's native perps
 KALSHI_HOST = "api.elections.kalshi.com"
 KALSHI_WS_PATH = "/trade-api/ws/v2"
 KALSHI_SERIES = ("KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXGOLD15M", "KXSILVER15M", "KXCOPPER15M",
+                 "KXINX15M", "KXUSDJPY15M", "KXEURUSD15M", "KXPLATINUM15M",
                  "KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", "KXDOGE15M", "KXBNB15M", "KXHYPE15M")
 # The paper shadows price only series with a Hyperliquid coin (fifteen_min.SERIES_COINS);
 # the other crypto books (2026-12-13) are recorded for the crypto study alone.

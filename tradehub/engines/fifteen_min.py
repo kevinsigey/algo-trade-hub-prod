@@ -46,7 +46,10 @@ SERIES_COINS = {"KXWTI15M": "xyz:CL", "KXBRENT15M": "xyz:BRENTOIL", "KXNATGAS15M
                 "KXGOLD15M": "xyz:GOLD", "KXSILVER15M": "xyz:SILVER", "KXCOPPER15M": "xyz:COPPER",
                 # Crypto (2026-12-12, issue #711): Kalshi's 15-minute BTC / ETH
                 # markets, priced off Hyperliquid's native perps (not xyz: wrapped ones).
-                "KXBTC15M": "BTC", "KXETH15M": "ETH"}
+                "KXBTC15M": "BTC", "KXETH15M": "ETH",
+                # Paper-only expansion (Kevin, 2026-12-16): S&P 500, USD/JPY, EUR/USD, platinum.
+                "KXINX15M": "xyz:SP500", "KXUSDJPY15M": "xyz:JPY", "KXEURUSD15M": "xyz:EUR",
+                "KXPLATINUM15M": "xyz:PLATINUM"}
 WINDOW_MINUTES = 15.0
 SIGMA_FLOOR = 0.0002      # 2bp per minute: a dead-flat tape never prices at exactly 0/1
 MIN_RETURNS = 30          # trailing 1-minute returns before the sigma is allowed to speak
