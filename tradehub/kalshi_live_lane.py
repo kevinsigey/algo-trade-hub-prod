@@ -97,8 +97,9 @@ WINDOW_CAP_CONTRACTS = 6     # under $45: contracts open in one window
 DOLLAR_BET_USD = 1.00        # under $45: each bet buys about this much...
 DOLLAR_BET_MAX = 3           # ...capped here, so 5-12c longshots don't buy 8-20
 WINDOW_CAP_STAGE3_USD = 5.00 # once $2 bets start: window cost cap (two bets at worst payable)
-# Kevin, 2026-12-14: at a $2 net session loss bets drop to 1 contract for the rest of the
-# ET session; at $4 the session stops (was: stop at $2).
+# Kevin, 2026-12-14: at a $2 net session loss bets drop to 1 contract; at $4 the session
+# stops (was: stop at $2). Kevin, 2026-12-15: the downshift holds only while the net loss
+# is $2+, so a recovery back under $2 restores normal sizing.
 DOWNSHIFT_USD = 2.00         # net settled session loss that sizes every bet at 1 contract
 DAILY_STOP_USD = 4.00        # net settled session loss that stops new orders
 FLOOR_USD = 5.00             # balance below this halts the lane
@@ -1459,10 +1460,11 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
     if downshift:
         summary["downshift"] = round(session_loss, 2)
         _alert(supa, target=f"downshift:{session.isoformat()}", event="downshift",
-               title="Kalshi live pilot: 1-contract bets for the rest of the day",
+               title="Kalshi live pilot: 1-contract bets while down $2+",
                body=(f"Settled live losses this ET session reached ${session_loss:.2f} "
-                     f"(downshift: ${DOWNSHIFT_USD:.2f}). Bets are 1 contract until the next "
-                     f"session; new orders stop at ${DAILY_STOP_USD:.2f}. Real money account."),
+                     f"(downshift: ${DOWNSHIFT_USD:.2f}). Bets are 1 contract while the session's net "
+                     f"loss stays at ${DOWNSHIFT_USD:.2f} or more; new orders stop at "
+                     f"${DAILY_STOP_USD:.2f}. Real money account."),
                evidence={"session": session.isoformat(), "session_loss": round(session_loss, 2)})
 
     stage3 = bool((state.get("stage3") or {}).get("unlocked"))
