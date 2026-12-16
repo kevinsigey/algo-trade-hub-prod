@@ -42,6 +42,7 @@ def test_rule_fires_on_the_first_live_edge_and_prices_each_send_delay():
     st = s.run(sorted(ev, key=lambda e: (e[0], e[1])))
     d = st.decided[TK]
     assert d["side"] == "yes" and d["cost"] == 0.5 and d["p"] > 0.6
+    assert d["m15_bp"] > 0                 # the perp is up on 15 minutes ago (the rising-skip shadow)
     assert d["sends"]["0.2"] == {"status": "bought", "ask": 0.5}
     assert d["sends"]["0.5"] == {"status": "bought", "ask": 0.52}
     assert d["sends"]["3.0"]["status"] in ("edge_gone", "slippage_cap")
