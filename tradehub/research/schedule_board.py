@@ -25,7 +25,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from tradehub import oil_fifteen_rule as rule
-from tradehub.kalshi_live_lane import OIL_SERIES, SCHEDULE
+from tradehub import edge_stats
+from tradehub.kalshi_live_lane import METALS_NO_SERIES, OIL_SERIES, SCHEDULE
 from tradehub.research import side50_live_price as s
 
 ET = ZoneInfo("America/New_York")
@@ -261,9 +262,42 @@ def board(trades: list[dict], today: str) -> dict:
     return out
 
 
+METALS_FROM = "2026-12-16"   # first ET day the recorder stores m15_bp: the shadow's preregistration
+
+
+def metals_rising(root: Path, cache: Path) -> dict:
+    """Paper shadow (Kevin, 2026-12-16): skip a gold/silver NO when the perp rose over the last
+    15 minutes. Paper Nov 9-Dec 15 (old metals rule, n=206): after a 15-min rise NO made +1.8c a
+    bet vs +15c otherwise; 5- and 60-min lookbacks showed nothing (three tried, 15 picked).
+    Bets as the live lane takes them: the first decision per window from either rule, at the 1 s
+    send. The read is the band on the bets the skip would drop: "drop" means they aren't worth
+    trading, so the skip earns its keep; "promote" means the skip would throw away edge."""
+    first: dict[str, dict] = {}
+    for kind in ("trend", "side50"):
+        for t, d in s.shadow_decisions(root, kind).items():
+            if s.series_of(t) in METALS_NO_SERIES and d.get("side") == "no" \
+                    and (t not in first or d["decided_ns"] < first[t]["decided_ns"]):
+                first[t] = d
+    results = s.fetch_results(sorted(first), cache)
+    groups: dict[str, list[dict]] = {"all": [], "kept": [], "skipped": []}
+    for t, d in first.items():
+        snd = d.get("sends", {}).get(str(s.PRIMARY_DELAY), {})
+        m15 = d.get("m15_bp")
+        if m15 is None or snd.get("status") != "bought" or results.get(t) not in ("yes", "no"):
+            continue
+        x = trade("metals", t, "no", d["decided_ns"], snd["ask"], results[t])
+        if x["day"] < METALS_FROM:
+            continue
+        groups["all"].append(x)
+        groups["skipped" if m15 > 0 else "kept"].append(x)
+    return {"from": METALS_FROM, **{k: stats(v) for k, v in groups.items()},
+            "skipped_band": edge_stats.band_read([(x["day"], x["c"] / 100) for x in groups["skipped"]], 1)}
+
+
 def main(argv: list[str] | None = None) -> int:
     trades = seed_trades() + forward_trades(TICK_DIR, RESULTS_CACHE)
     out = board(trades, datetime.now(ET).date().isoformat())
+    out["metals_rising"] = metals_rising(TICK_DIR, RESULTS_CACHE)
     tmp = OUT.with_suffix(".tmp")
     tmp.write_text(json.dumps(out, indent=1))
     tmp.replace(OUT)
@@ -271,6 +305,8 @@ def main(argv: list[str] | None = None) -> int:
         f, b = p["forward"], p["backdated"]
         print(f"{name:38s} forward n={f['n']:3d} {f.get('cents', 0):+6.1f}c ${f.get('usd', 0):+6.2f}"
               f"   backdated n={b['n']:3d} {b.get('cents', 0):+6.1f}c   today {p['picks_today']}")
+    m = out["metals_rising"]
+    print(f"metals rising-skip from {m['from']}: kept {m['kept']} skipped {m['skipped']} {m['skipped_band']}")
     return 0
 
 

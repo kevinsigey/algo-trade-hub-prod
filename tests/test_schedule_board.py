@@ -1,5 +1,6 @@
 import gzip
 import json
+from datetime import UTC, datetime
 
 from tradehub.research import schedule_board as sb
 
@@ -92,3 +93,27 @@ def test_the_route_serves_the_board_and_reads_empty_without_it(tmp_path, monkeyp
     assert TestClient(main.app).get("/api/oil/schedule-board").json() == {}
     sb.OUT.write_text(json.dumps({"policies": {"x": {}}}))
     assert TestClient(main.app).get("/api/oil/schedule-board").json() == {"policies": {"x": {}}}
+
+
+def test_metals_rising_splits_first_metals_no_by_the_15_minute_move(tmp_path, monkeypatch):
+    ns = int(datetime(2026, 12, 16, 20, tzinfo=UTC).timestamp() * 1e9)
+
+    def d(t, side="no", m15=5.0, at=ns, ask=0.6):
+        return {"ticker": t, "side": side, "m15_bp": m15, "decided_ns": at,
+                "sends": {"1.0": {"status": "bought", "ask": ask}}}
+
+    rows = {
+        "side50": {"KXGOLD15M-26DEC161515-15": d("KXGOLD15M-26DEC161515-15", m15=4.0),          # rose: skipped
+                   "KXSILVER15M-26DEC161515-15": d("KXSILVER15M-26DEC161515-15", m15=-3.0),     # fell: kept
+                   "KXWTI15M-26DEC161515-15": d("KXWTI15M-26DEC161515-15"),                     # oil: ignored
+                   "KXGOLD15M-26DEC161530-30": d("KXGOLD15M-26DEC161530-30", side="yes")},      # YES: ignored
+        "trend": {"KXGOLD15M-26DEC161515-15": d("KXGOLD15M-26DEC161515-15", m15=-9.0, at=ns + 1),  # later: loses
+                  "KXSILVER15M-26DEC161545-45": d("KXSILVER15M-26DEC161545-45", m15=None)},     # pre-prereg: unscored
+    }
+    monkeypatch.setattr(sb.s, "shadow_decisions", lambda root, kind: rows[kind])
+    monkeypatch.setattr(sb.s, "fetch_results", lambda ts, cache: {t: "no" for t in ts} | {"KXGOLD15M-26DEC161515-15": "yes"})
+    out = sb.metals_rising(tmp_path, tmp_path / "r.json")
+    assert out["all"]["n"] == 2
+    assert out["skipped"]["n"] == 1 and out["skipped"]["cents"] < 0      # the rising gold NO lost
+    assert out["kept"]["n"] == 1 and out["kept"]["cents"] > 0
+    assert out["skipped_band"]["verdict"] == "inconclusive"

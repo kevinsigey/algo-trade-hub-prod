@@ -278,14 +278,14 @@ class Study:
         if p is None:
             self.no_read += 1
             return
+        coin = COINS[series_of(ticker)]
+        before = self.minute_mid[coin].get(now_ns // (60 * NS) - 15)
         if self.kind == "trend":
             picked = rule.pick(p, yes_ask=b.get("ask"), yes_bid=b.get("bid"))
             if picked is None:
                 return
             side, cost = picked
             edge = (p if side == "yes" else 1 - p) - cost
-            coin = COINS[series_of(ticker)]
-            before = self.minute_mid[coin].get(now_ns // (60 * NS) - 15)
             if trend_skip(side, self.mid.get(coin), before) is not None:
                 return
         else:
@@ -297,7 +297,10 @@ class Study:
                 return
         self.decided[ticker] = {"ticker": ticker, "series": series_of(ticker), "side": side,
                                 "p": round(p, 5), "cost": cost, "edge": round(edge, 4),
-                                "hl_1s_bp": self.chase_bp(COINS[series_of(ticker)], side, now_ns),
+                                "hl_1s_bp": self.chase_bp(coin, side, now_ns),
+                                # The perp's move over the last 15 minutes (the metals rising-skip
+                                # shadow, 2026-12-16; schedule_board.metals_rising scores it).
+                                "m15_bp": round(math.log(self.mid[coin] / before) * 1e4, 2) if before else None,
                                 "decided_ns": now_ns, "elapsed_s": round(elapsed, 1), "sends": {}}
         self.gap_open[ticker] = 0
         for d in self.delays:
