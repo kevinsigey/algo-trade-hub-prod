@@ -14,6 +14,7 @@ import time
 from fastapi.encoders import jsonable_encoder
 
 from tradehub import snapshots
+from tradehub.api import main as _app  # noqa: F401 -- the routers import the app module; load it first
 from tradehub.api.routers.oil import FIFTEEN_RULE_JOB_SNAPSHOT, _fifteen_rule_payload
 from tradehub.core.supabase_client import get_client
 
