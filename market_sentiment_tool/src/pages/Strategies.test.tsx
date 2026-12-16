@@ -553,3 +553,24 @@ describe("MetalsRisingCard", () => {
     expect(screen.getByText(/kept \+14(\.0)?¢ · 30 bets/)).toBeTruthy();
   });
 });
+
+describe("AutoPickLines", () => {
+  it("shows each market's paper pick, its replay vs the main rule, and a suggestion", async () => {
+    const { AutoPickLines } = await import("@/pages/strategies/Scoreboard");
+    const ap = (current: string, suggest: null | { version: string; label: string }) => ({
+      picker_cents: 8.3, picker_trades: 443, main_cents: 4.1, main_trades: 158, switches: 4, current,
+      current_label: current, suggest: suggest && { ...suggest, trades: 160, net_cents: 12, band_lo: 5 } });
+    const card = (series: string, commodity: string, a: ReturnType<typeof ap> | null) =>
+      ({ series, commodity, models: [], auto_pick: a });
+    render(<AutoPickLines cards={[
+      card("KXSILVER15M", "Silver", ap("v8-silver-late-shadow", { version: "v8-silver-late-shadow", label: "x" })),
+      card("KXWTI15M", "WTI", ap("live", null)),
+      card("KXGOLD15M", "Gold", null),
+    ]} />);
+    const list = screen.getByRole("list", { name: "Auto-pick per market" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);  // WTI folds into oil; no-pick cards skip
+    expect(list.textContent).toContain("Silver");
+    expect(list.textContent).toContain("+8.3¢");
+    expect(list.textContent).toContain("4 switches");
+  });
+});

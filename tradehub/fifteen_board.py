@@ -531,6 +531,11 @@ def board(supa) -> dict[str, Any]:
         scored = {}
     cards.append(pooled_oil(pool, [r for r in offsets if r["series"] in POOLED]))
     attach_edges(cards)
+    from tradehub import fifteen_autopick
+    killed = {v for v, verdict in scored.items() if verdict == "killed"}
+    for card in cards:
+        card["auto_pick"] = fifteen_autopick.pick(card, killed)
+    fifteen_autopick.announce(supa, cards)  # fail-soft: write_gate_alert never raises
     return {"commodities": sort_board(cards), "account_start": ACCOUNT_START,
             "verdicts": scored,
             "generated_at": datetime.now(timezone.utc).isoformat()}
