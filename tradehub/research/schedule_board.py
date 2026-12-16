@@ -294,10 +294,41 @@ def metals_rising(root: Path, cache: Path) -> dict:
             "skipped_band": edge_stats.band_read([(x["day"], x["c"] / 100) for x in groups["skipped"]], 1)}
 
 
+NEW_FROM = "2026-12-16"   # the recorder started these four on Dec 16 (PR #743)
+NEW_SERIES = (("KXINX15M", "S&P 500"), ("KXUSDJPY15M", "USD/JPY"), ("KXEURUSD15M", "EUR/USD"),
+              ("KXPLATINUM15M", "Platinum"))
+
+
+def new_markets(root: Path, cache: Path) -> dict:
+    """Paper forward record (Kevin, 2026-12-16) of the side50 and trend rules on four markets the
+    live lane doesn't trade. Same pricing as the oil shadows: each rule's own decision per window,
+    at the live ask 1 s later. The 3-day minute-candle replay had S&P side50 at +39c on 5 trades
+    (luck-sized); this is the record that decides whether any of them is real."""
+    decided = {kind: s.shadow_decisions(root, kind) for kind in s.KINDS}
+    tickers = sorted({t for d in decided.values() for t in d if s.series_of(t) in dict(NEW_SERIES)})
+    results = s.fetch_results(tickers, cache)
+    out: dict = {"from": NEW_FROM, "markets": []}
+    for series, label in NEW_SERIES:
+        row: dict = {"series": series, "label": label}
+        for kind in s.KINDS:
+            ts = []
+            for t, d in decided[kind].items():
+                snd = d.get("sends", {}).get(str(s.PRIMARY_DELAY), {})
+                if s.series_of(t) != series or snd.get("status") != "bought" or results.get(t) not in ("yes", "no"):
+                    continue
+                x = trade(kind, t, d["side"], d["decided_ns"], snd["ask"], results[t])
+                if x["day"] >= NEW_FROM:
+                    ts.append(x)
+            row[kind] = {**stats(ts), "band": edge_stats.band_read([(x["day"], x["c"] / 100) for x in ts], 1)}
+        out["markets"].append(row)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     trades = seed_trades() + forward_trades(TICK_DIR, RESULTS_CACHE)
     out = board(trades, datetime.now(ET).date().isoformat())
     out["metals_rising"] = metals_rising(TICK_DIR, RESULTS_CACHE)
+    out["new_markets"] = new_markets(TICK_DIR, RESULTS_CACHE)
     tmp = OUT.with_suffix(".tmp")
     tmp.write_text(json.dumps(out, indent=1))
     tmp.replace(OUT)

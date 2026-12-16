@@ -554,6 +554,22 @@ describe("MetalsRisingCard", () => {
   });
 });
 
+describe("NewMarketsCard", () => {
+  it("leads with the S&P early rule and lists every new market, nothing without a block", async () => {
+    const { NewMarketsCard } = await import("@/pages/Strategies");
+    const { container } = render(<NewMarketsCard m={undefined} />);
+    expect(container.textContent).toBe("");
+    const s = (n: number, cents: number) => ({ n, cents, win_rate: 0.5, usd: (n * cents) / 100,
+      band: { verdict: "inconclusive" as const, trades_at: null } });
+    render(<MemoryRouter><NewMarketsCard m={{ from: "2026-12-16", markets: [
+      { series: "KXINX15M", label: "S&P 500", side50: s(6, 12.5), trend: s(4, -3) },
+      { series: "KXUSDJPY15M", label: "USD/JPY", side50: s(20, -9), trend: s(15, -5) },
+    ] }} /></MemoryRouter>);
+    expect(screen.getAllByText("+12.5¢").length).toBeGreaterThan(0);
+    expect(screen.getByText(/45 bets across all four/)).toBeTruthy();
+  });
+});
+
 describe("AutoPickLines", () => {
   it("shows each market's paper pick, its replay vs the main rule, and a suggestion", async () => {
     const { AutoPickLines } = await import("@/pages/strategies/Scoreboard");
