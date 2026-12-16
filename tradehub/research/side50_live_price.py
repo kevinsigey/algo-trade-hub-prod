@@ -301,6 +301,9 @@ class Study:
                                 # The perp's move over the last 15 minutes (the metals rising-skip
                                 # shadow, 2026-12-16; schedule_board.metals_rising scores it).
                                 "m15_bp": round(math.log(self.mid[coin] / before) * 1e4, 2) if before else None,
+                                # The 60-minute sigma behind p, for the calm-vs-fast recheck (Kevin, 2026-12-16):
+                                # compare it with the series' earlier decisions, not with all minutes.
+                                "sigma_1m": round(self.sigma(coin, now_ns // (60 * NS)) or 0, 7) or None,
                                 "decided_ns": now_ns, "elapsed_s": round(elapsed, 1), "sends": {}}
         self.gap_open[ticker] = 0
         for d in self.delays:
