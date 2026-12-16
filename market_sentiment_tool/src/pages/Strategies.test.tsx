@@ -330,7 +330,7 @@ describe("Strategies", () => {
     expect(within(model).getByText("−3.2¢")).toBeInTheDocument();   // the unlucky end of the band
     expect(within(model).getByText("97%")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^WTI model/ })).toBeNull();
-    const markets = screen.getByRole("list", { name: "Other markets' models" });
+    const markets = screen.getByRole("list", { name: "By market" });
     expect(rowNames(markets)).toEqual(["Gold model", "Natural gas model"]);
     const gas = rowOf(markets, "Natural gas model");
     expect(within(gas).getByLabelText("Making money? no")).toBeInTheDocument();
@@ -366,7 +366,7 @@ describe("Strategies", () => {
     expect(within(view).getByText(/Nothing stops by itself; Kevin decides\./)).toBeInTheDocument();
   });
 
-  it("opens a model into its answers and line charts only, never the list of rules again", async () => {
+  it("opens a market's model into its record, then that market's tests, each opening its own record", async () => {
     page({ account_start: 20, verdicts: { "v4-late-window-shadow": "killed" }, commodities: [
       { series: "KXSILVER15M", commodity: "Silver", accuracy: null, models: [
         boardModel("live", "Live rule", "KXSILVER15M", 126, 300, 2, edge(0.72)),
@@ -374,8 +374,8 @@ describe("Strategies", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Silver model: / }));
     const view = screen.getByRole("dialog", { name: "Silver model" });
     expect(within(view).getByRole("region", { name: "Silver record" })).toBeInTheDocument();
-    expect(within(view).queryByRole("list")).toBeNull();
-    expect(within(view).queryByText("Late entry")).toBeNull();
+    const tests = within(view).getByRole("list", { name: "Tests on Silver, most likely real first" });
+    expect(rowNames(tests)).toEqual(["Late entry"]);
   });
 
   it("shows WTI and Brent as their own model boxes when there is no pooled oil card", async () => {
@@ -384,7 +384,7 @@ describe("Strategies", () => {
       { series: "KXBRENT15M", commodity: "Brent", models: [live("KXBRENT15M")] }] });
     expect(await screen.findByRole("button", { name: /^WTI model: / })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Brent model: / })).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "Other markets' models" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "By market" })).toBeNull();
   });
 
   const RANKED = () => ({ account_start: 20, commodities: [
@@ -438,7 +438,7 @@ describe("Strategies", () => {
            t("v4-side50-shadow", 0.8, { verdict: "drop" })])] });
     const status = (l: string) => l.split(", ").at(-1);
     expect(status((await screen.findByRole("button", { name: /^Oil model/ })).getAttribute("aria-label")!)).toBe("Propose");
-    const markets = screen.getByRole("list", { name: "Other markets' models" });
+    const markets = screen.getByRole("list", { name: "By market" });
     expect(rowLabels(markets).map(status)).toEqual(["Testing", "Dropped"]);
     const tweaks = screen.getByRole("list", { name: "Tweaks to the oil model" });
     // Propose first even with the lowest chance; the band-only promote and drop stay Testing; killed is not at rest.
@@ -570,23 +570,24 @@ describe("NewMarketsCard", () => {
   });
 });
 
-describe("AutoPickLines", () => {
-  it("shows each market's paper pick, its replay vs the main rule, and a suggestion", async () => {
-    const { AutoPickLines } = await import("@/pages/strategies/Scoreboard");
-    const ap = (current: string, suggest: null | { version: string; label: string }) => ({
-      picker_cents: 8.3, picker_trades: 443, main_cents: 4.1, main_trades: 158, switches: 4, current,
-      current_label: current, suggest: suggest && { ...suggest, trades: 160, net_cents: 12, band_lo: 5 } });
-    const card = (series: string, commodity: string, a: ReturnType<typeof ap> | null) =>
-      ({ series, commodity, models: [], auto_pick: a });
-    render(<AutoPickLines cards={[
-      card("KXSILVER15M", "Silver", ap("v8-silver-late-shadow", { version: "v8-silver-late-shadow", label: "x" })),
-      card("KXWTI15M", "WTI", ap("live", null)),
-      card("KXGOLD15M", "Gold", null),
-    ]} />);
-    const list = screen.getByRole("list", { name: "Auto-pick per market" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(1);  // WTI folds into oil; no-pick cards skip
-    expect(list.textContent).toContain("Silver");
-    expect(list.textContent).toContain("+8.3¢");
-    expect(list.textContent).toContain("4 switches");
+describe("MarketLines", () => {
+  it("shows one line per market with its best challenger, and opens every rule plus the auto-pick", async () => {
+    const { MarketLines, scoreRows } = await import("@/pages/strategies/Scoreboard");
+    const card = { series: "KXSILVER15M", commodity: "Silver", accuracy: null, models: [
+      boardModel("live", "Live rule", "KXSILVER15M", 158, 300, 4.1, edge(0.8)),
+      boardModel("v8-silver-late-shadow", "x", "KXSILVER15M", 107, 100, 8.5, edge(0.97)),
+      boardModel("v4-late-window-shadow", "x", "KXSILVER15M", 120, 100, 1, edge(0.4))],
+      auto_pick: { picker_cents: 8.3, picker_trades: 443, main_cents: 4.1, main_trades: 158, switches: 4,
+                   current: "v8-silver-late-shadow", current_label: "late", suggest: null } };
+    const board = { commodities: [card], account_start: 20 } as never;
+    const { main } = scoreRows(board);
+    render(<MarketLines rows={main} cards={[card] as never} />);
+    const list = screen.getByRole("list", { name: "By market" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(list.textContent).toContain("2 tests");
+    expect(list.textContent).toContain("97% sure");
+    fireEvent.click(within(list).getByRole("button"));
+    expect(await screen.findByText(/Auto-pick \(paper\) holds/)).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Tests on Silver, most likely real first" })).toBeTruthy();
   });
 });

@@ -244,8 +244,12 @@ function RuleLine({ r, base, vsLabel = "vs model" }: { r: Row; base?: number | n
 
 /** A row's full view: what it does, its verdict, then each market's answers and line charts. Nothing from the page repeats. */
 function RuleDetail({ r, title, onClose }: { r: Row; title: string; onClose: () => void }) {
+  return <FullView title={title} onClose={onClose}><RuleBody r={r} /></FullView>;
+}
+
+function RuleBody({ r }: { r: Row }) {
   return (
-    <FullView title={title} onClose={onClose}>
+    <>
       <p className="text-sm text-slate-300">{r.what}.</p>
       <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-400"><StatusChip status={r.status} /> {whyOf(r)}</p>
       {r.real && (
@@ -269,7 +273,7 @@ function RuleDetail({ r, title, onClose }: { r: Row; title: string; onClose: () 
           </section>
         ))}
       </div>
-    </FullView>
+    </>
   );
 }
 
@@ -284,6 +288,69 @@ function Lines({ title, rows, base, head = "vs model" }: { title: string; rows: 
       <ul aria-label={title} className="divide-y divide-slate-800/60">
         {rows.map((r) => <RuleLine key={r.id} r={r} base={base(r)} vsLabel={head} />)}
       </ul>
+    </>
+  );
+}
+
+/** The paper auto-picker's state for one market (#742): what it holds, against the main rule. */
+function AutoPickNote({ p }: { p: AutoPick | null | undefined }) {
+  if (!p) return null;
+  return (
+    <p className="mt-4 text-sm text-slate-300">
+      Auto-pick (paper) holds <span className="text-white">{RULES[p.current]?.[0] ?? p.current_label}</span>: {cents(p.picker_cents)} vs
+      the main rule's {cents(p.main_cents)}{p.switches ? `, ${p.switches} switches` : ""}.
+      {p.suggest ? <span className="text-emerald-300"> Suggests {RULES[p.suggest.version]?.[0] ?? p.suggest.label}.</span> : " No switch suggested."}
+    </p>
+  );
+}
+
+/** One line per market other than oil (Kevin, 2026-12-16): the main rule, its best running challenger and
+ * how many rules it scores. A click opens the main rule's full record, the auto-pick, then every other rule
+ * on that market, each opening its own full record. Grows by one line per market, never per model. */
+export function MarketLines({ rows, cards }: { rows: Row[]; cards: BoardCard[] }) {
+  const [open, setOpen] = useState<Row | null>(null);
+  if (!rows.length) return null;
+  const pickOf = (r: Row) => cards.find((c) => c.models.includes(r.lead))?.auto_pick ?? null;
+  const rest = (r: Row) => (r.market ?? []).filter((x) => x.lead.version !== "live");
+  const bestOf = (r: Row) => rest(r).find((x) => x.status !== "Dropped" && !x.tooNew);
+  return (
+    <>
+      <div className={`${LINE} border-t border-slate-800 px-3 pb-0.5 pt-2 text-[11px] text-slate-500 sm:px-4`} aria-hidden="true">
+        <span className="font-medium text-slate-400">Other markets · main rule, best challenger</span><span className="text-right">Main</span>
+        <span className="hidden text-right sm:block">Best test</span><span className="text-center">Profit</span><span className="text-center">Over 2¢</span><span className="text-center">Real</span>
+      </div>
+      <ul aria-label="By market" className="divide-y divide-slate-800/60">
+        {rows.map((r) => {
+          const m = r.lead, best = bestOf(r), a = answers(m), n = rest(r).length;
+          return (
+            <li key={r.id}>
+              <button type="button" onClick={() => setOpen(r)} aria-haspopup="dialog"
+                      aria-label={`${r.name} model: ${m.trades} trades, average ${cents(m.net_cents)}, chance ${pctOf(m)}, ${r.status}`}
+                      className={`${LINE} w-full px-3 py-1.5 text-left text-xs tabular-nums text-slate-300 hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 sm:px-4`}>
+                <span className="min-w-0 leading-tight sm:truncate">
+                  <span className="text-sm font-medium text-white">{r.name}</span>
+                  {r.status !== "Testing" && <span className="ml-2"><StatusChip status={r.status} /></span>}
+                  <span className="hidden text-slate-500 sm:inline"> · {best ? `${best.name}, ${pctOf(best.lead)} sure` : "no challenger yet"}{n ? ` · ${n} tests` : ""}</span>
+                </span>
+                <span className={`text-right text-sm font-semibold ${toneOf(m.net_cents) ?? "text-slate-400"}`}>{cents(m.net_cents)}</span>
+                <span className={`hidden text-right sm:block ${toneOf(best?.lead.net_cents) ?? "text-slate-500"}`}>{cents(best?.lead.net_cents)}</span>
+                <Mark a={a.money} q="Making money?" /><Mark a={a.bar} q="Clears the 2¢ bar?" /><Mark a={a.real} q="Real, not luck?" />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {open && (
+        <FullView title={`${open.name} model`} onClose={() => setOpen(null)}>
+          <RuleBody r={open} />
+          <AutoPickNote p={pickOf(open)} />
+          {rest(open).length > 0 && (
+            <div className="mt-3 overflow-hidden rounded-lg border border-slate-800">
+              <Lines title={`Tests on ${open.name}, most likely real first`} rows={rest(open)} base={() => open.lead.net_cents} />
+            </div>
+          )}
+        </FullView>
+      )}
     </>
   );
 }
@@ -331,7 +398,6 @@ export function Scoreboard({ board, others, loading = false }: { board: Board | 
   const peek = usePhone() ? 3 : PEEK;
   const { main, tests } = scoreRows(board, others);
   const models = main.filter((r) => OIL.test(r.name));
-  const markets = main.filter((r) => !OIL.test(r.name));
   const base = new Map<string, number | null>();
   for (const c of board?.commodities ?? []) {
     const live = c.models.find((m) => m.version === "live");
@@ -369,12 +435,16 @@ export function Scoreboard({ board, others, loading = false }: { board: Board | 
                   <AnswerBoxes m={r.lead} />
                 </button>
               ))}
-              {openModel && <RuleDetail r={openModel} title={`${openModel.name} model`} onClose={() => setOpenModel(null)} />}
+              {openModel && (
+                <FullView title={`${openModel.name} model`} onClose={() => setOpenModel(null)}>
+                  <RuleBody r={openModel} />
+                  <AutoPickNote p={board?.commodities.find((c) => c.models.includes(openModel.lead))?.auto_pick} />
+                </FullView>
+              )}
             </div>
           )}
           <Lines title="Tweaks to the oil model" rows={oilTweaks.slice(0, peek)} base={baseOf} />
-          <Lines title="Other markets' models" rows={markets} base={() => null} head="trades" />
-          <AutoPickLines cards={board?.commodities ?? []} />
+          <MarketLines rows={main.filter((r) => !OIL.test(r.name))} cards={board?.commodities ?? []} />
         </>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-3 py-1.5 text-[11px] text-slate-500 sm:px-4">
@@ -414,36 +484,6 @@ export function Scoreboard({ board, others, loading = false }: { board: Board | 
 }
 
 /** One line per market: which rule the paper auto-picker holds now and how its replay compares with the main rule. */
-export function AutoPickLines({ cards }: { cards: BoardCard[] }) {
-  const rows = cards.filter((c) => c.auto_pick && !/^KX(WTI|BRENT)15M$/.test(c.series));
-  if (!rows.length) return null;
-  const nameOf = (v: string, label: string) => RULES[v]?.[0] ?? label;
-  return (
-    <>
-      <div className={`${LINE} border-t border-slate-800 px-3 pb-0.5 pt-2 text-[11px] text-slate-500 sm:px-4`} aria-hidden="true">
-        <span className="font-medium text-slate-400" title="Each day it switches only to a rule with 80+ trades that beats the main rule by 5¢+ so far. Paper: switching real money needs Kevin's yes.">Auto-pick per market · paper</span>
-        <span className="text-right">Auto-pick</span><span className="hidden text-right sm:block">Main rule</span><span className="col-span-3 text-center">Suggests</span>
-      </div>
-      <ul aria-label="Auto-pick per market" className="divide-y divide-slate-800/60">
-        {rows.map((c) => {
-          const a = c.auto_pick!;
-          return (
-            <li key={c.series} className={`${LINE} px-3 py-1.5 text-xs tabular-nums sm:px-4`}>
-              <span className="min-w-0 truncate"><span className="text-sm text-white">{marketName(c.commodity)}</span>
-                <span className="text-slate-400"> · {nameOf(a.current, a.current_label)}{a.switches ? ` · ${a.switches} switches` : ""}</span></span>
-              <span className={`text-right text-sm font-semibold ${toneOf(a.picker_cents) ?? "text-slate-400"}`}>{cents(a.picker_cents)}</span>
-              <span className={`hidden text-right sm:block ${toneOf(a.main_cents) ?? "text-slate-500"}`}>{cents(a.main_cents)}</span>
-              <span className="col-span-3 truncate text-center text-slate-400">
-                {a.suggest ? <span className="text-emerald-300">{nameOf(a.suggest.version, a.suggest.label)}</span> : "—"}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </>
-  );
-}
-
 // ------------------------------------------------------------ the full records
 
 const TIP = { background: "#0f172a", border: "1px solid #334155" };

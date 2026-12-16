@@ -66,6 +66,12 @@ _FIFTEEN_RULE_FALLBACK = threading.Lock()
 # gives up after 25 s, so every restart read "unavailable" (2026-12-03).
 _FIFTEEN_RULE_SNAPSHOT = "fifteen_rule"
 _FIFTEEN_RULE_SNAPSHOT_MAX_AGE = 86400
+# Built every 10 minutes by tradehub.scripts.fifteen_rule_build in its own throwaway container
+# (2026-12-16): the in-server rebuild took ~2 min, timed the page out after every deploy and once
+# ran the API container -- which the live lane shares -- out of memory. While the job's copy is
+# fresh the server only reads it; the SWR build below is the fallback if the job stops.
+FIFTEEN_RULE_JOB_SNAPSHOT = "fifteen_rule_job"
+FIFTEEN_RULE_JOB_MAX_AGE = 1800
 
 
 def _build_fifteen_rule(supabase) -> dict:
@@ -89,6 +95,9 @@ def _seed_fifteen_rule(supabase) -> None:
 def oil_fifteen_rule(supabase=Depends(get_supabase)) -> dict:
     """The 15-minute trade rule's paper record (Kevin, 2026-11-05): replay and forward apart.
     Public and fail-soft: an unreadable journal reads as an empty record, never a 500."""
+    job = snapshots.read_snapshot(FIFTEEN_RULE_JOB_SNAPSHOT, max_age_seconds=FIFTEEN_RULE_JOB_MAX_AGE)
+    if job and isinstance(job.get("payload"), dict):
+        return job["payload"]
     try:
         return _api._FIFTEEN_RULE_CACHE.get(
             lambda: _build_fifteen_rule(supabase), client=supabase)
