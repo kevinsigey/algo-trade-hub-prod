@@ -177,3 +177,12 @@ def test_fifteen_rule_build_job_writes_the_snapshot(fifteen_builds, monkeypatch,
     assert fifteen_rule_build.main() == 0
     saved = snapshots.read_snapshot(oil.FIFTEEN_RULE_JOB_SNAPSHOT, max_age_seconds=60)
     assert saved["payload"]["board"] == {"board": True}
+
+
+def test_fifteen_rule_build_imports_on_its_own():
+    """The job runs in a fresh interpreter: importing it must not hit the routers' circular import."""
+    import subprocess
+    import sys
+    out = subprocess.run([sys.executable, "-c", "import tradehub.scripts.fifteen_rule_build"],
+                         capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr[-500:]
