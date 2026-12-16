@@ -36,7 +36,11 @@ interface BoardAccuracy { minute: number; windows: number; model_brier: number; 
                           daily?: [string, number, number][] }
 interface BoardCard { series: string; commodity: string; models: BoardModel[]; pooled?: boolean;
                       /** Model vs Kalshi on every settled window (not just trades); absent on old payloads. */
-                      accuracy?: BoardAccuracy | null }
+                      accuracy?: BoardAccuracy | null; auto_pick?: AutoPick | null }
+/** The paper auto-picker (2026-12-16): a cautious day-by-day switch to the best rule so far, replayed. */
+export interface AutoPick { picker_cents: number | null; picker_trades: number; main_cents: number | null; main_trades: number;
+                            switches: number; current: string; current_label: string;
+                            suggest: { version: string; label: string; trades: number; net_cents: number | null; band_lo: number } | null }
 /** verdicts: the scorer's lasting verdict per test ("eligible" or "killed"); absent = still testing. */
 export interface Board { commodities: BoardCard[]; account_start: number; verdicts?: Record<string, "eligible" | "killed"> }
 export interface ServedTrial { id: string; name: string; tests: string; n: number | null; needed: number; unit: string;
@@ -370,6 +374,7 @@ export function Scoreboard({ board, others, loading = false }: { board: Board | 
           )}
           <Lines title="Tweaks to the oil model" rows={oilTweaks.slice(0, peek)} base={baseOf} />
           <Lines title="Other markets' models" rows={markets} base={() => null} head="trades" />
+          <AutoPickLines cards={board?.commodities ?? []} />
         </>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-3 py-1.5 text-[11px] text-slate-500 sm:px-4">
@@ -405,6 +410,37 @@ export function Scoreboard({ board, others, loading = false }: { board: Board | 
         </FullView>
       )}
     </section>
+  );
+}
+
+/** One line per market: which rule the paper auto-picker holds now and how its replay compares with the main rule. */
+export function AutoPickLines({ cards }: { cards: BoardCard[] }) {
+  const rows = cards.filter((c) => c.auto_pick && !/^KX(WTI|BRENT)15M$/.test(c.series));
+  if (!rows.length) return null;
+  const nameOf = (v: string, label: string) => RULES[v]?.[0] ?? label;
+  return (
+    <>
+      <div className={`${LINE} border-t border-slate-800 px-3 pb-0.5 pt-2 text-[11px] text-slate-500 sm:px-4`} aria-hidden="true">
+        <span className="font-medium text-slate-400" title="Each day it switches only to a rule with 80+ trades that beats the main rule by 5¢+ so far. Paper: switching real money needs Kevin's yes.">Auto-pick per market · paper</span>
+        <span className="text-right">Auto-pick</span><span className="hidden text-right sm:block">Main rule</span><span className="col-span-3 text-center">Suggests</span>
+      </div>
+      <ul aria-label="Auto-pick per market" className="divide-y divide-slate-800/60">
+        {rows.map((c) => {
+          const a = c.auto_pick!;
+          return (
+            <li key={c.series} className={`${LINE} px-3 py-1.5 text-xs tabular-nums sm:px-4`}>
+              <span className="min-w-0 truncate"><span className="text-sm text-white">{marketName(c.commodity)}</span>
+                <span className="text-slate-400"> · {nameOf(a.current, a.current_label)}{a.switches ? ` · ${a.switches} switches` : ""}</span></span>
+              <span className={`text-right text-sm font-semibold ${toneOf(a.picker_cents) ?? "text-slate-400"}`}>{cents(a.picker_cents)}</span>
+              <span className={`hidden text-right sm:block ${toneOf(a.main_cents) ?? "text-slate-500"}`}>{cents(a.main_cents)}</span>
+              <span className="col-span-3 truncate text-center text-slate-400">
+                {a.suggest ? <span className="text-emerald-300">{nameOf(a.suggest.version, a.suggest.label)}</span> : "—"}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
 
