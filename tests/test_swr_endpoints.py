@@ -155,3 +155,25 @@ def test_gap_desk_cold_failure_still_raises_the_table_fault(gap_desk):
     calls["fail"] = True
     with pytest.raises(HTTPException):
         main.get_gap_desk(supabase=object())
+
+
+def test_fifteen_rule_serves_the_jobs_snapshot_without_building(fifteen_builds, monkeypatch, tmp_path):
+    from tradehub import snapshots
+    from tradehub.api.routers import oil
+
+    monkeypatch.setenv(snapshots.DIR_ENV, str(tmp_path))
+    snapshots.write_snapshot(oil.FIFTEEN_RULE_JOB_SNAPSHOT, {"board": {"from": "job"}})
+    assert main.oil_fifteen_rule(supabase=object()) == {"board": {"from": "job"}}
+    assert fifteen_builds["record"] == 0                       # nothing built in the server
+
+
+def test_fifteen_rule_build_job_writes_the_snapshot(fifteen_builds, monkeypatch, tmp_path):
+    from tradehub import snapshots
+    from tradehub.api.routers import oil
+    from tradehub.scripts import fifteen_rule_build
+
+    monkeypatch.setenv(snapshots.DIR_ENV, str(tmp_path))
+    monkeypatch.setattr(fifteen_rule_build, "get_client", object)
+    assert fifteen_rule_build.main() == 0
+    saved = snapshots.read_snapshot(oil.FIFTEEN_RULE_JOB_SNAPSHOT, max_age_seconds=60)
+    assert saved["payload"]["board"] == {"board": True}
