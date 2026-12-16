@@ -38,8 +38,12 @@ pytestmark = pytest.mark.skipif(not _docker_ok(), reason="needs Docker for a thr
 @pytest.fixture(scope="module")
 def pg():
     name = f"journal-pg-{uuid.uuid4().hex[:8]}"
-    subprocess.run(["docker", "run", "-d", "--name", name, "-e", "POSTGRES_PASSWORD=x", "postgres:16-alpine"],
-                   check=True, capture_output=True)
+    # The official image via AWS's public mirror: GitHub runners' anonymous Docker Hub pulls failed
+    # (exit 125) on 2026-12-16 and blocked every deploy.
+    started = subprocess.run(["docker", "run", "-d", "--name", name, "-e", "POSTGRES_PASSWORD=x",
+                              "public.ecr.aws/docker/library/postgres:16-alpine"], capture_output=True, text=True, check=False)
+    if started.returncode != 0:
+        pytest.fail(f"postgres container did not start: {started.stderr.strip()[-400:]}")
     try:
         for _ in range(60):
             if subprocess.run(["docker", "exec", name, "pg_isready", "-U", "postgres"], capture_output=True).returncode == 0:  # noqa: PLW1510
