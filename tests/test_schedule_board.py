@@ -117,3 +117,26 @@ def test_metals_rising_splits_first_metals_no_by_the_15_minute_move(tmp_path, mo
     assert out["skipped"]["n"] == 1 and out["skipped"]["cents"] < 0      # the rising gold NO lost
     assert out["kept"]["n"] == 1 and out["kept"]["cents"] > 0
     assert out["skipped_band"]["verdict"] == "inconclusive"
+
+
+def test_new_markets_scores_each_rule_per_new_series(tmp_path, monkeypatch):
+    ns = int(datetime(2026, 12, 16, 20, tzinfo=UTC).timestamp() * 1e9)
+
+    def d(t, side="yes", ask=0.6, at=ns, status="bought"):
+        return {"ticker": t, "side": side, "decided_ns": at, "sends": {"1.0": {"status": status, "ask": ask}}}
+
+    rows = {
+        "side50": {"KXINX15M-26DEC161515-15": d("KXINX15M-26DEC161515-15"),                    # won
+                   "KXINX15M-26DEC161530-30": d("KXINX15M-26DEC161530-30", side="no"),         # lost
+                   "KXWTI15M-26DEC161515-15": d("KXWTI15M-26DEC161515-15"),                    # oil: not here
+                   "KXUSDJPY15M-26DEC161515-15": d("KXUSDJPY15M-26DEC161515-15", status="skipped")},
+        "trend": {"KXPLATINUM15M-26DEC161515-15": d("KXPLATINUM15M-26DEC161515-15", side="no")},
+    }
+    monkeypatch.setattr(sb.s, "shadow_decisions", lambda root, kind: rows[kind])
+    monkeypatch.setattr(sb.s, "fetch_results", lambda ts, cache: {t: "yes" for t in ts})
+    out = sb.new_markets(tmp_path, tmp_path / "r.json")
+    by = {m["series"]: m for m in out["markets"]}
+    assert by["KXINX15M"]["side50"]["n"] == 2 and by["KXINX15M"]["trend"]["n"] == 0
+    assert by["KXUSDJPY15M"]["side50"]["n"] == 0                      # not bought at 1 s
+    assert by["KXPLATINUM15M"]["trend"]["n"] == 1 and by["KXPLATINUM15M"]["trend"]["cents"] < 0
+    assert "band" in by["KXINX15M"]["side50"]

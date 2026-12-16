@@ -200,8 +200,11 @@ type SchedulePolicy = { backdated: BoardStats; forward: BoardStats; by_day: Reco
                         picks_today: Record<string, string[]> | string };
 type MetalsRising = { from: string; all: BoardStats; kept: BoardStats; skipped: BoardStats;
                       skipped_band?: { verdict: "promote" | "drop" | "inconclusive"; trades_at: number | null } };
+type Band = { verdict: "promote" | "drop" | "inconclusive"; trades_at: number | null };
+type NewMarket = { series: string; label: string; side50: BoardStats & { band?: Band }; trend: BoardStats & { band?: Band } };
+type NewMarkets = { from: string; markets: NewMarket[] };
 type ScheduleBoardPayload = { generated_at?: string; forward_from?: string; policies?: Record<string, SchedulePolicy>;
-                              metals_rising?: MetalsRising };
+                              metals_rising?: MetalsRising; new_markets?: NewMarkets };
 
 // Eight versions need eight colours you can tell apart on slate: the live schedule keeps emerald.
 const LINE_COLORS = ["#34d399", "#38bdf8", "#f472b6", "#fbbf24", "#a78bfa", "#fb923c", "#2dd4bf", "#e2e8f0"];
@@ -373,6 +376,40 @@ export function MetalsRisingCard({ m }: { m: MetalsRising | undefined }) {
                   </ul>
                   <p className="text-slate-300">{RISING_VERDICT[verdict]}</p>
                   <p className="text-xs text-slate-500">Paper only, live trading unchanged. Before Dec 16 (n=206): +1.8¢ a bet after a rise vs +15¢ otherwise.</p>
+                </div>
+              } />
+  );
+}
+
+const NEW_VERDICT = { promote: "edge", drop: "no edge", inconclusive: "" } as const;
+
+/** Paper record of our two rules on four markets the live lane doesn't trade (Kevin, 2026-12-16). */
+export function NewMarketsCard({ m }: { m: NewMarkets | undefined }) {
+  if (!m?.markets?.length) return null;
+  const spx = m.markets.find((x) => x.series === "KXINX15M") ?? m.markets[0];
+  const best = ctsOf(spx.side50);
+  const total = m.markets.reduce((a, x) => a + x.side50.n + x.trend.n, 0);
+  const cell = (b: BoardStats & { band?: Band }) => (
+    <span className={`w-24 text-right tabular-nums ${toneOf(ctsOf(b)) ?? "text-slate-500"}`}>
+      {fmtC(ctsOf(b))}<span className="text-xs text-slate-500"> {b.n}{b.band && NEW_VERDICT[b.band.verdict] ? ` · ${NEW_VERDICT[b.band.verdict]}` : ""}</span>
+    </span>
+  );
+  return (
+    <DashCard title="New markets: S&P, JPY, EUR, platinum" meta="paper"
+              value={best == null ? "—" : `${signed(best)}¢`} valueClass={toneOf(best) ?? "text-white"}
+              sub={total === 0 ? `Paper, scoring from ${m.from} · updates nightly` : `S&P early rule, a contract · ${total} bets across all four`}
+              detail={
+                <div className="space-y-3 text-sm">
+                  <div className="flex justify-between text-xs text-slate-500"><span>Market</span><span className="flex gap-3"><span className="w-24 text-right">Early 50%+</span><span className="w-24 text-right">Trend</span></span></div>
+                  <ul className="space-y-1">
+                    {m.markets.map((x) => (
+                      <li key={x.series} className="flex items-baseline justify-between gap-3">
+                        <span className="text-slate-300">{x.label}</span>
+                        <span className="flex gap-3">{cell(x.side50)}{cell(x.trend)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-xs text-slate-500">Paper only, priced at the ask 1 s after each decision. A 3-day minute replay had S&P at +39¢ on just 5 bets (luck-sized); FX looked weak. Live only with Kevin's yes.</p>
                 </div>
               } />
   );
@@ -1158,6 +1195,7 @@ export default function Strategies({ embedded = false }: { embedded?: boolean } 
                   detail={fifteenDetail} />
         <ResearchCard />
         <MetalsRisingCard m={board?.metals_rising} />
+        <NewMarketsCard m={board?.new_markets} />
         <DashCard title="What we learned" meta={`${LEARNED.length}`} sub={`${LEARNED[0].date} · ${LEARNED[0].text}`}
                   detail={
                     <ul className="space-y-2">
