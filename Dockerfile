@@ -1,5 +1,7 @@
 # ── Stage 1: build the War Room SPA ─────────────────────────────────────────
-FROM node:20-slim AS frontend-build
+# Base images come from AWS's public mirror of the official Docker library: on 2026-12-16 Docker Hub
+# answered GitHub runners' anonymous pulls with 401 and blocked every deploy.
+FROM public.ecr.aws/docker/library/node:20-slim AS frontend-build
 WORKDIR /app/market_sentiment_tool
 COPY market_sentiment_tool/package.json market_sentiment_tool/package-lock.json ./
 RUN npm ci
@@ -13,7 +15,7 @@ ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
 RUN npm run build
 
 # ── Stage 2: Python runtime (API + scheduled jobs share this image) ────────
-FROM python:3.12-slim
+FROM public.ecr.aws/docker/library/python:3.12-slim
 WORKDIR /app
 # git: the TradingAgents setup (tradehub/agents/setup_agents) clones its
 # framework inside the running container; without git in the image that
