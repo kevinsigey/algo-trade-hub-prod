@@ -4,7 +4,7 @@ import { ArrowRight, ChevronDown } from "lucide-react";
 
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { DashCard, MiniBars, Spark } from "@/pages/portfolio/shared";
-import { FifteenBoard, Scoreboard, signed, toneOf, usdPlain, type Board, type ServedTrial } from "@/pages/strategies/Scoreboard";
+import { FifteenBoard, Scoreboard, signed, toneOf, usdPlain, type Board, type ExtraSection, type ServedTrial } from "@/pages/strategies/Scoreboard";
 
 import { FifteenDeclineMonitor, type DeclineRow } from "@/components/FifteenDeclineMonitor";
 import { FifteenSettlements } from "@/components/FifteenSettlements";
@@ -421,6 +421,23 @@ const RESEARCH: { what: string; when: string }[] = [
   { what: "Oil: skip fills right after the perp moved our way (paper, live only if it holds)", when: "scored nightly" },
   { what: "Oil: rerun the lag, fill and time-of-day studies on more data", when: "Jan 10" },
 ];
+
+/** Every test that has its own card below, as Show all rows (Kevin, 2026-12-17: Show all is every test). */
+export function extraTests(b: ScheduleBoardPayload | null): ExtraSection[] {
+  const n = (x: BoardStats) => `${x.n} trades`;
+  const m = b?.metals_rising;
+  return [
+    { title: "Oil schedule versions", rows: Object.entries(b?.policies ?? {}).map(([name, p]) =>
+      ({ name, value: ctsOf(p.forward), note: `paper since ${b?.forward_from ?? "start"}, ${n(p.forward)} · replay ${fmtC(ctsOf(p.backdated))}` })) },
+    { title: "Paper tests on new markets", rows: [
+      ...(m ? [{ name: "Metals: skip NO after a 15-min rise", value: ctsOf(m.skipped), note: `skipped bets, ${n(m.skipped)} · kept ${fmtC(ctsOf(m.kept))}` }] : []),
+      ...(b?.new_markets?.markets ?? []).flatMap((x) => [
+        { name: `${x.label}, early 50%+`, value: ctsOf(x.side50), note: n(x.side50) },
+        { name: `${x.label}, trend`, value: ctsOf(x.trend), note: n(x.trend) },
+      ]) ] },
+    { title: "Research in progress", rows: RESEARCH.map((r) => ({ name: r.what, value: null, note: r.when })) },
+  ];
+}
 
 /** What the hub is testing next and when each reads (Kevin, 2026-12-13). Rules fixed before results. */
 function ResearchCard() {
@@ -1188,7 +1205,7 @@ export default function Strategies({ embedded = false }: { embedded?: boolean } 
         </div>
       </section>
 
-      <Scoreboard board={fifteen?.board} others={served?.trials ?? []} loading={!fifteenDone} />
+      <Scoreboard board={fifteen?.board} others={served?.trials ?? []} extra={extraTests(board)} loading={!fifteenDone} />
 
       <div className="mt-2 grid min-w-0 grid-cols-2 gap-2 sm:mt-3 sm:grid-cols-3 sm:gap-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
         <DashCard title="How the 15-minute rule trades" sub="Rule, trade record, timing, every market"

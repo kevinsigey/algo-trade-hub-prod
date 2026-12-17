@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-import Strategies from "@/pages/Strategies";
+import Strategies, { extraTests } from "@/pages/Strategies";
 
 const auth = vi.hoisted(() => ({ token: null as string | null }));
 vi.mock("@/components/RequireAdmin", () => ({ sessionToken: async () => auth.token }));
@@ -590,4 +590,13 @@ describe("MarketLines", () => {
     expect(await screen.findByText(/Auto-pick \(paper\) holds/)).toBeTruthy();
     expect(screen.getByRole("list", { name: "Tests on Silver, most likely real first" })).toBeTruthy();
   });
+});
+
+test("Show all lists the tests that have their own cards", () => {
+  const s = { n: 3, cents: 5 };
+  const x = extraTests({ forward_from: "2026-12-12", policies: { "frozen schedule (live)": { forward: s, backdated: s, by_day: {}, picks_today: "" } },
+    metals_rising: { from: "2026-12-16", all: s, kept: s, skipped: { n: 0 } },
+    new_markets: { from: "2026-12-16", markets: [{ series: "KXINX15M", label: "S&P 500", side50: s, trend: { n: 0 } }] } });
+  expect(x.map((t) => t.rows.length)).toEqual([1, 3, 4]);
+  expect(x[1].rows.map((r) => r.name)).toEqual(["Metals: skip NO after a 15-min rise", "S&P 500, early 50%+", "S&P 500, trend"]);
 });
