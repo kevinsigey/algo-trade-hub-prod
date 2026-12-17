@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 
 from tradehub.api.dependencies import get_supabase
+from tradehub.api.swr import SwrCache
 
 router = APIRouter()
 
@@ -28,7 +29,6 @@ def _oil_v7(supa, row):
     from tradehub.journal.forecasters.oil_hl import HL_VERSION
     from tradehub.journal.forecasters.oil_v7 import RV_VERSION
 
-    # ponytail: three paged reads per page view, uncached; add the SWR cache if v7 grows past ~10k rows.
     v7 = store.fetch_forecasts(supa, "oil_wti_hourly", RV_VERSION)
     targets = sorted({r["target"] for r in v7})
     settled = store.fetch_settlements(supa, targets) if targets else {}
@@ -166,8 +166,17 @@ TRIALS = [
 ]
 
 
+# Dec 17: v7 passed 24k rows and the paged reads took 15-60s, so the Lab trials never reached
+# the page. The trials move hourly at most; a 5-minute copy is exact enough.
+_TRIALS_CACHE = SwrCache(300)
+
+
 @router.get("/api/strategies/trials", tags=["Strategies"])
 def strategies_trials(supabase=Depends(get_supabase)) -> dict:
+    return _TRIALS_CACHE.get(lambda: _build_trials(supabase), client=supabase)
+
+
+def _build_trials(supabase) -> dict:
     out = []
     for id_, name, tests, needed, unit, fill in TRIALS:
         row = _row(id_, name, tests, needed, unit)

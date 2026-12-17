@@ -77,3 +77,14 @@ def test_trials_rows_from_existing_evaluators():
     assert rows["valuation-debates"]["n"] == 1 and rows["valuation-debates"]["needed"] == 40
     # A missing store reads as no public read, never a 500 and never a borrowed number.
     assert rows["leaps"]["status"] == "no_read" and rows["leaps"]["n"] is None
+
+
+def test_trials_cached_per_client(monkeypatch):
+    from tradehub.api.routers import strategies
+
+    calls = []
+    monkeypatch.setattr(strategies, "_build_trials", lambda s: calls.append(s) or {"trials": []})
+    client = object()
+    strategies.strategies_trials(client)
+    strategies.strategies_trials(client)
+    assert len(calls) == 1
