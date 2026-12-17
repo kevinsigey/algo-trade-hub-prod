@@ -93,6 +93,9 @@ def _warm_swr_caches() -> None:
             return
         _seed_fifteen_rule(supabase)
         _FIFTEEN_RULE_CACHE.get(lambda: _build_fifteen_rule(supabase), client=supabase)
+        from tradehub.api.routers.strategies import _TRIALS_CACHE, _build_trials
+
+        _TRIALS_CACHE.get(lambda: _build_trials(supabase), client=supabase)
         from tradehub.gaps.report import desk
 
         _GAP_DESK_CACHE.get(lambda: desk(supabase, datetime.now(timezone.utc)),
