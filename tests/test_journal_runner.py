@@ -150,3 +150,28 @@ def test_the_gate_falls_back_when_the_journal_table_is_not_deployed_yet():
             return super().table(name)
 
     assert latest_gate_statuses(NoJournal(lambda: T0), {("cpi", "v1")}) == {("cpi", "v1"): "SHADOW"}
+
+
+def test_same_name_forecasters_run_in_registry_order_across_threads(monkeypatch):
+    # v7 needs v4's row from this run and a cautious wrapper needs its inner's: one group, in order.
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from tradehub.journal import runner
+
+    seen, lock = [], threading.Lock()
+
+    def fake(supa, fc, now, freeze=True):
+        time.sleep(0.05 if fc.version == "v4" else 0)
+        with lock:
+            seen.append(f"{fc.name}@{fc.version}")
+        return {"frozen": 0}
+
+    monkeypatch.setattr(runner, "run_forecaster", fake)
+    fcs = [SimpleNamespace(name="oil_wti_hourly", version="v4"), SimpleNamespace(name="oil_wti_hourly_cautious", version="w"),
+           SimpleNamespace(name="oil_wti_hourly", version="v7"), SimpleNamespace(name="gold", version="a")]
+    out = runner.run_journal(None, fcs, datetime(2026, 12, 17, tzinfo=UTC))
+    grp = [k for k in seen if k.startswith("oil_wti_hourly")]
+    assert grp == ["oil_wti_hourly@v4", "oil_wti_hourly_cautious@w", "oil_wti_hourly@v7"]
+    assert list(out["forecasters"]) == [f"{f.name}@{f.version}" for f in fcs] and out["failures"] == []
