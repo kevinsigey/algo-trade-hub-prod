@@ -25,7 +25,7 @@ def _row(id_, name, tests, needed, unit):
 def v7_pairs(supa) -> int:
     """Settled pairs as the prereg counts them: a v7 target that settled,
     with a v4 row for it decided on the same pass (equal `decided_at`).
-    ~80s of paged reads at 24k targets, so the hourly journal job runs it (precompute)."""
+    ~80s of paged reads at 24k targets, so it runs in its own hourly job (scripts/oil_v7_pairs_run)."""
     from tradehub.journal import store
     from tradehub.journal.forecasters.oil_hl import HL_VERSION
     from tradehub.journal.forecasters.oil_v7 import RV_VERSION
