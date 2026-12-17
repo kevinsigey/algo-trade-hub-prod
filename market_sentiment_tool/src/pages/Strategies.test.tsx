@@ -91,6 +91,11 @@ const scoreboard = () => screen.findByRole("region", { name: "15-minute scoreboa
 /** Row names, in order, from the button labels ("Name, where: n trades, ..." ). */
 const rowLabels = (list: HTMLElement) => within(list).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? "");
 const rowNames = (list: HTMLElement) => rowLabels(list).map((l) => l.split(/[,:]/)[0]);
+/** Open Show all and return the full ledger list. */
+async function showAll() {
+  fireEvent.click(await screen.findByRole("button", { name: /Show all/ }));
+  return within(screen.getByRole("dialog", { name: "Every test and idea" })).getByRole("list", { name: "Every test" });
+}
 const rowOf = (list: HTMLElement, name: string) => within(list).getByRole("button", { name: new RegExp(`^${name}[,:]`) });
 
 describe("Strategies", () => {
@@ -124,7 +129,7 @@ describe("Strategies", () => {
       expect(await within(live).findByRole("region", { name })).toBeInTheDocument();
     }
     const board = await scoreboard();
-    const bottom = ["What we learned", "Retired & paused", "Research in progress", DETAIL].map((n) => screen.getByRole("region", { name: n }));
+    const bottom = ["What we learned", "Retired & paused", DETAIL].map((n) => screen.getByRole("region", { name: n }));
     const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(before(live, board)).toBe(true);
     for (const card of bottom) expect(before(board, card)).toBe(true);
@@ -283,14 +288,13 @@ describe("Strategies", () => {
     expect(within(view).getByText(/failed the locked holdout/)).toBeInTheDocument();
   });
 
-  it("lists the research in progress with when each reads", async () => {
+  it("lists the research in progress in the ledger with when each reads", async () => {
     serve();
     render(<MemoryRouter><Strategies /></MemoryRouter>);
-    const view = await open("Research in progress");
-    expect(within(view).getByText(/final-minute lag/)).toBeInTheDocument();
-    expect(within(view).getByText("Jan 10")).toBeInTheDocument();
+    const all = await showAll();
+    expect(rowOf(all, "Final-minute lag between Kalshi's price and the settlement index")).toHaveTextContent("Dec 20");
+    expect(within(all).getAllByRole("button").some((b) => b.textContent?.includes("Jan 10"))).toBe(true);
   });
-
   it("hides the live pilot's dollars from the public and shows them to admin", async () => {
     const pilot = { state: "live", halted: false, halt_reason: null, balance: 9.87, pnl_since_start: -0.13,
                     decisions: 12, fills: 9, live_net_per_contract: 0.02, paper_net_per_contract: 0.05, orders: [] };
@@ -336,7 +340,8 @@ describe("Strategies", () => {
     expect(within(gas).getByLabelText("Making money? no")).toBeInTheDocument();
     expect(within(gas).getByLabelText("Clears the 2¢ bar? not yet")).toBeInTheDocument();
     expect(within(gas).getByLabelText("Real, not luck? no")).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "Tweaks to the oil model" })).toBeNull();
+    // No test needs a decision, so the list holds only the research reads.
+    expect(rowLabels(screen.getByRole("list", { name: "Needs you" })).every((l) => l.includes(", Idea:"))).toBe(true);
   });
 
   it("puts the real-price average on the Oil model only, once the real-price test has one", async () => {
@@ -347,8 +352,9 @@ describe("Strategies", () => {
     const trial = { id: "oil-real-ask", name: "Oil at the real price", tests: "?", n: 30, needed: 330, unit: "trades",
                     score: -4.1, score_label: "¢ a contract", status: "recording", note: "not bought: 38 no longer worth buying" };
     page(board, { "/api/strategies/trials": { trials: [{ ...trial, n: 29 }] } });
-    await screen.findByText(/1 other tests/);
-    expect(screen.queryByText(/real price/)).toBeNull();
+    await screen.findByRole("button", { name: /^Oil model: 80 trades/ });
+    await waitFor(() => expect(screen.getByRole("button", { name: /Show all/ })).toHaveTextContent("1 paper"));
+    expect(screen.queryByText(/real price −/)).toBeNull();
     cleanup();
     page(board, { "/api/strategies/trials": { trials: [trial] } });
     fireEvent.click(await screen.findByRole("button", { name: /^Oil model: 80 trades/ }));
@@ -401,30 +407,22 @@ describe("Strategies", () => {
     { series: "KXNATGAS15M", commodity: "Natural gas", models: [boardModel("v4-late-window-shadow", "x", "KXNATGAS15M", 60, 100, 9, edge(0.6))] },
     { series: "KXGOLD15M", commodity: "Gold", models: [boardModel("v4-late-window-shadow", "x", "KXGOLD15M", 41, 100, 7.7, edge(0.85))] }] });
 
-  it("lists oil's tweaks by chance, five at rest, each against the oil model; other markets' tweaks under Show all", async () => {
+  it("lists every test in one ledger, filtered by stage and market, each row opening its record", async () => {
     page(RANKED());
-    const list = await screen.findByRole("list", { name: "Tweaks to the oil model" });
-    expect(rowNames(list)).toEqual(["20¢ edge or more", "No gold", "Wide quotes only", "Model favors the side", "Best minute per market"]);
-    // The pooled oil record, not WTI's, and +5.4¢ over the oil model's +6.0¢.
-    expect(rowLabels(list)[0]).toMatch(/^20¢ edge or more, Oil: 140 trades, average \+11\.4¢, chance 95%, Testing$/);
-    expect(within(rowOf(list, "20¢ edge or more")).getByText("+5.4¢")).toBeInTheDocument();
-    expect(rowLabels(list).join(" ")).not.toMatch(/v\d-|-shadow|Blend with Kalshi/);
-    const line = screen.getByRole("button", { name: /Show all/ });
-    expect(line).toHaveTextContent("1 more oil tweaks · 1 on other markets");
-    fireEvent.click(line);
-    const all = within(screen.getByRole("dialog", { name: "Every rule and test" }));
-    expect(rowNames(all.getByRole("list", { name: "Tweaks to the oil model" })).at(-1)).toBe("Blend with Kalshi's price");
-    expect(rowLabels(all.getByRole("list", { name: "Tweaks on other markets" }))[0]).toMatch(/^Late entry, Gold, best of 2: 41 trades/);
+    await screen.findByRole("button", { name: /^Oil model/ });
+    const all = await showAll();
+    const names = rowNames(all);
+    for (const n of ["20¢ edge or more", "No gold", "Wide quotes only", "Model favors the side", "Best minute per market", "Blend with Kalshi's price", "Late entry"])
+      expect(names).toContain(n);
+    expect(rowLabels(all).join(" ")).not.toMatch(/v\d-|-shadow/);
+    // The pooled oil record, not WTI's.
+    expect(rowLabels(all).find((l) => l.startsWith("20¢ edge or more"))).toMatch(/^20¢ edge or more, Oil, Paper: 140 trades, average \+11\.4¢/);
+    fireEvent.click(screen.getByRole("button", { name: /^Gold \d+$/ }));
+    expect(rowNames(all)).toContain("Late entry");
+    expect(rowNames(all)).not.toContain("No gold");
+    fireEvent.click(screen.getByRole("button", { name: "All" , pressed: false }));
+    expect(rowNames(all)).toContain("No gold");
   });
-
-  it("shows three oil tweaks on a phone, still with Show all", async () => {
-    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("max-width"), addEventListener: () => {}, removeEventListener: () => {} }));
-    page(RANKED());
-    const list = await screen.findByRole("list", { name: "Tweaks to the oil model" });
-    expect(rowNames(list)).toEqual(["20¢ edge or more", "No gold", "Wide quotes only"]);
-    expect(screen.getByRole("button", { name: /3 more oil tweaks/ })).toBeInTheDocument();
-  });
-
   it("takes status only from the lasting verdicts: eligible Propose, killed Dropped, never one market's band", async () => {
     const allLegs = { low95: 2.4, paired_low95: 0.6, progress: { n: 201, needed: 100, legs: { n: true, low95: true, paired: true } } };
     const t = (v: string, p: number, e: Record<string, unknown> = {}) => boardModel(v, v, "KXWTI15M", 201, 100, 9, { ...allLegs, ...edge(p, e) });
@@ -440,60 +438,47 @@ describe("Strategies", () => {
     expect(status((await screen.findByRole("button", { name: /^Oil model/ })).getAttribute("aria-label")!)).toBe("Propose");
     const markets = screen.getByRole("list", { name: "By market" });
     expect(rowLabels(markets).map(status)).toEqual(["Testing", "Dropped"]);
-    const tweaks = screen.getByRole("list", { name: "Tweaks to the oil model" });
-    // Propose first even with the lowest chance; the band-only promote and drop stay Testing; killed is not at rest.
-    expect(rowNames(tweaks)).toEqual(["No gold", "Wide quotes only", "Model favors the side"]);
-    expect(rowLabels(tweaks).map(status)).toEqual(["Propose", "Testing", "Testing"]);
-    fireEvent.click(screen.getByRole("button", { name: /Show all/ }));
-    const dropped = within(screen.getByRole("dialog", { name: "Every rule and test" })).getByRole("list", { name: "Dropped" });
-    expect(rowNames(dropped)).toEqual(["Late entry"]);
+    // Eligible is Ready and needs Kevin; the band-only promote and drop stay Paper; killed is Done.
+    expect(rowNames(screen.getByRole("list", { name: "Needs you" }))).toContain("No gold");
+    const all = await showAll();
+    const stage = (n: string) => rowLabels(all).find((l) => l.startsWith(`${n},`))!.split(":")[0].split(", ").at(-1);
+    expect(["No gold", "Wide quotes only", "Model favors the side", "Late entry"].map(stage)).toEqual(["Ready", "Paper", "Paper", "Done"]);
   });
 
-  it("keeps dropped and too-new rules off the page, counts them, and lists them under Show all", async () => {
+  it("marks too-new rules and puts dropped ones under Done", async () => {
     const m = (v: string, n: number, extra: Record<string, unknown>) => boardModel(v, v, "KXWTI15M", n, 100, 3, extra);
     page({ account_start: 20, verdicts: { "v4-edge20-shadow": "killed" }, commodities: [wti([
       m("v4-spread3-shadow", 5, edge(0.5)),            // too few trades
       m("oil-big-gap-v1", 50, { edge: null }),         // under five days: no band yet
       m("v4-no-gold-shadow", 50, {}),                  // old payload: no edge key at all, enough trades
       m("v4-edge20-shadow", 90, edge(0.2))])] });
-    const list = await screen.findByRole("list", { name: "Tweaks to the oil model" });
-    expect(rowNames(list)).toEqual(["No gold"]);
-    expect(within(rowOf(list, "No gold")).getByLabelText("Clears the 2¢ bar? too new")).toBeInTheDocument();
-    const line = screen.getByRole("button", { name: /Show all/ });
-    expect(line).toHaveTextContent("2 too new to judge · 1 dropped");
-    fireEvent.click(line);
-    const all = within(screen.getByRole("dialog", { name: "Every rule and test" }));
-    expect(rowNames(all.getByRole("list", { name: /^Too new to judge/ })).sort()).toEqual(["15-point gap or more", "Wide quotes only"]);
-    expect(rowNames(all.getByRole("list", { name: "Dropped" }))).toEqual(["20¢ edge or more"]);
+    await screen.findByRole("region", { name: "15-minute scoreboard" });
+    await waitFor(() => expect(screen.getByRole("button", { name: /Show all/ })).toHaveTextContent("1 done"));
+    const all = await showAll();
+    expect(within(rowOf(all, "No gold")).getByLabelText("Clears the 2¢ bar? too new")).toBeInTheDocument();
+    expect(rowOf(all, "15-point gap or more")).toHaveTextContent("after 5 days");
+    expect(rowLabels(all).find((l) => l.startsWith("20¢ edge or more"))).toMatch(/, Done:/);
   });
-
-  it("lists other tests under Show all with the same three statuses", async () => {
+  it("lists the Lab trials in the ledger with the same stages, their own measure in the full view", async () => {
     const trial = (id: string, status: string, extra = {}) => ({ id, name: `Test ${id}`, tests: `Does ${id} work?`, n: 3, needed: 10,
       unit: "pairs", score: null, score_label: null, status, note: null, ...extra });
     page({ account_start: 20, commodities: [wti([boardModel("v4-edge20-shadow", "x", "KXWTI15M", 20, 100, 4, edge(0.7))])] },
          { "/api/strategies/trials": { trials: [trial("a", "eligible", { score: 0.8, score_label: "pass rate" }), trial("b", "killed"),
                                                 trial("c", "recording", { note: "warming up" }), trial("d", "no_read", { n: null })] } });
-    const line = await screen.findByRole("button", { name: /Show all/ });
-    await waitFor(() => expect(line).toHaveTextContent("4 other tests"));
-    expect(screen.queryByText("Test a")).toBeNull();
-    fireEvent.click(line);
-    const others = within(screen.getByRole("dialog", { name: "Every rule and test" })).getByRole("list", { name: "Other tests" });
-    const item = (n: string) => within(others).getByText(`Test ${n}`).closest("li")!;
-    expect(within(item("a")).getByText("Propose")).toBeInTheDocument();
-    expect(within(item("a")).getByText("80% pass rate")).toBeInTheDocument();
-    expect(within(item("b")).getByText("Dropped")).toBeInTheDocument();
-    expect(within(item("c")).getByText("Testing")).toBeInTheDocument();
-    expect(within(item("c")).getByText("warming up")).toBeInTheDocument();
-    expect(within(item("d")).getByText("Testing")).toBeInTheDocument();
-    expect(within(item("d")).getByText("recording, no public read yet")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Show all/ })).toHaveTextContent("1 ready"));
+    const all = await showAll();
+    const stage = (n: string) => rowLabels(all).find((l) => l.startsWith(`Test ${n},`))!.split(":")[0].split(", ").at(-1);
+    expect(["a", "b", "c", "d"].map(stage)).toEqual(["Ready", "Done", "Paper", "Paper"]);
+    fireEvent.click(rowOf(all, "Test a"));
+    expect(screen.getByRole("dialog", { name: "Test a" })).toHaveTextContent("80% pass rate");
   });
-
   it("opens a row into its per-market records with the simulated account", async () => {
     page({ account_start: 20, commodities: [
       wti([boardModel("oil-trend-agree-v1", "x", "KXWTI15M", 37, 150, 4, edge(0.9))]),
       { series: "KXBRENT15M", commodity: "Brent", models: [boardModel("oil-trend-agree-v1", "x", "KXBRENT15M", 20, 150, -2, edge(0.4))] }] });
-    const list = await screen.findByRole("list", { name: "Tweaks to the oil model" });
-    fireEvent.click(rowOf(list, "Agrees with last move"));
+    await screen.findByRole("region", { name: "15-minute scoreboard" });
+    const all = await showAll();
+    fireEvent.click(rowOf(all, "Agrees with last move"));
     const view = screen.getByRole("dialog", { name: /Agrees with last move/ });
     expect(within(view).getByRole("region", { name: "WTI record" })).toBeInTheDocument();
     expect(within(view).getByRole("region", { name: "Brent record" })).toBeInTheDocument();
@@ -508,7 +493,7 @@ describe("Strategies", () => {
     unmount();
     page({ account_start: 20, commodities: [] });
     expect(within(await scoreboard()).getByText("Scoreboard unavailable.")).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "Tweaks to the oil model" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Needs you" })).toBeNull();
   });
 });
 
@@ -541,35 +526,6 @@ describe("ModelVsKalshi", () => {
   });
 });
 
-describe("MetalsRisingCard", () => {
-  it("shows the skipped bets' cents and the verdict, and nothing without a block", async () => {
-    const { MetalsRisingCard } = await import("@/pages/Strategies");
-    const { container } = render(<MetalsRisingCard m={undefined} />);
-    expect(container.textContent).toBe("");
-    const s = (n: number, cents: number) => ({ n, cents, win_rate: 0.5, usd: (n * cents) / 100 });
-    render(<MemoryRouter><MetalsRisingCard m={{ from: "2026-12-16", all: s(30, 8), kept: s(18, 14), skipped: s(12, -1.5),
-      skipped_band: { verdict: "drop", trades_at: 12 } }} /></MemoryRouter>);
-    expect(screen.getByText("−1.5¢")).toBeTruthy();
-    expect(screen.getByText(/kept \+14(\.0)?¢ · 30 bets/)).toBeTruthy();
-  });
-});
-
-describe("NewMarketsCard", () => {
-  it("leads with the S&P early rule and lists every new market, nothing without a block", async () => {
-    const { NewMarketsCard } = await import("@/pages/Strategies");
-    const { container } = render(<NewMarketsCard m={undefined} />);
-    expect(container.textContent).toBe("");
-    const s = (n: number, cents: number) => ({ n, cents, win_rate: 0.5, usd: (n * cents) / 100,
-      band: { verdict: "inconclusive" as const, trades_at: null } });
-    render(<MemoryRouter><NewMarketsCard m={{ from: "2026-12-16", markets: [
-      { series: "KXINX15M", label: "S&P 500", side50: s(6, 12.5), trend: s(4, -3) },
-      { series: "KXUSDJPY15M", label: "USD/JPY", side50: s(20, -9), trend: s(15, -5) },
-    ] }} /></MemoryRouter>);
-    expect(screen.getAllByText("+12.5¢").length).toBeGreaterThan(0);
-    expect(screen.getByText(/45 bets across all four/)).toBeTruthy();
-  });
-});
-
 describe("MarketLines", () => {
   it("shows one line per market with its best challenger, and opens every rule plus the auto-pick", async () => {
     const { MarketLines, scoreRows } = await import("@/pages/strategies/Scoreboard");
@@ -592,11 +548,15 @@ describe("MarketLines", () => {
   });
 });
 
-test("Show all lists the tests that have their own cards", () => {
-  const s = { n: 3, cents: 5 };
-  const x = extraTests({ forward_from: "2026-12-12", policies: { "frozen schedule (live)": { forward: s, backdated: s, by_day: {}, picks_today: "" } },
-    metals_rising: { from: "2026-12-16", all: s, kept: s, skipped: { n: 0 } },
+test("every schedule, new-market, metals and research test becomes a ledger row", () => {
+  const s = { n: 3, cents: 5, ci95_cents: 1 };
+  const x = extraTests({ forward_from: "2026-12-12", policies: { "frozen schedule (live)": { forward: s, backdated: s, by_day: {}, picks_today: "" },
+                                                                "frozen schedule, no window cap": { forward: s, backdated: s, by_day: {}, picks_today: "" } },
+    metals_rising: { from: "2026-12-16", all: { n: 64 }, kept: { n: 50 }, skipped: { n: 14, cents: 19 } },
     new_markets: { from: "2026-12-16", markets: [{ series: "KXINX15M", label: "S&P 500", side50: s, trend: { n: 0 } }] } });
-  expect(x.map((t) => t.rows.length)).toEqual([1, 3, 4]);
-  expect(x[1].rows.map((r) => r.name)).toEqual(["Metals: skip NO after a 15-min rise", "S&P 500, early 50%+", "S&P 500, trend"]);
+  expect(x.map((r) => [r.name, r.stage])).toEqual(expect.arrayContaining([["Oil time-of-day schedule", "Live"], ["Schedule: no window cap", "Paper"],
+    ["Metals: skip NO after a 15-min rise", "Paper"], ["S&P 500, early 50%+", "Paper"], ["S&P 500, trend", "Paper"]]));
+  expect(x.find((r) => r.id === "metals-rising")!.note).toMatch(/Of 64 .* the 14 .* skip/);
+  expect(x.find((r) => r.name === "Schedule: no window cap")!.marks).toEqual({ money: "yes", bar: "yes", real: "yes" });
+  expect(x.filter((r) => r.stage === "Idea").length).toBeGreaterThan(0);
 });

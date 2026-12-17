@@ -355,93 +355,192 @@ export function MarketLines({ rows, cards }: { rows: Row[]; cards: BoardCard[] }
   );
 }
 
-/** A test outside the 15-minute family: its own measure, the same three statuses. */
-/** A test that lives on its own card elsewhere on the page, listed here too so Show all is every test (Kevin, 2026-12-17). */
-export type ExtraTest = { name: string; value: number | null; note: string };
-export type ExtraSection = { title: string; rows: ExtraTest[] };
+// ------------------------------------------------------------ the test ledger
 
-function ExtraLines({ s }: { s: ExtraSection }) {
-  if (!s.rows.length) return null;
+/** Every test and idea as one row shape (Kevin, 2026-12-17: one ledger, nothing missing). A source that
+ * isn't a 15-minute rule fills what it can; a field it doesn't have reads "—". */
+export type Stage = "Live" | "Ready" | "Paper" | "Idea" | "Done";
+export type Marks = { money: Ans; bar: Ans; real: Ans };
+export interface LedgerRow { id: string; name: string; market: string; stage: Stage;
+                             n: number | null; needed: number | null; unit?: string; cents: number | null; marks: Marks;
+                             /** When it next reads, in words ("Dec 20", "Jan 15"); null when it reads as trades arrive. */
+                             next: string | null;
+                             /** What it tests and where it stands, for its full view. */
+                             note?: string;
+                             /** A 15-minute rule's full record. */
+                             rule?: Row }
+export const STAGES: Stage[] = ["Live", "Ready", "Paper", "Idea", "Done"];
+const STAGE_WORD: Record<Stage, string> = { Live: "live", Ready: "ready", Paper: "paper", Idea: "ideas", Done: "done" };
+const STAGE_TONE: Record<Stage, string> = {
+  Live: "text-rose-300", Ready: "text-emerald-300", Paper: "text-sky-300", Idea: "text-slate-300", Done: "text-slate-500",
+};
+const NO_MARKS: Marks = { money: null, bar: null, real: null };
+
+/** Marks from an average and a band around it (the schedule and new-market boards have no P(edge>0)). */
+export function bandMarks(c: number | null, lo: number | null, hi: number | null): Marks {
+  return {
+    money: c == null ? null : c > 0 ? "yes" : "no",
+    bar: lo == null || hi == null ? null : lo > BAR ? "yes" : hi < BAR ? "no" : "wait",
+    real: lo == null || hi == null ? null : lo > 0 ? "yes" : hi < 0 ? "no" : "wait",
+  };
+}
+
+const STOCKS = new Set(["leaps", "band-crossing", "level-watcher", "valuation-debates", "weekend-fade"]);
+
+/** The 15-minute board and the Lab trials as ledger rows. */
+export function boardLedger(board: Board | null | undefined, others: ServedTrial[]): LedgerRow[] {
+  const { main, tests } = scoreRows(board, others);
+  const rule = (r: Row, stage: Stage): LedgerRow => ({
+    id: r.id, name: r.lead.version === "live" ? `${r.name} main rule` : r.name, market: commodityOf(r) || r.name, stage,
+    n: r.lead.trades, needed: r.lead.progress?.needed ?? null, cents: r.lead.net_cents, marks: answers(r.lead),
+    next: r.tooNew ? "after 5 days" : null, rule: r,
+  });
+  return [
+    ...main.map((r) => rule(r, "Live")),
+    ...tests.map((r) => rule(r, r.status === "Propose" ? "Ready" : r.status === "Dropped" ? "Done" : "Paper")),
+    ...others.map((t): LedgerRow => {
+      const c = t.score != null && t.score_label?.includes("¢") ? t.score : null;
+      return {
+        id: t.id, name: t.name, market: t.id.startsWith("oil") ? "Oil" : STOCKS.has(t.id) ? "Stocks" : "Other",
+        stage: t.status === "eligible" ? "Ready" : t.status === "killed" ? "Done" : "Paper",
+        n: t.n, needed: t.needed, unit: t.unit, cents: c, marks: { ...NO_MARKS, money: c == null ? null : c > 0 ? "yes" : "no" },
+        next: t.note?.match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d+/)?.[0] ?? null,
+        note: [t.tests, t.score != null && c == null ? `${t.score_label === "pass rate" ? `${Math.round(t.score * 100)}%` : t.score.toFixed(2)} ${t.score_label ?? ""}` : null,
+               t.status === "no_read" ? "No public read yet." : t.note].filter(Boolean).join(" · "),
+      };
+    }),
+  ];
+}
+
+/** Why a row needs Kevin today, or null. Order of the list: decide, then drop, then the next reads. */
+function needOf(r: LedgerRow): [rank: number, why: string] | null {
+  if (r.stage === "Ready") return [0, "ready to decide"];
+  if (r.stage === "Live" && r.marks.bar === "no") return [1, "live, under 2¢"];
+  if (r.stage === "Paper" && r.marks.bar === "no" && r.marks.money === "no") return [2, "losing · drop?"];
+  if (r.n != null && r.needed && r.n >= r.needed && r.stage === "Paper") return [3, r.next ? `verdict ${r.next}` : "past its count"];
+  if (r.stage === "Idea" && r.next) return [4, `reads ${r.next}`];
+  return null;
+}
+
+const LEDGER = "grid grid-cols-[minmax(0,1fr)_3.5rem_2.25rem_2.25rem_2.25rem] items-center gap-x-1.5 sm:grid-cols-[minmax(0,1fr)_4rem_6rem_4.5rem_3.5rem_3.5rem_3.5rem_6rem] sm:gap-x-2";
+
+function LedgerHead({ title }: { title: string }) {
   return (
-    <>
-      <h3 className="border-t border-slate-800 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-400 sm:px-4">{s.title}</h3>
-      <ul aria-label={s.title} className="divide-y divide-slate-800/70">
-        {s.rows.map((r) => (
-          <li key={r.name} className="flex items-baseline justify-between gap-3 px-3 py-2 text-xs tabular-nums sm:px-4">
-            <span className="min-w-0"><span className="text-sm font-medium text-white">{r.name}</span> <span className="text-slate-500">{r.note}</span></span>
-            <span className={`shrink-0 font-semibold ${r.value == null ? "text-slate-500" : r.value > 0 ? "text-emerald-300" : "text-rose-300"}`}>{cents(r.value)}</span>
-          </li>
-        ))}
-      </ul>
-    </>
+    <div className={`${LEDGER} border-t border-slate-800 px-3 pb-0.5 pt-2 text-[11px] text-slate-400 sm:px-4`} aria-hidden="true">
+      <span className="font-medium text-slate-300">{title}</span>
+      <span className="hidden sm:block">Stage</span><span className="hidden sm:block">Trades</span>
+      <span className="text-right">Average</span>
+      <span className="text-center" title="Making money? Average after fees above 0">Profit</span>
+      <span className="text-center" title="Clears the 2¢ bar? Even the unlucky end above +2¢">Over 2¢</span>
+      <span className="text-center" title="Real, not luck? 95%+ sure the edge is above 0">Real</span>
+      <span className="hidden sm:block">Next</span>
+    </div>
   );
 }
 
-function OtherTest({ t }: { t: ServedTrial }) {
-  const status: Status = t.status === "eligible" ? "Propose" : t.status === "killed" ? "Dropped" : "Testing";
-  const score = t.score == null ? null : `${t.score_label === "pass rate" ? `${Math.round(t.score * 100)}%` : t.score.toFixed(2)} ${t.score_label ?? ""}`.trim();
-  const note = t.status === "no_read" ? "recording, no public read yet" : t.note;
+function Progress({ r }: { r: LedgerRow }) {
+  if (r.n == null) return <span className="hidden text-slate-500 sm:block">—</span>;
+  const pct = r.needed ? Math.min(1, r.n / r.needed) : null;
   return (
-    <li className="px-3 py-2 sm:px-4">
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-slate-400">
-        <span className="text-sm font-medium text-white">{t.name}</span>
-        <StatusChip status={status} />
-        <span>{t.n ?? "—"} / {t.needed} {t.unit}</span>
-        {score && <span className="text-slate-300">{score}</span>}
-        {note && <span className="text-slate-500">{note}</span>}
-      </p>
-      <p className="mt-0.5 text-xs text-slate-500">{t.tests}</p>
+    <span className="hidden items-center gap-1.5 sm:flex" title={r.needed ? `${r.n} of ${r.needed}${r.unit ? ` ${r.unit}` : ""}` : `${r.n}`}>
+      {pct != null && <span className="h-1.5 w-8 overflow-hidden rounded bg-slate-800"><span className="block h-full bg-sky-400/70" style={{ width: `${pct * 100}%` }} /></span>}
+      <span className="text-slate-300">{r.n.toLocaleString("en-US")}</span>
+    </span>
+  );
+}
+
+function LedgerLine({ r, why }: { r: LedgerRow; why?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li>
+      <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
+              aria-label={`${r.name}, ${r.market}, ${r.stage}: ${r.n ?? "no"} ${r.unit ?? "trades"}, average ${cents(r.cents)}${why ? `, ${why}` : ""}`}
+              className={`${LEDGER} w-full px-3 py-1.5 text-left text-xs tabular-nums text-slate-300 hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 sm:px-4`}>
+        <span className="min-w-0 leading-tight">
+          <span className="text-sm font-medium text-white">{r.name}</span>
+          {!r.name.startsWith(r.market) && <span className="text-slate-400"> · {r.market}</span>}
+          <span className={`sm:hidden ${STAGE_TONE[r.stage]}`}> · {r.stage}</span>
+          {why && <span className={`ml-2 whitespace-nowrap rounded-full border border-amber-500/40 px-1.5 text-[11px] text-amber-300 ${/^(reads|verdict) / .test(why) ? "sm:hidden" : ""}`}>{why}</span>}
+        </span>
+        <span className={`hidden sm:block ${STAGE_TONE[r.stage]}`}>{r.stage}</span>
+        <Progress r={r} />
+        <span className={`text-right text-sm font-semibold ${toneOf(r.cents) ?? "text-slate-400"}`}>{cents(r.cents)}</span>
+        <Mark a={r.marks.money} q="Making money?" /><Mark a={r.marks.bar} q="Clears the 2¢ bar?" /><Mark a={r.marks.real} q="Real, not luck?" />
+        <span className="hidden truncate text-slate-400 sm:block">{r.next ?? "—"}</span>
+      </button>
+      {open && (r.rule ? <RuleDetail r={r.rule} title={r.name} onClose={() => setOpen(false)} /> : (
+        <FullView title={r.name} onClose={() => setOpen(false)}>
+          <p className="text-sm text-slate-300"><span className={STAGE_TONE[r.stage]}>{r.stage}</span> · {r.market}
+            {r.n != null && ` · ${r.n.toLocaleString("en-US")}${r.needed ? ` of ${r.needed}` : ""} ${r.unit ?? "trades"}`}
+            {r.cents != null && ` · ${cents(r.cents)} a trade`}{r.next && ` · next read ${r.next}`}</p>
+          {r.note && <p className="mt-2 text-sm text-slate-400">{r.note}</p>}
+        </FullView>
+      ))}
     </li>
   );
 }
 
-/** True under Tailwind's `sm` (640px): phones get the compact page. */
-function usePhone(): boolean {
-  const q = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(max-width: 639px)") : null;
-  const [phone, setPhone] = useState(!!q?.matches);
-  useEffect(() => {
-    if (!q) return;
-    const on = () => setPhone(q.matches);
-    q.addEventListener("change", on);
-    return () => q.removeEventListener("change", on);
-  }, []);  // eslint-disable-line react-hooks/exhaustive-deps
-  return phone;
+function Chips({ label, all, value, set, count }: { label: string; all: string[]; value: string | null; set: (v: string | null) => void; count: (v: string) => number }) {
+  const chip = (v: string | null, text: string) => (
+    <button key={text} type="button" onClick={() => set(v)} aria-pressed={value === v}
+            className={`rounded-full border px-2 py-0.5 text-xs ${value === v ? "border-emerald-400 text-emerald-200" : "border-slate-700 text-slate-300 hover:border-slate-500"}`}>{text}</button>
+  );
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-1.5">
+      <span className="w-14 text-[11px] text-slate-400">{label}</span>
+      {chip(null, "All")}{all.filter((v) => count(v) > 0).map((v) => chip(v, `${v} ${count(v)}`))}
+    </div>
+  );
+}
+
+/** The whole ledger behind Show all: one table, filtered by stage and market; Kevin's list first. */
+function FullLedger({ rows }: { rows: LedgerRow[] }) {
+  const [stage, setStage] = useState<Stage | null>(null);
+  const [market, setMarket] = useState<string | null>(null);
+  const markets = [...new Set(rows.map((r) => r.market))].sort();
+  const shown = rows.filter((r) => (!stage || r.stage === stage) && (!market || r.market === market))
+    .sort((a, b) => STAGES.indexOf(a.stage) - STAGES.indexOf(b.stage) || (b.cents ?? -999) - (a.cents ?? -999));
+  return (
+    <>
+      <div className="space-y-1.5">
+        <Chips label="Stage" all={STAGES} value={stage} set={(v) => setStage(v as Stage | null)} count={(v) => rows.filter((r) => r.stage === v && (!market || r.market === market)).length} />
+        <Chips label="Market" all={markets} value={market} set={setMarket} count={(v) => rows.filter((r) => r.market === v && (!stage || r.stage === stage)).length} />
+      </div>
+      <div className="mt-3 overflow-hidden rounded-lg border border-slate-800">
+        <LedgerHead title={`${shown.length} of ${rows.length}`} />
+        <ul aria-label="Every test" className="divide-y divide-slate-800/60">
+          {shown.map((r) => <LedgerLine key={r.id} r={r} why={needOf(r)?.[1]} />)}
+        </ul>
+      </div>
+    </>
+  );
 }
 
 const OIL = /^(Oil|WTI|Brent)$/;
 const commodityOf = (r: Row) => r.models.find((x) => x.m === r.lead)?.commodity ?? "";
 
-/** The model first, then its tweaks (Kevin, 2026-12-14): oil's model answers the three questions in boxes,
- * every oil rule is a tweak on it, other markets are their own models. The rest is one click away. */
-export function Scoreboard({ board, others, extra = [], loading = false }: { board: Board | null | undefined; others: ServedTrial[]; extra?: ExtraSection[]; loading?: boolean }) {
+/** The model first, then the ledger (Kevin, 2026-12-17): oil's model answers the three questions in boxes,
+ * then the five tests that need a decision, then one line per market. Every test is one click away. */
+export function Scoreboard({ board, others, extra = [], loading = false }: { board: Board | null | undefined; others: ServedTrial[]; extra?: LedgerRow[]; loading?: boolean }) {
   const [all, setAll] = useState(false);
   const [openModel, setOpenModel] = useState<Row | null>(null);
-  const peek = usePhone() ? 3 : PEEK;
-  const { main, tests } = scoreRows(board, others);
+  const { main } = scoreRows(board, others);
   const models = main.filter((r) => OIL.test(r.name));
-  const base = new Map<string, number | null>();
-  for (const c of board?.commodities ?? []) {
-    const live = c.models.find((m) => m.version === "live");
-    if (live) base.set(marketName(c.commodity), live.net_cents);
-  }
-  const baseOf = (r: Row) => base.get(commodityOf(r));
-  const running = tests.filter((r) => r.status !== "Dropped" && (!r.tooNew || r.status === "Propose"));
-  const oilTweaks = running.filter((r) => OIL.test(commodityOf(r)));
-  const otherTweaks = running.filter((r) => !OIL.test(commodityOf(r)));
-  const fresh = tests.filter((r) => r.status === "Testing" && r.tooNew);
-  const dropped = tests.filter((r) => r.status === "Dropped");
-  const more = oilTweaks.length - peek;
+  const own = boardLedger(board, others);
+  const ledger = [...own, ...extra];
+  const needs = ledger.map((r) => [r, needOf(r)] as const).filter((x): x is readonly [LedgerRow, [number, string]] => x[1] != null)
+    .sort((a, b) => a[1][0] - b[1][0] || (b[0].cents ?? -999) - (a[0].cents ?? -999)).slice(0, PEEK);
   return (
     <section aria-label="15-minute scoreboard" className="mt-3 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60">
       <div className="px-3 pt-2 sm:px-4">
-        <h2 className="text-sm font-semibold text-white">Is the model's edge real? <span className="font-normal text-slate-400">· 15-minute paper, ¢ a contract after fees</span></h2>
+        <h2 className="text-sm font-semibold text-white">Is the model's edge real? <span className="font-normal text-slate-400">· paper, ¢ a contract after fees</span></h2>
         <ol className="mt-1.5 grid grid-cols-3 gap-2 text-[11px] text-slate-400" aria-label="The three questions">
           {QUESTIONS.map(([q, why], i) => (
             <li key={q}><span className="font-medium text-slate-200">{i + 1} · {q}</span><span className="hidden sm:inline"> {why}</span></li>
           ))}
         </ol>
       </div>
-      {main.length + tests.length === 0 ? <p className="px-3 py-3 text-sm text-slate-500 sm:px-4">{loading ? "Loading the scoreboard…" : "Scoreboard unavailable."}</p> : (
+      {own.length === 0 ? <p className="px-3 py-3 text-sm text-slate-500 sm:px-4">{loading ? "Loading the scoreboard…" : "Scoreboard unavailable."}</p> : (
         <>
           {models.length > 0 && (
             <div className={`grid gap-2 px-3 py-2 sm:px-4 ${models.length > 1 ? "sm:grid-cols-2" : ""}`}>
@@ -450,8 +549,8 @@ export function Scoreboard({ board, others, extra = [], loading = false }: { boa
                         aria-label={`${r.name} model: ${r.lead.trades} trades, average ${cents(r.lead.net_cents)}, chance ${pctOf(r.lead)}, ${r.status}`}
                         className="rounded-lg border border-slate-700 bg-slate-900 p-2.5 text-left hover:border-slate-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400">
                   <p className="mb-2 text-xs text-slate-400">
-                    <span className="text-sm font-semibold text-white">{r.name} model</span> · the base every tweak below builds on
-                    {r.where && <span className="text-slate-500"> · {r.where}</span>}
+                    <span className="text-sm font-semibold text-white">{r.name} model</span> · the base every oil test builds on
+                    {r.where && <span className="text-slate-400"> · {r.where}</span>}
                   </p>
                   <AnswerBoxes m={r.lead} />
                 </button>
@@ -464,42 +563,35 @@ export function Scoreboard({ board, others, extra = [], loading = false }: { boa
               )}
             </div>
           )}
-          <Lines title="Tweaks to the oil model" rows={oilTweaks.slice(0, peek)} base={baseOf} />
+          {needs.length > 0 && (
+            <>
+              <LedgerHead title="Needs you" />
+              <ul aria-label="Needs you" className="divide-y divide-slate-800/60">
+                {needs.map(([r, [, why]]) => <LedgerLine key={r.id} r={r} why={why} />)}
+              </ul>
+            </>
+          )}
           <MarketLines rows={main.filter((r) => !OIL.test(r.name))} cards={board?.commodities ?? []} />
         </>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-3 py-1.5 text-[11px] text-slate-500 sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-3 py-1.5 text-[11px] text-slate-400 sm:px-4">
         <span className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1 text-emerald-300"><Check className="h-3.5 w-3.5" aria-hidden="true" />yes</span>
-          <span className="inline-flex items-center gap-1 text-amber-300"><Clock className="h-3.5 w-3.5" aria-hidden="true" />not yet, keeps recording</span>
+          <span className="inline-flex items-center gap-1 text-amber-300"><Clock className="h-3.5 w-3.5" aria-hidden="true" />not yet</span>
           <span className="inline-flex items-center gap-1 text-rose-300"><X className="h-3.5 w-3.5" aria-hidden="true" />no</span>
         </span>
         <button type="button" onClick={() => setAll(true)} aria-haspopup="dialog"
-                className="flex min-w-0 items-baseline gap-3 text-left text-xs text-slate-400 hover:text-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400">
+                className="flex min-w-0 items-baseline gap-3 text-left text-xs text-slate-300 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400">
           <span className="min-w-0 truncate">
-            {[more > 0 && `${more} more oil tweaks`, otherTweaks.length > 0 && `${otherTweaks.length} on other markets`,
-              fresh.length > 0 && `${fresh.length} too new to judge`, dropped.length > 0 && `${dropped.length} dropped`,
-              others.length > 0 && `${others.length} other tests`,
-              ...extra.filter((x) => x.rows.length).map((x) => `${x.rows.length} ${x.title.toLowerCase()}`)].filter(Boolean).join(" · ")}
+            {STAGES.map((s) => [s, ledger.filter((r) => r.stage === s).length] as const).filter(([, n]) => n > 0)
+              .map(([s, n]) => `${n} ${STAGE_WORD[s]}`).join(" · ")}
           </span>
-          <span className="shrink-0 text-emerald-300">Show all</span>
+          <span className="shrink-0 text-emerald-300">Show all {ledger.length}</span>
         </button>
       </div>
       {all && (
-        <FullView title="Every rule and test" onClose={() => setAll(false)}>
-          <div className="overflow-hidden rounded-lg border border-slate-800">
-            <Lines title="Tweaks to the oil model" rows={oilTweaks} base={baseOf} />
-            <Lines title="Tweaks on other markets" rows={otherTweaks} base={baseOf} />
-            <Lines title="Too new to judge (under 10 trades or 5 days)" rows={fresh} base={baseOf} />
-            <Lines title="Dropped" rows={dropped} base={baseOf} />
-            {others.length > 0 && (
-              <>
-                <h3 className="border-t border-slate-800 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-400 sm:px-4">Other tests</h3>
-                <ul aria-label="Other tests" className="divide-y divide-slate-800/70">{others.map((t) => <OtherTest key={t.id} t={t} />)}</ul>
-              </>
-            )}
-            {extra.map((x) => <ExtraLines key={x.title} s={x} />)}
-          </div>
+        <FullView title="Every test and idea" onClose={() => setAll(false)}>
+          <FullLedger rows={ledger} />
         </FullView>
       )}
     </section>
