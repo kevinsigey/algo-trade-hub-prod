@@ -97,15 +97,18 @@ WINDOW_CAP_CONTRACTS = 6     # under $45: contracts open in one window
 DOLLAR_BET_USD = 1.00        # under $45: each bet buys about this much...
 DOLLAR_BET_MAX = 3           # ...capped here, so 5-12c longshots don't buy 8-20
 WINDOW_CAP_STAGE3_USD = 5.00 # once $2 bets start: window cost cap (two bets at worst payable)
-# Kevin, 2026-12-16: $2 bets from midnight to 6 AM ET at any balance, with the $5 window
-# cap; stops unchanged. Kalshi requotes slowest then (gold 9s vs 0.35s afternoon) and
-# overnight paid best live (+17.9c a contract, 40 fills) and on paper (+7.4c, 396).
-OVERNIGHT_ET_HOURS = range(0, 6)
+# Kevin, 2026-12-17: overnight $2 bets (PR #750) reverted after one night; $2 waits for
+# the stage-3 rules ($45 balance and the 150-trade gate) at every hour.
 # Kevin, 2026-12-14: at a $2 net session loss bets drop to 1 contract; at $4 the session
 # stops (was: stop at $2). Kevin, 2026-12-15: the downshift holds only while the net loss
 # is $2+, so a recovery back under $2 restores normal sizing.
 DOWNSHIFT_USD = 2.00         # net settled session loss that sizes every bet at 1 contract
-DAILY_STOP_USD = 4.00        # net settled session loss that stops new orders
+DAILY_STOP_USD = 4.00        # net settled block loss that stops new orders until the next block
+# Kevin, 2026-12-17: the downshift and stop count each 6-hour ET block (00/06/12/18) on its
+# own -- a bad night needn't stop the afternoon -- by when the order was placed; DAY_CAP_USD
+# still stops the whole trading day.
+BLOCK_HOURS = 6
+DAY_CAP_USD = 8.00           # net settled session loss that stops new orders for the day
 FLOOR_USD = 5.00             # balance below this halts the lane
 STAGE_FLOOR_PCT = 0.80       # once %-sizing starts: halt below 80% of the stage-start balance
 GATE1_FILLS = 50             # execution check at this many live fills
@@ -163,17 +166,11 @@ def taker_fee_usd(contracts: int, price: float) -> float:
     return math.ceil(raw_cents - 1e-9) / 100.0
 
 
-def overnight(now: datetime) -> bool:
-    return now.astimezone(ET).hour in OVERNIGHT_ET_HOURS
-
-
-def size_contracts(balance_usd: float, ask: float, stage3_unlocked: bool,
-                   night: bool = False) -> int:
+def size_contracts(balance_usd: float, ask: float, stage3_unlocked: bool) -> int:
     """Under a $45 balance, or until the 150-trade gate has passed: a $1 bet,
     floor($1 / ask) contracts, 1 to DOLLAR_BET_MAX (Kevin, 2026-12-14; was 1 contract).
-    After that, or overnight (night=True): a $2 bet, max(1, floor($2 / ask));
-    CEILING_PER_ORDER caps it."""
-    if not night and (balance_usd < STAGE3_BALANCE or not stage3_unlocked):
+    After that: a $2 bet, max(1, floor($2 / ask)); CEILING_PER_ORDER caps it."""
+    if balance_usd < STAGE3_BALANCE or not stage3_unlocked:
         if ask <= 0:
             return 1
         return max(1, min(DOLLAR_BET_MAX, math.floor(DOLLAR_BET_USD / ask + 1e-9)))
@@ -224,6 +221,12 @@ SESSION_START_HOUR = 18
 def session_of(at: datetime) -> date:
     """The trading day an instant belongs to: 18:00 ET starts the next date's session."""
     return (at.astimezone(ET) + timedelta(hours=24 - SESSION_START_HOUR)).date()
+
+
+def block_start(now: datetime) -> datetime:
+    """Start of the 6-hour ET block (00, 06, 12, 18) an instant falls in."""
+    et = now.astimezone(ET)
+    return et.replace(hour=et.hour // BLOCK_HOURS * BLOCK_HOURS, minute=0, second=0, microsecond=0)
 
 
 def session_start(now: datetime) -> datetime:
@@ -1455,27 +1458,41 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
     # Net: the session's winners offset its losers (Kevin, 2026-12-08; it
     # had summed losing trades only, which stopped a day down 29c).
     session_loss = -sum(float(r.get("pnl") or 0) for r in settled_today)
-    if session_loss >= DAILY_STOP_USD:
+    block = block_start(now)
+    block_loss = -sum(float(r.get("pnl") or 0) for r in settled_today
+                      if _dt(r["created_at"]) >= block)
+    if session_loss >= DAY_CAP_USD:
         summary["daily_stop"] = round(session_loss, 2)
         session = session.isoformat()
         _alert(supa, target=f"daily-stop:{session}", event="daily_stop",
-               title="Kalshi live pilot: daily stop reached",
+               title="Kalshi live pilot: daily cap reached",
                body=(f"Settled live losses this ET session reached "
-                     f"${session_loss:.2f} (stop: ${DAILY_STOP_USD:.2f}). "
+                     f"${session_loss:.2f} (day cap: ${DAY_CAP_USD:.2f}). "
                      "No new orders for the rest of the session. "
                      "Real money account."),
                evidence={"session": session, "session_loss": round(session_loss, 2)})
         return summary
-    downshift = session_loss >= DOWNSHIFT_USD
+    if block_loss >= DAILY_STOP_USD:
+        summary["block_stop"] = round(block_loss, 2)
+        _alert(supa, target=f"block-stop:{block.isoformat()}", event="block_stop",
+               title="Kalshi live pilot: block stop reached",
+               body=(f"Settled live losses on orders since {block:%H:%M} ET reached "
+                     f"${block_loss:.2f} (stop: ${DAILY_STOP_USD:.2f}). No new orders "
+                     f"until the next 6-hour block. Real money account."),
+               evidence={"block": block.isoformat(), "block_loss": round(block_loss, 2),
+                         "session_loss": round(session_loss, 2)})
+        return summary
+    downshift = block_loss >= DOWNSHIFT_USD
     if downshift:
-        summary["downshift"] = round(session_loss, 2)
-        _alert(supa, target=f"downshift:{session.isoformat()}", event="downshift",
+        summary["downshift"] = round(block_loss, 2)
+        _alert(supa, target=f"downshift:{block.isoformat()}", event="downshift",
                title="Kalshi live pilot: 1-contract bets while down $2+",
-               body=(f"Settled live losses this ET session reached ${session_loss:.2f} "
-                     f"(downshift: ${DOWNSHIFT_USD:.2f}). Bets are 1 contract while the session's net "
-                     f"loss stays at ${DOWNSHIFT_USD:.2f} or more; new orders stop at "
-                     f"${DAILY_STOP_USD:.2f}. Real money account."),
-               evidence={"session": session.isoformat(), "session_loss": round(session_loss, 2)})
+               body=(f"Settled live losses on orders since {block:%H:%M} ET reached "
+                     f"${block_loss:.2f} (downshift: ${DOWNSHIFT_USD:.2f}). Bets are 1 contract "
+                     f"while this block's net loss stays at ${DOWNSHIFT_USD:.2f} or more; new "
+                     f"orders stop at ${DAILY_STOP_USD:.2f} a block, ${DAY_CAP_USD:.2f} a day. "
+                     "Real money account."),
+               evidence={"block": block.isoformat(), "block_loss": round(block_loss, 2)})
 
     stage3 = bool((state.get("stage3") or {}).get("unlocked"))
     by_key = {(r["series"], r["target"]): r for r in rows}
@@ -1566,8 +1583,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                              "exchange_balance": sizing_balance,
                              "balance": balance})
             continue
-        night = overnight(now)
-        contracts = 1 if downshift else size_contracts(sizing_balance, price, stage3, night)
+        contracts = 1 if downshift else size_contracts(sizing_balance, price, stage3)
         contracts = min(contracts, max_per_order(),
                         max_contracts_per_day(spend_limit) - contracts_today)
         if contracts < 1:
@@ -1587,7 +1603,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                 continue
         window = open_by_window.setdefault(window_key(d["series"], d["close_time"]),
                                            {"contracts": 0, "cost": 0.0})
-        if not night and (sizing_balance < STAGE3_BALANCE or not stage3):
+        if sizing_balance < STAGE3_BALANCE or not stage3:
             if window["contracts"] + contracts > WINDOW_CAP_CONTRACTS:
                 contracts = WINDOW_CAP_CONTRACTS - window["contracts"]
                 if contracts < 1:
@@ -1942,6 +1958,7 @@ def build_scoreboard(supa, now: datetime) -> dict:
                          bool((state.get("stage3") or {}).get("unlocked"))},
         },
         "daily_stop_usd": DAILY_STOP_USD,
+        "day_cap_usd": DAY_CAP_USD,
         # The daily spend ceiling as the lane counts it; resets 18:00 ET.
         "spend_limit_usd": max_notional_per_day_usd(
             daily_spend_limit(all_rows, session_of(now))),

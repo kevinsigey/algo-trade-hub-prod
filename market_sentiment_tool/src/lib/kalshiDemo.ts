@@ -34,6 +34,7 @@ export interface KalshiLivePilot {
     edge: { state: string; settled: number; bar: number; low95_cents: number | null; stage3_unlocked: boolean };
   };
   daily_stop_usd: number;
+  day_cap_usd?: number;
   floor_usd: number;
   /** Today's spend against the daily limit (resets midnight ET); absent on old payloads. */
   spend_limit_usd?: number;
