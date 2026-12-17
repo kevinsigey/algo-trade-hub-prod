@@ -22,9 +22,10 @@ def _row(id_, name, tests, needed, unit):
             "status": "no_read", "note": None}
 
 
-def _oil_v7(supa, row):
+def v7_pairs(supa) -> int:
     """Settled pairs as the prereg counts them: a v7 target that settled,
-    with a v4 row for it decided on the same pass (equal `decided_at`)."""
+    with a v4 row for it decided on the same pass (equal `decided_at`).
+    ~80s of paged reads at 24k targets, so the hourly journal job runs it (precompute)."""
     from tradehub.journal import store
     from tradehub.journal.forecasters.oil_hl import HL_VERSION
     from tradehub.journal.forecasters.oil_v7 import RV_VERSION
@@ -34,10 +35,20 @@ def _oil_v7(supa, row):
     settled = store.fetch_settlements(supa, targets) if targets else {}
     v4 = {r["target"]: (r.get("payload") or {}).get("decided_at")
           for r in (store.fetch_forecasts(supa, "oil_wti_hourly", HL_VERSION, targets) if targets else [])}
-    row["n"] = len({r["target"] for r in v7
-                    if r["target"] in settled
-                    and v4.get(r["target"]) is not None
-                    and v4[r["target"]] == (r.get("payload") or {}).get("decided_at")})
+    return len({r["target"] for r in v7
+                if r["target"] in settled
+                and v4.get(r["target"]) is not None
+                and v4[r["target"]] == (r.get("payload") or {}).get("decided_at")})
+
+
+def _oil_v7(_supa, row):
+    """From the hourly journal job's snapshot. Stale past 4 hours reads as no read."""
+    from tradehub import snapshots
+
+    snap = snapshots.read_snapshot("oil_v7_pairs", max_age_seconds=4 * 3600)
+    if snap is None:
+        raise LookupError("no fresh oil_v7_pairs snapshot")
+    row["n"] = snap["payload"]["n"]
     row["status"] = "recording"
     row["note"] = "Verdict on the paired Brier vs v4 at 300 settled pairs or Jan 15, 2027"
 
@@ -142,7 +153,7 @@ def _oil_real_ask(_supa, row):
     row["note"] = "; ".join(parts)
 
 
-FILE_BACKED = (_weekend_fade, _oil_stop_loss, _oil_real_ask)  # served without a DB
+FILE_BACKED = (_oil_v7, _weekend_fade, _oil_stop_loss, _oil_real_ask)  # served without a DB
 
 TRIALS = [
     ("oil-hourly-v7", "Hourly oil v7 (realised-vol spread)",

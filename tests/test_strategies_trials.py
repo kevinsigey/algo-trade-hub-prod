@@ -63,7 +63,12 @@ class _Supa:
         return _Q(name)
 
 
-def test_trials_rows_from_existing_evaluators():
+def test_trials_rows_from_existing_evaluators(tmp_path, monkeypatch):
+    from tradehub import snapshots
+    from tradehub.api.routers.strategies import v7_pairs
+
+    monkeypatch.setenv(snapshots.DIR_ENV, str(tmp_path))
+    snapshots.write_snapshot("oil_v7_pairs", {"n": v7_pairs(_Supa())})  # what the hourly job writes
     main.app.dependency_overrides[get_supabase] = lambda: _Supa()
     try:
         body = TestClient(main.app).get("/api/strategies/trials").json()
