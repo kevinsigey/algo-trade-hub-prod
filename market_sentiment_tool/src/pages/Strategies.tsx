@@ -4,7 +4,7 @@ import { ArrowRight, ChevronDown } from "lucide-react";
 
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { DashCard, MiniBars, Spark } from "@/pages/portfolio/shared";
-import { FifteenBoard, Scoreboard, signed, toneOf, usdPlain, type Board, type ExtraSection, type ServedTrial } from "@/pages/strategies/Scoreboard";
+import { FifteenBoard, Scoreboard, signed, toneOf, usdPlain, bandMarks, type Board, type LedgerRow, type ServedTrial } from "@/pages/strategies/Scoreboard";
 
 import { FifteenDeclineMonitor, type DeclineRow } from "@/components/FifteenDeclineMonitor";
 import { FifteenSettlements } from "@/components/FifteenSettlements";
@@ -346,75 +346,6 @@ function ScheduleBoardCard() {
   );
 }
 
-const RISING_VERDICT = {
-  drop: "Skipped bets aren't worth trading: the skip earns its keep",
-  promote: "Skipped bets make money: the skip would throw edge away",
-  inconclusive: "Not enough bets yet to call it",
-} as const;
-
-/** Paper shadow (Kevin, 2026-12-16): skip a gold/silver NO when the perp rose over the last 15 minutes.
- *  Paper Nov 9-Dec 15: +1.8¢ a bet after a rise vs +15¢ otherwise; scored forward from Dec 16. */
-export function MetalsRisingCard({ m }: { m: MetalsRising | undefined }) {
-  if (!m) return null;
-  const sk = ctsOf(m.skipped), kp = ctsOf(m.kept);
-  const verdict = m.skipped_band?.verdict ?? "inconclusive";
-  const rows: [string, BoardStats][] = [["All metals NO", m.all], ["Kept (fell or flat)", m.kept], ["Skipped (rose)", m.skipped]];
-  return (
-    <DashCard title="Metals: skip NO after a 15-min rise" meta="paper"
-              value={sk == null ? "—" : `${signed(sk)}¢`} valueClass={toneOf(sk) ?? "text-white"}
-              sub={m.all.n === 0 ? `Paper, scoring from ${m.from} · updates nightly` : `skipped bets, a contract · kept ${fmtC(kp)} · ${m.all.n} bets`}
-              detail={
-                <div className="space-y-3 text-sm">
-                  <ul className="space-y-1">
-                    {rows.map(([label, b]) => (
-                      <li key={label} className="flex items-baseline justify-between gap-3 tabular-nums">
-                        <span className="text-slate-300">{label}</span>
-                        <span className="text-slate-500">{b.n} bets{b.win_rate == null ? "" : ` · ${Math.round(b.win_rate * 100)}% won`}</span>
-                        <span className={`w-16 text-right font-semibold ${toneOf(ctsOf(b)) ?? "text-slate-500"}`}>{fmtC(ctsOf(b))}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="text-slate-300">{RISING_VERDICT[verdict]}</p>
-                  <p className="text-xs text-slate-500">Paper only, live trading unchanged. Before Dec 16 (n=206): +1.8¢ a bet after a rise vs +15¢ otherwise.</p>
-                </div>
-              } />
-  );
-}
-
-const NEW_VERDICT = { promote: "edge", drop: "no edge", inconclusive: "" } as const;
-
-/** Paper record of our two rules on four markets the live lane doesn't trade (Kevin, 2026-12-16). */
-export function NewMarketsCard({ m }: { m: NewMarkets | undefined }) {
-  if (!m?.markets?.length) return null;
-  const spx = m.markets.find((x) => x.series === "KXINX15M") ?? m.markets[0];
-  const best = ctsOf(spx.side50);
-  const total = m.markets.reduce((a, x) => a + x.side50.n + x.trend.n, 0);
-  const cell = (b: BoardStats & { band?: Band }) => (
-    <span className={`w-24 text-right tabular-nums ${toneOf(ctsOf(b)) ?? "text-slate-500"}`}>
-      {fmtC(ctsOf(b))}<span className="text-xs text-slate-500"> {b.n}{b.band && NEW_VERDICT[b.band.verdict] ? ` · ${NEW_VERDICT[b.band.verdict]}` : ""}</span>
-    </span>
-  );
-  return (
-    <DashCard title="New markets: S&P, JPY, EUR, platinum" meta="paper"
-              value={best == null ? "—" : `${signed(best)}¢`} valueClass={toneOf(best) ?? "text-white"}
-              sub={total === 0 ? `Paper, scoring from ${m.from} · updates nightly` : `S&P early rule, a contract · ${total} bets across all four`}
-              detail={
-                <div className="space-y-3 text-sm">
-                  <div className="flex justify-between text-xs text-slate-500"><span>Market</span><span className="flex gap-3"><span className="w-24 text-right">Early 50%+</span><span className="w-24 text-right">Trend</span></span></div>
-                  <ul className="space-y-1">
-                    {m.markets.map((x) => (
-                      <li key={x.series} className="flex items-baseline justify-between gap-3">
-                        <span className="text-slate-300">{x.label}</span>
-                        <span className="flex gap-3">{cell(x.side50)}{cell(x.trend)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="text-xs text-slate-500">Paper only, priced at the ask 1 s after each decision. A 3-day minute replay had S&P at +39¢ on just 5 bets (luck-sized); FX looked weak. Live only with Kevin's yes.</p>
-                </div>
-              } />
-  );
-}
-
 const RESEARCH: { what: string; when: string }[] = [
   { what: "Crypto: final-minute lag between Kalshi's price and the settlement index", when: "first read Dec 20, test to Jan 3" },
   { what: "Crypto: Hyperliquid perp moves ahead of Kalshi's BTC/ETH book", when: "first read Dec 20, test to Jan 3" },
@@ -422,39 +353,40 @@ const RESEARCH: { what: string; when: string }[] = [
   { what: "Oil: rerun the lag, fill and time-of-day studies on more data", when: "Jan 10" },
 ];
 
-/** Every test that has its own card below, as Show all rows (Kevin, 2026-12-17: Show all is every test). */
-export function extraTests(b: ScheduleBoardPayload | null): ExtraSection[] {
-  const n = (x: BoardStats) => `${x.n} trades`;
+const BAND_MARK = { promote: "yes", drop: "no", inconclusive: "wait" } as const;
+
+/** The tests the schedule board scores, as ledger rows (Kevin, 2026-12-17: one ledger for every test). */
+export function extraTests(b: ScheduleBoardPayload | null): LedgerRow[] {
+  const since = b?.forward_from ?? "start";
   const m = b?.metals_rising;
+  const ci = (x: BoardStats) => (ctsOf(x) == null || x.ci95_cents == null ? [null, null] as const : [x.cents! - x.ci95_cents, x.cents! + x.ci95_cents] as const);
   return [
-    { title: "Oil schedule versions", rows: Object.entries(b?.policies ?? {}).map(([name, p]) =>
-      ({ name, value: ctsOf(p.forward), note: `paper since ${b?.forward_from ?? "start"}, ${n(p.forward)} · replay ${fmtC(ctsOf(p.backdated))}` })) },
-    { title: "Paper tests on new markets", rows: [
-      ...(m ? [{ name: "Metals: skip NO after a 15-min rise", value: ctsOf(m.skipped), note: `skipped bets, ${n(m.skipped)} · kept ${fmtC(ctsOf(m.kept))}` }] : []),
-      ...(b?.new_markets?.markets ?? []).flatMap((x) => [
-        { name: `${x.label}, early 50%+`, value: ctsOf(x.side50), note: n(x.side50) },
-        { name: `${x.label}, trend`, value: ctsOf(x.trend), note: n(x.trend) },
-      ]) ] },
-    { title: "Research in progress", rows: RESEARCH.map((r) => ({ name: r.what, value: null, note: r.when })) },
+    // A paper version is ready only when even its unlucky end beats the live schedule's average.
+    ...Object.entries(b?.policies ?? {}).map(([name, p], i, all): LedgerRow => ({
+      id: `sched-${name}`, name: i === 0 ? "Oil time-of-day schedule" : `Schedule: ${name.replace(/^frozen schedule, /, "")}`, market: "Oil",
+      stage: i === 0 ? "Live" : (ci(p.forward)[0] ?? -Infinity) > (ctsOf(all[0][1].forward) ?? Infinity) ? "Ready" : "Paper", n: p.forward.n, needed: null, cents: ctsOf(p.forward), marks: bandMarks(ctsOf(p.forward), ...ci(p.forward)),
+      next: null, note: `Paper since ${since}: ${fmtC(ctsOf(p.forward))} a trade on ${p.forward.n}. Replay Nov 30 – Dec 11: ${fmtC(ctsOf(p.backdated))} on ${p.backdated.n}.`,
+    })),
+    ...(m ? [{
+      id: "metals-rising", name: "Metals: skip NO after a 15-min rise", market: "Metals", stage: "Paper" as const,
+      n: m.skipped.n, needed: null, unit: "skipped bets", cents: ctsOf(m.skipped),
+      marks: { money: null, bar: null, real: null }, next: null,
+      note: `Of ${m.all.n} gold/silver NO bets since ${m.from}: the ${m.skipped.n} the rule would skip made ${fmtC(ctsOf(m.skipped))} a bet; the ${m.kept.n} it keeps made ${fmtC(ctsOf(m.kept))}. Skipping pays only if skipped bets lose. Paper only.`,
+    }] : []),
+    ...(b?.new_markets?.markets ?? []).flatMap((x) => ([["early 50%+", x.side50], ["trend", x.trend]] as const).map(([rule, st]): LedgerRow => ({
+      id: `${x.series}-${rule}`, name: `${x.label}, ${rule}`, market: x.label, stage: st.band?.verdict === "drop" ? "Done" : st.band?.verdict === "promote" ? "Ready" : "Paper",
+      n: st.n, needed: st.band?.trades_at ?? null, cents: ctsOf(st),
+      marks: { money: ctsOf(st) == null ? null : ctsOf(st)! > 0 ? "yes" : "no", bar: st.band ? BAND_MARK[st.band.verdict] : null, real: null },
+      next: null, note: `Our ${rule} rule on ${x.label}, paper since ${b?.new_markets?.from}, priced at the ask 1 s after each decision. Live only with Kevin's yes.`,
+    }))),
+    ...RESEARCH.map((r): LedgerRow => ({
+      id: `research-${r.what}`, name: r.what.replace(/^\w+: (\w)/, (_, c: string) => c.toUpperCase()), market: r.what.split(":")[0], stage: "Idea",
+      n: null, needed: null, cents: null, marks: { money: null, bar: null, real: null }, next: r.when.match(/[A-Z][a-z]{2} \d+/)?.[0] ?? null, note: `${r.what}. ${r.when}.`,
+    })),
   ];
 }
 
-/** What the hub is testing next and when each reads (Kevin, 2026-12-13). Rules fixed before results. */
-function ResearchCard() {
-  return (
-    <DashCard title="Research in progress" meta={`${RESEARCH.length}`} sub={`${RESEARCH[0].when} · ${RESEARCH[0].what}`}
-              detail={
-                <ul className="space-y-2">
-                  {RESEARCH.map((r) => (
-                    <li key={r.what} className="flex gap-3 text-sm">
-                      <span className="w-36 shrink-0 tabular-nums text-slate-500">{r.when}</span>
-                      <span className="text-slate-300">{r.what}</span>
-                    </li>
-                  ))}
-                </ul>
-              } />
-  );
-}
+
 
 /** One market's gated-vs-raw bars for a fifteen tile: gated leads (it is the live rule), raw is the control. */
 function SeriesBars({ labels, fifteen, lines }: {
@@ -1210,9 +1142,6 @@ export default function Strategies({ embedded = false }: { embedded?: boolean } 
       <div className="mt-2 grid min-w-0 grid-cols-2 gap-2 sm:mt-3 sm:grid-cols-3 sm:gap-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
         <DashCard title="How the 15-minute rule trades" sub="Rule, trade record, timing, every market"
                   detail={fifteenDetail} />
-        <ResearchCard />
-        <MetalsRisingCard m={board?.metals_rising} />
-        <NewMarketsCard m={board?.new_markets} />
         <DashCard title="What we learned" meta={`${LEARNED.length}`} sub={`${LEARNED[0].date} · ${LEARNED[0].text}`}
                   detail={
                     <ul className="space-y-2">
