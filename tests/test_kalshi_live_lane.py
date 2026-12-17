@@ -177,6 +177,17 @@ def test_sizing_table():
     assert lane.size_contracts(45.0, 0.40, True) == 5    # $2 bet: floor(2/0.40)
     assert lane.size_contracts(200.0, 0.40, True) == 5   # flat $2, not a share of balance
     assert lane.size_contracts(45.0, 0.70, True) == 2
+    assert lane.size_contracts(10.0, 0.40, False, True) == 5   # overnight: $2 at any balance
+    assert lane.size_contracts(10.0, 0.05, False, True) == 40  # max_per_order clips later
+
+
+def test_overnight_is_midnight_to_six_et():
+    from datetime import datetime, timezone
+    at = lambda h: datetime(2026, 12, 17, h, 30, tzinfo=timezone.utc)
+    assert lane.overnight(at(5))        # 00:30 ET
+    assert lane.overnight(at(10))       # 05:30 ET
+    assert not lane.overnight(at(11))   # 06:30 ET
+    assert not lane.overnight(at(4))    # 23:30 ET
 
 
 def test_daily_spend_limit_steps_5_per_session_between_50_and_150():
