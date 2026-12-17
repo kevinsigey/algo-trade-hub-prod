@@ -56,11 +56,12 @@ def register_calendar(supa, entries: list[CalendarEntry], now: datetime) -> int:
     existing = fetch_calendar(supa, [e.target for e in entries])
     fresh = [e for e in entries if e.target not in existing and e.cutoff_at > now]
     for entry in fresh:
-        supa.table(CALENDARS).insert({
+        # Upsert-ignore: forecasters on other journal threads can register the same target first.
+        supa.table(CALENDARS).upsert({
             "target": entry.target, "family": entry.family, "cadence": entry.cadence,
             "cutoff_at": entry.cutoff_at.isoformat(), "market_linked": entry.market_linked,
             "climatology_prob": entry.climatology_prob,
-        }).execute()
+        }, on_conflict="target", ignore_duplicates=True).execute()
     return len(fresh)
 
 

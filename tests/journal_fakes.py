@@ -50,12 +50,18 @@ class _Query:
         self.op, self.payload = "insert", row
         return self
 
-    def upsert(self, row, on_conflict):
+    def upsert(self, row, on_conflict, ignore_duplicates=False):
         self.op, self.payload, self.conflict = "upsert", row, on_conflict.split(",")
+        self.ignore = ignore_duplicates
         return self
 
     def execute(self):
         if self.op == "insert":
+            return _Result([self.db.insert(self.table, dict(self.payload))])
+        if self.op == "upsert" and self.ignore:  # ON CONFLICT DO NOTHING: an insert that skips existing keys
+            rows = self.db.tables[self.table]
+            if any(all(r.get(c) == self.payload.get(c) for c in self.conflict) for r in rows):
+                return _Result([])
             return _Result([self.db.insert(self.table, dict(self.payload))])
         if self.op == "upsert":
             return _Result([self.db.upsert(self.table, dict(self.payload), self.conflict)])

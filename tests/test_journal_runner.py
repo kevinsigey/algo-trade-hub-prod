@@ -175,3 +175,35 @@ def test_same_name_forecasters_run_in_registry_order_across_threads(monkeypatch)
     grp = [k for k in seen if k.startswith("oil_wti_hourly")]
     assert grp == ["oil_wti_hourly@v4", "oil_wti_hourly_cautious@w", "oil_wti_hourly@v7"]
     assert list(out["forecasters"]) == [f"{f.name}@{f.version}" for f in fcs] and out["failures"] == []
+
+
+def test_each_thread_group_gets_its_own_client(monkeypatch):
+    from types import SimpleNamespace
+
+    from tradehub.journal import runner
+
+    used = []
+    monkeypatch.setattr(runner, "run_forecaster", lambda supa, fc, now, freeze=True: used.append(supa) or {})
+    fcs = [SimpleNamespace(name=n, version="v") for n in ("a", "b", "c")]
+    runner.run_journal("shared", fcs, datetime(2026, 12, 17, tzinfo=UTC), new_client=object)
+    assert len(set(map(id, used))) == 3 and "shared" not in used
+
+
+def test_failed_forecasters_are_retried_once_after_the_parallel_pass(monkeypatch):
+    from types import SimpleNamespace
+
+    from tradehub.journal import runner
+
+    calls = []
+
+    def flaky(supa, fc, now, freeze=True):
+        calls.append(fc.name)
+        if fc.name == "big" and calls.count("big") == 1:
+            raise TimeoutError("statement timeout")
+        return {}
+
+    monkeypatch.setattr(runner, "run_forecaster", flaky)
+    fcs = [SimpleNamespace(name=n, version="v") for n in ("big", "small")]
+    out = runner.run_journal(None, fcs, datetime(2026, 12, 17, tzinfo=UTC))
+    assert calls.count("big") == 2 and calls.count("small") == 1
+    assert out["failures"] == [] and list(out["forecasters"]) == ["big@v", "small@v"]

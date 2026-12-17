@@ -11,7 +11,7 @@ import sys
 from datetime import UTC, datetime
 
 from tradehub.core.env import load_local_env
-from tradehub.core.supabase_client import get_client
+from tradehub.core.supabase_client import get_client, new_client
 from tradehub.health import collect_health
 from tradehub.health_alerts import alert_on_failures
 from tradehub.journal.preview import run_previews
@@ -22,7 +22,7 @@ from tradehub.journal.runner import run_journal
 def main() -> int:
     load_local_env()
     supa = get_client()
-    summary = run_journal(supa, FORECASTERS, datetime.now(UTC), retired=RETIRED)
+    summary = run_journal(supa, FORECASTERS, datetime.now(UTC), retired=RETIRED, new_client=new_client)
 
     # Preview of the next jobs/CPI release: never scored, never fatal to the run above.
     try:
