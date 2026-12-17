@@ -356,6 +356,27 @@ export function MarketLines({ rows, cards }: { rows: Row[]; cards: BoardCard[] }
 }
 
 /** A test outside the 15-minute family: its own measure, the same three statuses. */
+/** A test that lives on its own card elsewhere on the page, listed here too so Show all is every test (Kevin, 2026-12-17). */
+export type ExtraTest = { name: string; value: number | null; note: string };
+export type ExtraSection = { title: string; rows: ExtraTest[] };
+
+function ExtraLines({ s }: { s: ExtraSection }) {
+  if (!s.rows.length) return null;
+  return (
+    <>
+      <h3 className="border-t border-slate-800 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-400 sm:px-4">{s.title}</h3>
+      <ul aria-label={s.title} className="divide-y divide-slate-800/70">
+        {s.rows.map((r) => (
+          <li key={r.name} className="flex items-baseline justify-between gap-3 px-3 py-2 text-xs tabular-nums sm:px-4">
+            <span className="min-w-0"><span className="text-sm font-medium text-white">{r.name}</span> <span className="text-slate-500">{r.note}</span></span>
+            <span className={`shrink-0 font-semibold ${r.value == null ? "text-slate-500" : r.value > 0 ? "text-emerald-300" : "text-rose-300"}`}>{cents(r.value)}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 function OtherTest({ t }: { t: ServedTrial }) {
   const status: Status = t.status === "eligible" ? "Propose" : t.status === "killed" ? "Dropped" : "Testing";
   const score = t.score == null ? null : `${t.score_label === "pass rate" ? `${Math.round(t.score * 100)}%` : t.score.toFixed(2)} ${t.score_label ?? ""}`.trim();
@@ -392,7 +413,7 @@ const commodityOf = (r: Row) => r.models.find((x) => x.m === r.lead)?.commodity 
 
 /** The model first, then its tweaks (Kevin, 2026-12-14): oil's model answers the three questions in boxes,
  * every oil rule is a tweak on it, other markets are their own models. The rest is one click away. */
-export function Scoreboard({ board, others, loading = false }: { board: Board | null | undefined; others: ServedTrial[]; loading?: boolean }) {
+export function Scoreboard({ board, others, extra = [], loading = false }: { board: Board | null | undefined; others: ServedTrial[]; extra?: ExtraSection[]; loading?: boolean }) {
   const [all, setAll] = useState(false);
   const [openModel, setOpenModel] = useState<Row | null>(null);
   const peek = usePhone() ? 3 : PEEK;
@@ -458,7 +479,8 @@ export function Scoreboard({ board, others, loading = false }: { board: Board | 
           <span className="min-w-0 truncate">
             {[more > 0 && `${more} more oil tweaks`, otherTweaks.length > 0 && `${otherTweaks.length} on other markets`,
               fresh.length > 0 && `${fresh.length} too new to judge`, dropped.length > 0 && `${dropped.length} dropped`,
-              others.length > 0 && `${others.length} other tests`].filter(Boolean).join(" · ")}
+              others.length > 0 && `${others.length} other tests`,
+              ...extra.filter((x) => x.rows.length).map((x) => `${x.rows.length} ${x.title.toLowerCase()}`)].filter(Boolean).join(" · ")}
           </span>
           <span className="shrink-0 text-emerald-300">Show all</span>
         </button>
@@ -476,6 +498,7 @@ export function Scoreboard({ board, others, loading = false }: { board: Board | 
                 <ul aria-label="Other tests" className="divide-y divide-slate-800/70">{others.map((t) => <OtherTest key={t.id} t={t} />)}</ul>
               </>
             )}
+            {extra.map((x) => <ExtraLines key={x.title} s={x} />)}
           </div>
         </FullView>
       )}
