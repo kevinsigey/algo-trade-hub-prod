@@ -37,6 +37,12 @@ def supabase_key() -> str:
     return os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip('"').strip("'")
 
 
+def new_client():
+    """A fresh client, for a thread: one shared HTTP/2 connection drops under concurrent large reads."""
+    from supabase import create_client
+    return create_client(supabase_url(), supabase_key())
+
+
 def get_client():
     """Lazy-init Supabase client singleton."""
     global _client

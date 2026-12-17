@@ -91,7 +91,8 @@ def _group(fc: Forecaster) -> str:
 
 
 def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
-                retired: list[Forecaster] | tuple[Forecaster, ...] = ()) -> dict[str, Any]:
+                retired: list[Forecaster] | tuple[Forecaster, ...] = (),
+                new_client: Any = None) -> dict[str, Any]:
     require_aware(now, "now")
     out: dict[str, Any] = {"as_of": now.isoformat(), "forecasters": {}, "failures": []}
     jobs = [(f, True) for f in forecasters] + [(f, False) for f in retired]
@@ -100,18 +101,26 @@ def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
         groups.setdefault(_group(job[0]), []).append(job)
 
     def run_group(group: list) -> dict[str, Any]:
+        # Each thread gets its own client when given a factory: a shared HTTP/2 connection
+        # was terminated mid-run (Dec 17), failing every forecaster on it.
+        db = new_client() if new_client else supa
         done = {}
         for fc, freeze in group:
             key = f"{fc.name}@{fc.version}"
             try:
-                done[key] = run_forecaster(supa, fc, now, freeze=freeze)
+                done[key] = run_forecaster(db, fc, now, freeze=freeze)
             except Exception as exc:
                 log.exception("journal: %s failed", key)
                 done[key] = {"error": f"{type(exc).__name__}: {exc}"}
         return done
 
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        results = [r for part in pool.map(run_group, groups.values()) for r in part.items()]
+        results = dict(r for part in pool.map(run_group, groups.values()) for r in part.items())
+    # Retry failures once, alone: under 8 parallel reads the biggest histories can hit the statement timeout.
+    retry = [job for job in jobs if "error" in results[f"{job[0].name}@{job[0].version}"]]
+    if retry:
+        results.update(run_group(retry))
+    results = list(results.items())
     order = {f"{fc.name}@{fc.version}": i for i, (fc, _) in enumerate(jobs)}
     for key, summary in sorted(results, key=lambda kv: order[kv[0]]):
         out["forecasters"][key] = summary
