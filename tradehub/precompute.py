@@ -58,4 +58,11 @@ def write_all(supa, now: datetime, *, health_report: dict | None = None) -> dict
     except Exception as exc:  # noqa: BLE001
         statuses["weather_map"] = f"failed: {exc}"[:200]
 
+    try:
+        from tradehub.api.routers.strategies import v7_pairs
+        snapshots.write_snapshot("oil_v7_pairs", {"n": v7_pairs(supa)}, now=now)
+        statuses["oil_v7_pairs"] = "written"
+    except Exception as exc:  # noqa: BLE001
+        statuses["oil_v7_pairs"] = f"failed: {exc}"[:200]
+
     return statuses
