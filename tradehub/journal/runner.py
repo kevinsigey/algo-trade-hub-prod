@@ -7,6 +7,7 @@ target is retried on the next run; scoring is an idempotent recompute.
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -76,16 +77,44 @@ def run_forecaster(supa, fc: Forecaster, now: datetime, *, freeze: bool = True,
     return summary
 
 
+# Dec 17: ~136 forecasters each re-read their whole history in sequence; the hourly run passed
+# 40 minutes against its 20-minute systemd limit. Reads dominate, so forecasters run in parallel.
+WORKERS = 8
+
+
+def _group(fc: Forecaster) -> str:
+    """Forecasters that read each other's same-run rows share a name (v7 pairs with v4 under
+    oil_wti_hourly; a cautious wrapper reads its inner's row): one group, run in registry order."""
+    from tradehub.journal.forecasters.shrunk import SUFFIX
+
+    return fc.name.removesuffix(SUFFIX)
+
+
 def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
                 retired: list[Forecaster] | tuple[Forecaster, ...] = ()) -> dict[str, Any]:
     require_aware(now, "now")
     out: dict[str, Any] = {"as_of": now.isoformat(), "forecasters": {}, "failures": []}
-    for fc, freeze in [(f, True) for f in forecasters] + [(f, False) for f in retired]:
-        key = f"{fc.name}@{fc.version}"
-        try:
-            out["forecasters"][key] = run_forecaster(supa, fc, now, freeze=freeze)
-        except Exception as exc:
-            log.exception("journal: %s failed", key)
-            out["forecasters"][key] = {"error": f"{type(exc).__name__}: {exc}"}
+    jobs = [(f, True) for f in forecasters] + [(f, False) for f in retired]
+    groups: dict[str, list] = {}
+    for job in jobs:
+        groups.setdefault(_group(job[0]), []).append(job)
+
+    def run_group(group: list) -> dict[str, Any]:
+        done = {}
+        for fc, freeze in group:
+            key = f"{fc.name}@{fc.version}"
+            try:
+                done[key] = run_forecaster(supa, fc, now, freeze=freeze)
+            except Exception as exc:
+                log.exception("journal: %s failed", key)
+                done[key] = {"error": f"{type(exc).__name__}: {exc}"}
+        return done
+
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        results = [r for part in pool.map(run_group, groups.values()) for r in part.items()]
+    order = {f"{fc.name}@{fc.version}": i for i, (fc, _) in enumerate(jobs)}
+    for key, summary in sorted(results, key=lambda kv: order[kv[0]]):
+        out["forecasters"][key] = summary
+        if "error" in summary:
             out["failures"].append(key)
     return out
