@@ -277,7 +277,8 @@ export function KalshiBox({ k }: { k: KalshiRead }) {
     ["State", p.halted ? `Halted — ${p.halt_reason ?? "halted"}` : p.state === "live" ? "Running" : "Not enabled",
       p.halted ? "text-rose-300" : undefined, "Whether the pilot is trading, halted by a stop, or not enabled."],
     ["Running rule", p.rule ? p.rule.name : "—", undefined, p.rule ? `${p.rule.detail} Since ${p.rule.since}.` : "The rule the live lane trades."],
-    ["Daily stop", money(p.daily_stop_usd), undefined, "The day's loss at which the pilot halts itself."],
+    ["Stops", p.day_cap_usd == null ? money(p.daily_stop_usd) : `${money(p.daily_stop_usd)} a block · ${money(p.day_cap_usd)} a day`, undefined,
+      "Losses at which new orders stop: per 6-hour ET block (00, 06, 12, 18), and for the whole trading day."],
   ];
   return (
     <section aria-label="Kalshi account" className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">

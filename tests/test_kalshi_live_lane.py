@@ -177,17 +177,13 @@ def test_sizing_table():
     assert lane.size_contracts(45.0, 0.40, True) == 5    # $2 bet: floor(2/0.40)
     assert lane.size_contracts(200.0, 0.40, True) == 5   # flat $2, not a share of balance
     assert lane.size_contracts(45.0, 0.70, True) == 2
-    assert lane.size_contracts(10.0, 0.40, False, True) == 5   # overnight: $2 at any balance
-    assert lane.size_contracts(10.0, 0.05, False, True) == 40  # max_per_order clips later
 
 
-def test_overnight_is_midnight_to_six_et():
+def test_block_start_is_six_hour_et_blocks():
     from datetime import datetime, timezone
-    at = lambda h: datetime(2026, 12, 17, h, 30, tzinfo=timezone.utc)
-    assert lane.overnight(at(5))        # 00:30 ET
-    assert lane.overnight(at(10))       # 05:30 ET
-    assert not lane.overnight(at(11))   # 06:30 ET
-    assert not lane.overnight(at(4))    # 23:30 ET
+    assert lane.block_start(datetime(2026, 12, 17, 16, 30, tzinfo=timezone.utc)).hour == 6    # 11:30 ET
+    assert lane.block_start(datetime(2026, 12, 17, 17, 0, tzinfo=timezone.utc)).hour == 12    # 12:00 ET
+    assert lane.block_start(datetime(2026, 12, 17, 4, 59, tzinfo=timezone.utc)).hour == 18    # 23:59 ET
 
 
 def test_daily_spend_limit_steps_5_per_session_between_50_and_150():
@@ -515,24 +511,35 @@ def test_reenabling_after_a_stage_floor_halt_starts_a_new_stage(db):
     assert stage["start_usd"] == 46.0 and "floor_hit_at" not in stage
 
 
-def test_daily_stop_at_exactly_four_dollars(db):
+def test_block_stop_at_exactly_four_dollars(db):
+    # NOW is 12:00 ET, so the 12-18 block's orders count.
     seed_rows(db, [
         order_row(status="settled", pnl=-3.20,
-                  created_at="2026-11-23T15:00:00+00:00"),
+                  created_at="2026-11-23T17:00:00+00:00"),
         order_row(status="settled", pnl=-0.80, target="kalshi:KXWTI15M-y",
                   ticker="KXWTI15M-y",
-                  created_at="2026-11-23T16:00:00+00:00"),
+                  created_at="2026-11-23T17:00:00+00:00"),
     ])
     seed_open(db, [decision()])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    assert summary["daily_stop"] == 4.0
+    assert summary["block_stop"] == 4.0 and "daily_stop" not in summary
     assert portfolio.placed == []
-    assert any(a["evidence"]["event"] == "daily_stop" for a in alerts(db))
+    assert any(a["evidence"]["event"] == "block_stop" for a in alerts(db))
+
+
+def test_earlier_block_losses_do_not_stop_or_downshift_this_block(db):
+    # Kevin, 2026-12-17: a bad morning (06-12 ET) needn't stop the afternoon.
+    seed_rows(db, [order_row(status="settled", pnl=-4.50, created_at="2026-11-23T15:00:00+00:00")])
+    seed_open(db, [decision()])
+    portfolio = FakeLivePortfolio()
+    summary = lane.run_once(db, portfolio, NOW)
+    assert "block_stop" not in summary and "downshift" not in summary
+    assert len(portfolio.placed) == 1 and portfolio.placed[0]["count"] == 2   # $1 at 40c
 
 
 def test_two_dollars_down_bets_one_contract(db):
-    seed_rows(db, [order_row(status="settled", pnl=-2.00, created_at="2026-11-23T15:00:00+00:00")])
+    seed_rows(db, [order_row(status="settled", pnl=-2.00, created_at="2026-11-23T17:00:00+00:00")])
     seed_open(db, [decision()])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
@@ -895,14 +902,14 @@ def test_settles_wti_and_brent_observations(db, monkeypatch):
 
 
 def test_daily_stop_keys_on_settlement_session(db):
-    # Placed 23:50 ET yesterday, settled 00:05 ET today: today's loss.
-    seed_rows(db, [order_row(status="settled", pnl=-4.00,
+    # Placed 23:50 ET yesterday, settled 00:05 ET today: today's loss, toward the $8 day cap.
+    seed_rows(db, [order_row(status="settled", pnl=-8.00,
                              created_at="2026-11-23T04:50:00+00:00",
                              window_close="2026-11-23T05:05:00+00:00")])
     seed_open(db, [decision()])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    assert summary["daily_stop"] == 4.0
+    assert summary["daily_stop"] == 8.0
     assert portfolio.placed == []
 
 
@@ -934,13 +941,13 @@ def test_close_buffer_rechecked_after_claim(monkeypatch):
 
 def test_daily_stop_counts_delayed_settlement(db):
     # Window closed yesterday ET, settled (and the loss booked) today.
-    seed_rows(db, [order_row(status="settled", pnl=-4.00,
+    seed_rows(db, [order_row(status="settled", pnl=-8.00,
                              window_close="2026-11-22T20:00:00+00:00",
                              settled_at="2026-11-23T14:00:00+00:00")])
     seed_open(db, [decision()])
     portfolio = FakeLivePortfolio()
     summary = lane.run_once(db, portfolio, NOW)
-    assert summary["daily_stop"] == 4.0
+    assert summary["daily_stop"] == 8.0
     assert portfolio.placed == []
 
 
