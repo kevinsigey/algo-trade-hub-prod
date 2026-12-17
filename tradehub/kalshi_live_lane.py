@@ -97,6 +97,10 @@ WINDOW_CAP_CONTRACTS = 6     # under $45: contracts open in one window
 DOLLAR_BET_USD = 1.00        # under $45: each bet buys about this much...
 DOLLAR_BET_MAX = 3           # ...capped here, so 5-12c longshots don't buy 8-20
 WINDOW_CAP_STAGE3_USD = 5.00 # once $2 bets start: window cost cap (two bets at worst payable)
+# Kevin, 2026-12-16: $2 bets from midnight to 6 AM ET at any balance, with the $5 window
+# cap; stops unchanged. Kalshi requotes slowest then (gold 9s vs 0.35s afternoon) and
+# overnight paid best live (+17.9c a contract, 40 fills) and on paper (+7.4c, 396).
+OVERNIGHT_ET_HOURS = range(0, 6)
 # Kevin, 2026-12-14: at a $2 net session loss bets drop to 1 contract; at $4 the session
 # stops (was: stop at $2). Kevin, 2026-12-15: the downshift holds only while the net loss
 # is $2+, so a recovery back under $2 restores normal sizing.
@@ -159,11 +163,17 @@ def taker_fee_usd(contracts: int, price: float) -> float:
     return math.ceil(raw_cents - 1e-9) / 100.0
 
 
-def size_contracts(balance_usd: float, ask: float, stage3_unlocked: bool) -> int:
+def overnight(now: datetime) -> bool:
+    return now.astimezone(ET).hour in OVERNIGHT_ET_HOURS
+
+
+def size_contracts(balance_usd: float, ask: float, stage3_unlocked: bool,
+                   night: bool = False) -> int:
     """Under a $45 balance, or until the 150-trade gate has passed: a $1 bet,
     floor($1 / ask) contracts, 1 to DOLLAR_BET_MAX (Kevin, 2026-12-14; was 1 contract).
-    After that: a $2 bet, max(1, floor($2 / ask)); CEILING_PER_ORDER caps it."""
-    if balance_usd < STAGE3_BALANCE or not stage3_unlocked:
+    After that, or overnight (night=True): a $2 bet, max(1, floor($2 / ask));
+    CEILING_PER_ORDER caps it."""
+    if not night and (balance_usd < STAGE3_BALANCE or not stage3_unlocked):
         if ask <= 0:
             return 1
         return max(1, min(DOLLAR_BET_MAX, math.floor(DOLLAR_BET_USD / ask + 1e-9)))
@@ -1556,7 +1566,8 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                              "exchange_balance": sizing_balance,
                              "balance": balance})
             continue
-        contracts = 1 if downshift else size_contracts(sizing_balance, price, stage3)
+        night = overnight(now)
+        contracts = 1 if downshift else size_contracts(sizing_balance, price, stage3, night)
         contracts = min(contracts, max_per_order(),
                         max_contracts_per_day(spend_limit) - contracts_today)
         if contracts < 1:
@@ -1576,7 +1587,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                 continue
         window = open_by_window.setdefault(window_key(d["series"], d["close_time"]),
                                            {"contracts": 0, "cost": 0.0})
-        if sizing_balance < STAGE3_BALANCE or not stage3:
+        if not night and (sizing_balance < STAGE3_BALANCE or not stage3):
             if window["contracts"] + contracts > WINDOW_CAP_CONTRACTS:
                 contracts = WINDOW_CAP_CONTRACTS - window["contracts"]
                 if contracts < 1:
