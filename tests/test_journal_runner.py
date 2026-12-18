@@ -290,3 +290,19 @@ def test_halves_score_alternate_light_groups_by_hour(monkeypatch):
     assert calls == {"a": True, "b": False, "c": True}
     runner.run_journal(None, fcs, T0.replace(hour=5), halves=True)
     assert calls == {"a": False, "b": True, "c": False}
+
+
+def test_settling_light_groups_run_apart_in_chunks(monkeypatch):
+    from types import SimpleNamespace
+
+    from tradehub.journal import runner
+
+    calls, apart = {}, []
+    monkeypatch.setattr(runner.store, "count_forecasts", lambda *a: 0)
+    monkeypatch.setattr(runner, "run_forecaster",
+                        lambda supa, fc, now, freeze=True, settle=True: calls.__setitem__(fc.name, settle) or {})
+    fcs = [SimpleNamespace(name=n, version="v") for n in "abcdefghij"]
+    out = runner.run_journal(None, fcs, T0.replace(hour=4), halves=True,
+                             run_apart=lambda keys: apart.append(keys) or {k: {"apart": True} for k in keys})
+    assert len(apart) == runner.CHUNKS and sorted(k for ks in apart for k in ks) == [f"{n}@v" for n in "acegi"]
+    assert calls == {n: False for n in "bdfhj"} and out["failures"] == []
