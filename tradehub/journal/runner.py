@@ -103,6 +103,7 @@ SETTLE_BUDGET_S = 150  # one source call per target; the hourly run has a 20-min
 # 40 minutes against its 20-minute systemd limit. Reads dominate, so forecasters run in parallel.
 WORKERS = 6
 CHUNKS = 4
+RUN_BUDGET_S = 15 * 60  # of the 20-minute systemd limit; the post-run steps need the rest
 
 
 def _group(fc: Forecaster) -> str:
@@ -149,6 +150,7 @@ def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
     # freeze. Three back to back passed the 20-minute limit (Dec 18 06:15), and ETH's 305k rows after
     # the pool ran the 1000 MiB job out of memory (07:15), so the turn goes first, in its own process.
     turn = heavy[now.hour % len(heavy)] if heavy else []
+    start = time.monotonic()
     if turn and run_apart:
         results = run_apart([f"{fc.name}@{fc.version}" for fc, _ in turn])
     else:
@@ -157,27 +159,33 @@ def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
     # Half the light groups settle and score each hour, the rest only freeze: the full pass alone
     # reached 985 MiB of the job's 1000 (Dec 18 11:15, sampled) after ETH's 535 MiB child exited.
     settling = [i % 2 == now.hour % 2 or not halves for i in range(len(light))]
-    if run_apart:
-        # Halves in one process still hit 1000 MiB (Dec 18 12:15, 13:15): Python keeps what it read,
-        # so the settling groups run in CHUNKS separate processes, one after another.
-        mine = [g for g, s in zip(light, settling) if s]
-        for i in range(CHUNKS):
-            keys = [f"{fc.name}@{fc.version}" for g in mine[i::CHUNKS] for fc, _ in g]
-            if keys:
-                results.update(run_apart(keys))
-        gc.collect()
-        pool_jobs = [(g, False) for g, s in zip(light, settling) if not s]
-    else:
-        pool_jobs = list(zip(light, settling))
+    mine = [g for g, s in zip(light, settling) if s] if run_apart else []
+    # Freezes first: they are the record. Settling and scoring can wait an hour, a missed freeze can't.
+    pool_jobs = [(g, False) for g, s in zip(light, settling) if not s] if run_apart else list(zip(light, settling))
     for group in heavy:
         if group is not turn:
             results.update(run_group(group, settle=False))
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         results.update(r for part in pool.map(lambda gs: run_group(*gs), pool_jobs) for r in part.items())
+    # Halves in one process still hit 1000 MiB (Dec 18 12:15, 13:15): Python keeps what it read, so the
+    # settling groups run in CHUNKS separate processes. ETH's 9-minute turn plus all four passed the
+    # 20-minute limit (14:15), so chunks share what's left of RUN_BUDGET_S; past it they only freeze.
+    for i in range(CHUNKS):
+        chunk = mine[i::CHUNKS]
+        keys = [f"{fc.name}@{fc.version}" for g in chunk for fc, _ in g]
+        left = RUN_BUDGET_S - (time.monotonic() - start)
+        if not keys:
+            continue
+        done = run_apart(keys, timeout=left) if left >= 60 else {}
+        for g in chunk:  # out of time, or the child died: freeze here (freezing skips frozen targets)
+            if any("error" in done.get(f"{fc.name}@{fc.version}", {"error": 1}) for fc, _ in g):
+                done.update({k: {**v, **done.get(k, {})} for k, v in run_group(g, settle=False).items()})
+        results.update(done)
     # Retry failures once, alone: under 8 parallel reads the biggest histories can hit the statement timeout.
     # Not the turn group: a second big read in this process is what the separate process avoids.
     skip = {f"{fc.name}@{fc.version}" for fc, _ in turn}
     retry = [job for job in jobs if "error" in results[f"{job[0].name}@{job[0].version}"]
+             and not str(results[f"{job[0].name}@{job[0].version}"]["error"]).startswith("apart:")
              and f"{job[0].name}@{job[0].version}" not in skip]
     if retry:
         results.update(run_group(retry))

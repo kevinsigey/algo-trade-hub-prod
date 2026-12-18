@@ -272,7 +272,7 @@ def test_big_groups_take_turns_scoring_by_hour(monkeypatch):
     runner.run_journal(None, fcs, T0.replace(hour=4))
     assert calls[:2] == [("big1", True), ("big2", False)]
     calls.clear()
-    out = runner.run_journal(None, fcs, T0.replace(hour=5), run_apart=lambda keys: {k: {"apart": True} for k in keys})
+    out = runner.run_journal(None, fcs, T0.replace(hour=5), run_apart=lambda keys, timeout=900: {k: {"apart": True} for k in keys})
     assert calls[0] == ("big1", False) and out["forecasters"]["big2@v"] == {"apart": True}
 
 
@@ -303,6 +303,25 @@ def test_settling_light_groups_run_apart_in_chunks(monkeypatch):
                         lambda supa, fc, now, freeze=True, settle=True: calls.__setitem__(fc.name, settle) or {})
     fcs = [SimpleNamespace(name=n, version="v") for n in "abcdefghij"]
     out = runner.run_journal(None, fcs, T0.replace(hour=4), halves=True,
-                             run_apart=lambda keys: apart.append(keys) or {k: {"apart": True} for k in keys})
+                             run_apart=lambda keys, timeout=900: apart.append(keys) or {k: {"apart": True} for k in keys})
     assert len(apart) == runner.CHUNKS and sorted(k for ks in apart for k in ks) == [f"{n}@v" for n in "acegi"]
     assert calls == {n: False for n in "bdfhj"} and out["failures"] == []
+
+
+def test_chunks_past_the_budget_or_dead_still_freeze(monkeypatch):
+    from types import SimpleNamespace
+
+    from tradehub.journal import runner
+
+    calls = []
+    monkeypatch.setattr(runner.store, "count_forecasts", lambda *a: 0)
+    monkeypatch.setattr(runner, "run_forecaster",
+                        lambda supa, fc, now, freeze=True, settle=True: calls.append((fc.name, settle)) or {})
+    fcs = [SimpleNamespace(name=n, version="v") for n in "ab"]
+    dead = lambda keys, timeout=900: {k: {"error": "apart: TimeoutExpired"} for k in keys}  # noqa: E731
+    out = runner.run_journal(None, fcs, T0.replace(hour=4), run_apart=dead)
+    assert sorted(calls) == [("a", False), ("b", False)] and out["failures"] == ["a@v", "b@v"]
+    calls.clear()
+    monkeypatch.setattr(runner, "RUN_BUDGET_S", 0)
+    out = runner.run_journal(None, fcs, T0.replace(hour=4), run_apart=dead)
+    assert sorted(calls) == [("a", False), ("b", False)] and out["failures"] == []
