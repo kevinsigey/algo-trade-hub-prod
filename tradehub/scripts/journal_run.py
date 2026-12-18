@@ -7,6 +7,7 @@ calendar whether anything is due, so an hourly run is cheap when nothing is.
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from datetime import UTC, datetime
 
@@ -19,10 +20,32 @@ from tradehub.journal.registry import FORECASTERS, RETIRED
 from tradehub.journal.runner import run_journal
 
 
+def run_apart(keys: list[str]) -> dict:
+    """Score `keys` in a child process (see run_journal). A crash or timeout fails just those keys."""
+    try:
+        done = subprocess.run([sys.executable, "-m", "tradehub.scripts.journal_run", "--only", ",".join(keys)],
+                              stdout=subprocess.PIPE, text=True, timeout=900, check=True)
+        return json.loads(done.stdout.strip().splitlines()[-1])
+    except Exception as exc:  # noqa: BLE001
+        return {k: {"error": f"apart: {type(exc).__name__}: {exc}"} for k in keys}
+
+
+def only(keys: str) -> int:
+    want = set(keys.split(","))
+    pick = [f for f in FORECASTERS if f"{f.name}@{f.version}" in want]
+    gone = [f for f in RETIRED if f"{f.name}@{f.version}" in want]
+    out = run_journal(get_client(), pick, datetime.now(UTC), retired=gone, new_client=new_client)
+    print(json.dumps(out["forecasters"], default=str))
+    return 0
+
+
 def main() -> int:
     load_local_env()
+    if sys.argv[1:2] == ["--only"]:
+        return only(sys.argv[2])
     supa = get_client()
-    summary = run_journal(supa, FORECASTERS, datetime.now(UTC), retired=RETIRED, new_client=new_client)
+    summary = run_journal(supa, FORECASTERS, datetime.now(UTC), retired=RETIRED, new_client=new_client,
+                          run_apart=run_apart)
 
     # Preview of the next jobs/CPI release: never scored, never fatal to the run above.
     try:
