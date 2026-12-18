@@ -119,8 +119,11 @@ const etHour = (iso: string) =>
   Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date(iso)));
 /** Gold and silver NO, from either live-price rule (Dec 14–). */
 const METALS_NO = new Set(["KXGOLD15M", "KXSILVER15M"]);
-export const ruleOf = (lane?: string | null, createdAt?: string | null, series?: string | null) => {
+/** WTI YES from either live-price rule, any hour (Dec 18–); Brent keeps the schedule. */
+const WTI_YES_FROM = "2026-12-18T15:00:00Z";
+export const ruleOf = (lane?: string | null, createdAt?: string | null, series?: string | null, side?: string | null) => {
   if (series && METALS_NO.has(series)) return "Metals NO (gold, silver)";
+  if (series === "KXWTI15M" && side === "yes" && createdAt && createdAt >= WTI_YES_FROM) return "WTI YES (any hour)";
   if (!lane) return "—";
   if (lane === "live-schedule-v1" && createdAt) {
     const h = etHour(createdAt);
@@ -165,7 +168,7 @@ export function OrdersTable({ orders }: { orders: KalshiLivePilot["orders"] }) {
             return (
               <tr key={String(o.id ?? o.ticker)} className="border-t border-slate-800/70">
                 <td className="py-1 pr-2 text-slate-400">{et(o.created_at)}</td>
-                <td className="py-1 pr-2 text-slate-300">{ruleOf(o.lane, o.created_at, o.series)}</td>
+                <td className="py-1 pr-2 text-slate-300">{ruleOf(o.lane, o.created_at, o.series, o.side)}</td>
                 <td className="py-1 pr-2 font-semibold text-white">{o.ticker}</td>
                 <td className="py-1 pr-2 text-slate-200">{o.side.toUpperCase()}</td>
                 <td className="py-1 pr-2 text-slate-200">
