@@ -541,13 +541,19 @@ OIL_SERIES = frozenset({"KXWTI15M", "KXBRENT15M"})
 # recorder decides (it skips the halt). Old metals rule's paper NO, Nov 9-Dec 14: gold+silver
 # +9.4c a trade (n=201, +-6.2, 26 days); YES lost on all three metals; copper NO +1.7c, left out.
 METALS_NO_SERIES = frozenset({"KXGOLD15M", "KXSILVER15M"})
+# Kevin, 2026-12-18: WTI YES only, from either rule at any hour, as metals NO. Live-price shadow
+# Dec 7-18, first decision per window at the 1 s ask: WTI YES +14.5c [+3, +26] (n=138) vs NO
+# +5.0c [-4, +14] (n=239). Brent stays on the time-of-day schedule.
+WTI_YES_SERIES = frozenset({"KXWTI15M"})
 LIVE_SERIES = OIL_SERIES | METALS_NO_SERIES
 
 
 def wanted(series: str, rule_name: str, side: str, decided: datetime) -> bool:
-    """Metals: NO from either rule. Oil: the time-of-day schedule's rule and side."""
+    """Metals: NO from either rule. WTI: YES from either rule. Brent: the time-of-day schedule's rule and side."""
     if series in METALS_NO_SERIES:
         return side == "no"
+    if series in WTI_YES_SERIES:
+        return side == "yes"
     return scheduled(decided) == (rule_name, side)
 
 

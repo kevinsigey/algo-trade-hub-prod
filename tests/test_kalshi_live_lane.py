@@ -1573,20 +1573,20 @@ def test_fast_decisions_follow_the_time_of_day_schedule(tmp_path):
                                          "close_time": "2026-11-23T17:15:00+00:00"}
     side50, trend = tmp_path / "side50_live.json", tmp_path / "trend_live.json"
     side50.write_text(json.dumps({"decisions": [
-        row("KXWTI15M-A", WTI, 3, "no"),          # owns the block: sent
+        row("KXBRENT15M-A", BRENT, 3, "no"),      # owns the block: sent
         row("KXBRENT15M-B", BRENT, 16, "no"),     # stale
         row("KXNATGAS15M-C", GAS, 1, "no"),       # gas paused
         row("KXBRENT15M-D", BRENT, 2, "yes")]}))  # side50 YES owns 6 PM-midnight, not noon
     trend.write_text(json.dumps({"decisions": [row("KXWTI15M-E", WTI, 2, "no")]}))  # trend owns mornings
     paths = {"trend": str(trend), "side50": str(side50)}
     got = _REAL_FAST_OPEN(None, now, paths=paths)
-    assert [(d["ticker"], d["side"], d["rule"]) for d in got] == [("KXWTI15M-A", "no", "side50")]
+    assert [(d["ticker"], d["side"], d["rule"]) for d in got] == [("KXBRENT15M-A", "no", "side50")]
     # A decision made at 11:59:58 ET belongs to the morning
     # to the morning block (trend NO), even when it is read after noon.
     now = NOW + timedelta(seconds=2)
-    trend.write_text(json.dumps({"decisions": [row("KXWTI15M-F", WTI, 4, "no")]}))
+    trend.write_text(json.dumps({"decisions": [row("KXBRENT15M-F", BRENT, 4, "no")]}))
     side50.write_text("{not json")
-    assert [d["ticker"] for d in _REAL_FAST_OPEN(None, now, paths=paths)] == ["KXWTI15M-F"]
+    assert [d["ticker"] for d in _REAL_FAST_OPEN(None, now, paths=paths)] == ["KXBRENT15M-F"]
     assert _REAL_FAST_OPEN(None, now, paths={"trend": str(tmp_path / "missing")}) == []
 
 
@@ -1611,7 +1611,7 @@ def test_fast_decisions_take_gold_and_silver_no_only(tmp_path):
     trend.write_text(json.dumps({"decisions": [
         row("KXGOLD15M-26NOV231200-00", "KXGOLD15M", lag=2),
         row("KXCOPPER15M-26NOV231200-00", "KXCOPPER15M"),
-        row("KXWTI15M-26NOV231200-00", WTI)]}))
+        row("KXWTI15M-26NOV231200-00", WTI, side="yes")]}))
     side50.write_text(json.dumps({"decisions": [
         row("KXGOLD15M-26NOV231200-00", "KXGOLD15M", lag=4),       # earlier: this one bets
         row("KXSILVER15M-26NOV231200-00", "KXSILVER15M", side="yes"),
@@ -1619,6 +1619,21 @@ def test_fast_decisions_take_gold_and_silver_no_only(tmp_path):
     got = _REAL_FAST_OPEN(None, NOW, paths={"trend": str(trend), "side50": str(side50)})
     assert [(d["series"], d["rule"]) for d in got] == [("KXGOLD15M", "side50"), (WTI, "trend")]
     # copper, silver YES and the off-schedule Brent (side50) never reach the lane
+
+
+def test_fast_decisions_take_wti_yes_only_from_either_rule(tmp_path):
+    import json
+    # 12:01 ET: the side50 NO block. WTI takes YES from either rule, never NO; Brent keeps the schedule.
+    now = NOW + timedelta(minutes=1)
+    row = lambda tk, series, side, lag: {
+        "ticker": tk, "series": series, "side": side, "p": 0.69, "cost": 0.6,
+        "decided_ns": int((now.timestamp() - lag) * 1e9), "close_time": "2026-11-23T17:15:00+00:00"}
+    trend, side50 = tmp_path / "trend_live.json", tmp_path / "side50_live.json"
+    trend.write_text(json.dumps({"decisions": [row("KXWTI15M-A", WTI, "yes", 2)]}))
+    side50.write_text(json.dumps({"decisions": [row("KXWTI15M-B", WTI, "no", 2),
+                                                row("KXBRENT15M-C", BRENT, "no", 2)]}))
+    got = _REAL_FAST_OPEN(None, now, paths={"trend": str(trend), "side50": str(side50)})
+    assert sorted((d["ticker"], d["side"]) for d in got) == [("KXBRENT15M-C", "no"), ("KXWTI15M-A", "yes")]
 
 
 def test_metals_and_oil_have_separate_window_caps():
@@ -1636,10 +1651,10 @@ def test_fast_decisions_ignore_crypto_that_is_only_paper(tmp_path):
                               "cost": 0.6, "decided_ns": ns,
                               "close_time": "2026-11-23T17:15:00+00:00"}
     path.write_text(json.dumps({"decisions": [row("KXBTC15M-26NOV231200-00", "KXBTC15M"),
-                                              row("KXWTI15M-26NOV231200-00", WTI)]}))
+                                              row("KXBRENT15M-26NOV231200-00", BRENT)]}))
     assert not ({"KXBTC15M", "KXETH15M"} & lane.LIVE_SERIES)
     got = _REAL_FAST_OPEN(None, NOW, paths={"trend": str(path)})
-    assert [d["series"] for d in got] == [WTI]        # the fresh BTC row never reaches the lane
+    assert [d["series"] for d in got] == [BRENT]        # the fresh BTC row never reaches the lane
 
 
 def test_recorder_publishes_open_decisions_atomically(tmp_path):
