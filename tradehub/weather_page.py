@@ -63,8 +63,7 @@ def build_weather(supabase) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - the endpoint maps this to its fault response
         raise WeatherReadError("journal_forecasts") from exc
     try:
-        settlements = store.select_all(supabase, "journal_settlements",
-                                       lambda q: q, ("settled_at",))
+        settlements = store.settlement_rows(supabase, [r.get("target", "") for r in forecasts])
     except Exception as exc:  # noqa: BLE001 - the endpoint maps this to its fault response
         raise WeatherReadError("journal_settlements") from exc
 

@@ -1,5 +1,9 @@
 from datetime import UTC, datetime
 
+from journal_fakes import FakeJournalDB
+
+from tradehub.journal import store
+
 
 def test_fetch_forecasts_can_be_asked_for_named_targets_instead_of_the_whole_history():
     """The read that decides "is this target already frozen?" only ever needs THIS run's targets.
@@ -633,3 +637,12 @@ def test_forecasts_page_by_target_and_come_back_in_id_order():
                                       for i in reversed(range(2 * store.PAGE + 5))]
     rows = store.fetch_forecasts(db, "f", "v")
     assert [r["id"] for r in rows] == list(range(2 * store.PAGE + 5))
+
+
+def test_settlement_rows_reads_only_the_asked_targets_in_chunks():
+    db = FakeJournalDB(lambda: datetime(2026, 12, 18, tzinfo=UTC))
+    db.tables["journal_settlements"] = [{"target": f"t{i:04d}", "outcome": i % 2} for i in range(600)]
+    asked = [f"t{i:04d}" for i in range(0, 600, 2)] + ["missing"]  # 301 targets: two in() chunks
+    rows = store.settlement_rows(db, asked)
+    assert sorted(r["target"] for r in rows) == sorted(asked[:-1])
+    assert store.fetch_settlements(db, ["t0001"]) == {"t0001": 1}
