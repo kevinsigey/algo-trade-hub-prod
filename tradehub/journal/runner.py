@@ -58,7 +58,7 @@ def run_forecaster(supa, fc: Forecaster, now: datetime, *, freeze: bool = True,
     if not settle:  # a freeze-only pass: the caller settles and scores after every forecaster has frozen
         return summary
 
-    rows = store.fetch_forecasts(supa, fc.name, fc.version)
+    rows = store.fetch_forecasts(supa, fc.name, fc.version, columns=store.SCORE_COLUMNS)
     targets = [r["target"] for r in rows]
     calendar = store.fetch_calendar(supa, targets)
     settled = store.fetch_settlements(supa, targets)

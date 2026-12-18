@@ -103,9 +103,9 @@ def test_the_already_frozen_check_asks_the_database_about_this_runs_targets_only
     asked: list[list[str] | None] = []
     real = store.fetch_forecasts
 
-    def spy(supa, forecaster, version, targets=None):
+    def spy(supa, forecaster, version, targets=None, columns="*"):
         asked.append(targets)
-        return real(supa, forecaster, version, targets)
+        return real(supa, forecaster, version, targets, columns)
 
     clock = Clock(T0)
     db = FakeJournalDB(clock)
