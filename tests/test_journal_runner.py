@@ -274,3 +274,19 @@ def test_big_groups_take_turns_scoring_by_hour(monkeypatch):
     calls.clear()
     out = runner.run_journal(None, fcs, T0.replace(hour=5), run_apart=lambda keys: {k: {"apart": True} for k in keys})
     assert calls[0] == ("big1", False) and out["forecasters"]["big2@v"] == {"apart": True}
+
+
+def test_halves_score_alternate_light_groups_by_hour(monkeypatch):
+    from types import SimpleNamespace
+
+    from tradehub.journal import runner
+
+    calls = {}
+    monkeypatch.setattr(runner.store, "count_forecasts", lambda *a: 0)
+    monkeypatch.setattr(runner, "run_forecaster",
+                        lambda supa, fc, now, freeze=True, settle=True: calls.__setitem__(fc.name, settle) or {})
+    fcs = [SimpleNamespace(name=n, version="v") for n in ("a", "b", "c")]
+    runner.run_journal(None, fcs, T0.replace(hour=4), halves=True)
+    assert calls == {"a": True, "b": False, "c": True}
+    runner.run_journal(None, fcs, T0.replace(hour=5), halves=True)
+    assert calls == {"a": False, "b": True, "c": False}

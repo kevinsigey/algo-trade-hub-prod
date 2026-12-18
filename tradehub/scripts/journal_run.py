@@ -45,7 +45,7 @@ def main() -> int:
         return only(sys.argv[2])
     supa = get_client()
     summary = run_journal(supa, FORECASTERS, datetime.now(UTC), retired=RETIRED, new_client=new_client,
-                          run_apart=run_apart)
+                          run_apart=run_apart, halves=True)
 
     # Preview of the next jobs/CPI release: never scored, never fatal to the run above.
     try:
