@@ -244,3 +244,30 @@ def test_big_histories_run_alone_after_the_parallel_pass(monkeypatch):
     fcs = [SimpleNamespace(name=n, version="v") for n in ("big", "a", "b")]
     out = runner.run_journal(None, fcs, T0)
     assert order[-1] == "big" and list(out["forecasters"]) == ["big@v", "a@v", "b@v"]
+
+
+def test_a_spent_settle_budget_still_scores(monkeypatch):
+    from tradehub.journal import runner
+
+    clock = Clock(T0)
+    db = FakeJournalDB(clock)
+    run_journal(db, [StubForecaster()], clock())
+    clock.t = T0 + timedelta(days=5)
+    monkeypatch.setattr(runner, "SETTLE_BUDGET_S", -1)
+    out = run_journal(db, [StubForecaster()], clock())
+    assert out["failures"] == [] and out["forecasters"]["stub@v1"]["settled"] == 0
+    assert db.tables["journal_scores"][0]["n_settled"] == 0
+
+
+def test_big_groups_take_turns_scoring_by_hour(monkeypatch):
+    from types import SimpleNamespace
+
+    from tradehub.journal import runner
+
+    calls = []
+    monkeypatch.setattr(runner.store, "count_forecasts", lambda supa, n, v: 200_000 if n.startswith("big") else 10)
+    monkeypatch.setattr(runner, "run_forecaster",
+                        lambda supa, fc, now, freeze=True, settle=True: calls.append((fc.name, settle)) or {})
+    fcs = [SimpleNamespace(name=n, version="v") for n in ("big1", "big2", "a")]
+    runner.run_journal(None, fcs, T0.replace(hour=4))
+    assert calls[-2:] == [("big1", True), ("big2", False)]
