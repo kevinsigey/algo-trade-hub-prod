@@ -216,12 +216,15 @@ def freeze(supa, forecast: Forecast) -> bool:
         return False
 
 
+def settlement_rows(supa, targets: list[str]) -> list[dict[str, Any]]:
+    """Settlement rows for these targets only. The whole table is too big to page by offset:
+    the weather snapshot's full read hit the statement timeout (Dec 18)."""
+    return [row for chunk in _chunks(sorted(set(targets)))
+            for row in select_all(supa, SETTLEMENTS, lambda q, c=chunk: q.in_("target", c), ("target",))]
+
+
 def fetch_settlements(supa, targets: list[str]) -> dict[str, int]:
-    out: dict[str, int] = {}
-    for chunk in _chunks(sorted(set(targets))):
-        for row in select_all(supa, SETTLEMENTS, lambda q, c=chunk: q.in_("target", c), ("target",)):
-            out[row["target"]] = int(row["outcome"])
-    return out
+    return {row["target"]: int(row["outcome"]) for row in settlement_rows(supa, targets)}
 
 
 def settle(supa, settlement: Settlement) -> bool:

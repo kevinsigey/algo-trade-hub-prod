@@ -157,7 +157,7 @@ def compose_weather_map(supabase) -> dict[str, Any]:
         supabase, "journal_forecasts",
         lambda q: q.in_("forecaster", list(names)),
         order="frozen_at", desc=True, cap=6000)
-    settlements = _read_pages(
-        supabase, "journal_settlements", lambda q: q, order="target", cap=100_000)
+    from tradehub.journal import store
+    settlements = store.settlement_rows(supabase, [f["target"] for f in forecasts if f.get("target")])
     outcomes = {s["target"]: s["outcome"] for s in settlements if s.get("outcome") is not None}
     return build_weather_map(forecasts=forecasts, settlements=outcomes)
