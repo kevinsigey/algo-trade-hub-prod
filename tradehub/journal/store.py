@@ -55,10 +55,10 @@ def _chunks(items: list[str]) -> Iterable[list[str]]:
         yield items[i:i + IN_CHUNK]
 
 
-def fetch_calendar(supa, targets: list[str]) -> dict[str, dict[str, Any]]:
+def fetch_calendar(supa, targets: list[str], columns: str = "*") -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for chunk in _chunks(sorted(set(targets))):
-        for row in select_all(supa, CALENDARS, lambda q, c=chunk: q.in_("target", c), ("target",)):
+        for row in select_all(supa, CALENDARS, lambda q, c=chunk: q.in_("target", c), ("target",), columns):
             out[row["target"]] = row
     return out
 
@@ -79,6 +79,13 @@ def register_calendar(supa, entries: list[CalendarEntry], now: datetime) -> int:
 
 # What scoring reads: every column but `payload`, the big jsonb that ran parallel journal threads out of memory.
 SCORE_COLUMNS = "id,forecaster,forecaster_version,target,probability,market_prob,rebuilt,frozen_at"
+CALENDAR_SCORE_COLUMNS = "target,cutoff_at,climatology_prob"
+
+
+def count_forecasts(supa, forecaster: str, version: str) -> int:
+    res = (supa.table(FORECASTS).select("id", count="exact")
+           .eq("forecaster", forecaster).eq("forecaster_version", version).limit(1).execute())
+    return res.count or 0
 
 
 def fetch_forecasts(supa, forecaster: str, version: str, targets: list[str] | None = None,

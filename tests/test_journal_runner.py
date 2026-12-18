@@ -207,3 +207,36 @@ def test_failed_forecasters_are_retried_once_after_the_parallel_pass(monkeypatch
     out = runner.run_journal(None, fcs, datetime(2026, 12, 17, tzinfo=UTC))
     assert calls.count("big") == 2 and calls.count("small") == 1
     assert out["failures"] == [] and list(out["forecasters"]) == ["big@v", "small@v"]
+
+
+class RateLimited(StubForecaster):
+    """Settles day1, then the source answers 429 (Kalshi, Dec 18)."""
+
+    def settle(self, target, now):
+        if target != "test:day1":
+            import requests
+            raise requests.HTTPError("429", response=type("R", (), {"status_code": 429})())
+        return super().settle(target, now)
+
+
+def test_a_rate_limited_settle_still_scores_what_settled():
+    clock = Clock(T0)
+    db = FakeJournalDB(clock)
+    run_journal(db, [RateLimited()], clock())
+    clock.t = T0 + timedelta(days=5)
+    out = run_journal(db, [RateLimited()], clock())
+    assert out["failures"] == [] and out["forecasters"]["stub@v1"]["settled"] == 1
+    assert db.tables["journal_scores"][0]["n_settled"] == 1
+
+
+def test_big_histories_take_the_lock(monkeypatch):
+    from tradehub.journal import runner
+
+    monkeypatch.setattr(runner, "BIG_HISTORY", 2)
+    held = []
+    real = runner._settle_and_score
+    monkeypatch.setattr(runner, "_settle_and_score", lambda *a: held.append(runner._BIG.locked()) or real(*a))
+    db = FakeJournalDB(Clock(T0))
+    run_journal(db, [StubForecaster()], T0)
+    run_journal(db, [StubForecaster(), Boom()], T0)
+    assert held == [True, True]

@@ -50,6 +50,7 @@ def test_a_retired_forecaster_takes_no_new_targets_but_still_settles_and_scores(
     monkeypatch.setattr(runner.store, "fetch_forecasts", lambda *a, **k: stored)
     monkeypatch.setattr(runner.store, "fetch_calendar", lambda *a, **k: {"t1": {"cutoff_at": "2026-11-09T00:00:00+00:00"}})
     monkeypatch.setattr(runner.store, "fetch_settlements", lambda *a, **k: {})
+    monkeypatch.setattr(runner.store, "count_forecasts", lambda *a: 1)
     monkeypatch.setattr(runner.store, "settle", lambda supa, result: True)
     monkeypatch.setattr(runner, "score", lambda rows, settled, calendar, cadence, name: scored.append(dict(settled)) or {"gate_status": "SHADOW"})
     monkeypatch.setattr(runner.store, "upsert_score", lambda *a, **k: None)

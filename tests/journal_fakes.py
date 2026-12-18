@@ -12,8 +12,8 @@ from typing import Any
 
 
 class _Result:
-    def __init__(self, data):
-        self.data = data
+    def __init__(self, data, count=None):
+        self.data, self.count = data, count
 
 
 class _Query:
@@ -21,7 +21,8 @@ class _Query:
         self.db, self.table, self.filters, self.lo, self.hi, self.op, self.payload = db, table, [], None, None, "select", None
         self.order_by: tuple[str, ...] = ()
 
-    def select(self, *_a):
+    def select(self, *_a, count=None):
+        self.count = count
         return self
 
     def eq(self, col, val):
@@ -72,9 +73,10 @@ class _Query:
         rows = [r for r in self.db.tables[self.table] if all(f(r) for f in self.filters)]
         if self.order_by:
             rows.sort(key=lambda r: tuple(r.get(c) for c in self.order_by), reverse=getattr(self, 'desc', False))
+        total = len(rows) if getattr(self, "count", None) else None
         if self.lo is not None:
             rows = rows[self.lo:self.hi + 1]
-        return _Result([dict(r) for r in rows])
+        return _Result([dict(r) for r in rows], total)
 
 
 class FakeJournalDB:
