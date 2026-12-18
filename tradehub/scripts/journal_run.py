@@ -20,11 +20,11 @@ from tradehub.journal.registry import FORECASTERS, RETIRED
 from tradehub.journal.runner import run_journal
 
 
-def run_apart(keys: list[str]) -> dict:
+def run_apart(keys: list[str], timeout: float = 900) -> dict:
     """Score `keys` in a child process (see run_journal). A crash or timeout fails just those keys."""
     try:
         done = subprocess.run([sys.executable, "-m", "tradehub.scripts.journal_run", "--only", ",".join(keys)],
-                              stdout=subprocess.PIPE, text=True, timeout=900, check=True)
+                              stdout=subprocess.PIPE, text=True, timeout=timeout, check=True)
         return json.loads(done.stdout.strip().splitlines()[-1])
     except Exception as exc:  # noqa: BLE001
         return {k: {"error": f"apart: {type(exc).__name__}: {exc}"} for k in keys}
