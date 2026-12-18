@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import gc
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
@@ -70,7 +71,11 @@ def _settle_and_score(supa, fc: Forecaster, now: datetime, summary: dict[str, An
     targets = [r["target"] for r in rows]
     calendar = store.fetch_calendar(supa, targets, columns=store.CALENDAR_SCORE_COLUMNS)
     settled = store.fetch_settlements(supa, targets)
+    deadline = time.monotonic() + SETTLE_BUDGET_S
     for target in targets:
+        if time.monotonic() > deadline:  # a backlog (5.6k ETH targets, Dec 18) drains over several runs
+            log.warning("journal: %s/%s settle budget spent, %s settled this run", fc.name, fc.version, summary["settled"])
+            break
         cutoff = calendar.get(target, {}).get("cutoff_at")
         if target in settled or cutoff is None or datetime.fromisoformat(str(cutoff)) > now:
             continue
@@ -91,6 +96,7 @@ def _settle_and_score(supa, fc: Forecaster, now: datetime, summary: dict[str, An
 # Six-figure histories run alone after the parallel pass: three at once, then one beside seven
 # other threads, both ran the 1000 MiB job out of memory (Dec 18 03:15 and 05:15, status 137).
 BIG_HISTORY = 100_000
+SETTLE_BUDGET_S = 150  # one source call per target; the hourly run has a 20-minute limit
 
 
 # Dec 17: ~136 forecasters each re-read their whole history in sequence; the hourly run passed
@@ -116,7 +122,7 @@ def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
     for job in jobs:
         groups.setdefault(_group(job[0]), []).append(job)
 
-    def run_group(group: list) -> dict[str, Any]:
+    def run_group(group: list, settle: bool = True) -> dict[str, Any]:
         # Each thread gets its own client when given a factory: a shared HTTP/2 connection
         # was terminated mid-run (Dec 17), failing every forecaster on it.
         db = new_client() if new_client else supa
@@ -124,7 +130,8 @@ def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
         for fc, freeze in group:
             key = f"{fc.name}@{fc.version}"
             try:
-                done[key] = run_forecaster(db, fc, now, freeze=freeze)
+                done[key] = (run_forecaster(db, fc, now, freeze=freeze) if settle
+                             else run_forecaster(db, fc, now, freeze=freeze, settle=False))
             except Exception as exc:
                 log.exception("journal: %s failed", key)
                 done[key] = {"error": f"{type(exc).__name__}: {exc}"}
@@ -137,9 +144,11 @@ def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
     light = [g for g in groups.values() if g not in heavy]
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         results = dict(r for part in pool.map(run_group, light) for r in part.items())
-    for group in heavy:
+    # Each big group settles and scores in turn, one per run (every len(heavy) hours); all freeze hourly.
+    # Three back to back passed the 20-minute limit (Dec 18 06:15).
+    for i, group in enumerate(heavy):
         gc.collect()
-        results.update(run_group(group))
+        results.update(run_group(group, settle=now.hour % len(heavy) == i))
     # Retry failures once, alone: under 8 parallel reads the biggest histories can hit the statement timeout.
     retry = [job for job in jobs if "error" in results[f"{job[0].name}@{job[0].version}"]]
     if retry:
