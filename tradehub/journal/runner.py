@@ -101,7 +101,7 @@ SETTLE_BUDGET_S = 150  # one source call per target; the hourly run has a 20-min
 
 # Dec 17: ~136 forecasters each re-read their whole history in sequence; the hourly run passed
 # 40 minutes against its 20-minute systemd limit. Reads dominate, so forecasters run in parallel.
-WORKERS = 8
+WORKERS = 6
 
 
 def _group(fc: Forecaster) -> str:
@@ -114,7 +114,7 @@ def _group(fc: Forecaster) -> str:
 
 def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
                 retired: list[Forecaster] | tuple[Forecaster, ...] = (),
-                new_client: Any = None, run_apart: Any = None) -> dict[str, Any]:
+                new_client: Any = None, run_apart: Any = None, halves: bool = False) -> dict[str, Any]:
     """`run_apart(keys) -> {key: summary}` runs the big group whose turn it is in a fresh process, so its
     memory goes back when it exits; without it (tests) that group runs here, before anything else."""
     require_aware(now, "now")
@@ -157,7 +157,10 @@ def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
         if group is not turn:
             results.update(run_group(group, settle=False))
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        results.update(r for part in pool.map(run_group, light) for r in part.items())
+        # Half the light groups settle and score each hour, the rest only freeze: the full pass alone
+        # reached 985 MiB of the job's 1000 (Dec 18 11:15, sampled) after ETH's 535 MiB child exited.
+        half = [(g, not halves or i % 2 == now.hour % 2) for i, g in enumerate(light)]
+        results.update(r for part in pool.map(lambda gs: run_group(*gs), half) for r in part.items())
     # Retry failures once, alone: under 8 parallel reads the biggest histories can hit the statement timeout.
     # Not the turn group: a second big read in this process is what the separate process avoids.
     skip = {f"{fc.name}@{fc.version}" for fc, _ in turn}
