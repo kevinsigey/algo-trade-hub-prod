@@ -233,7 +233,7 @@ def test_a_rate_limited_settle_still_scores_what_settled():
     assert db.tables["journal_scores"][0]["n_settled"] == 1
 
 
-def test_big_histories_run_alone_after_the_parallel_pass(monkeypatch):
+def test_the_big_turn_runs_first(monkeypatch):
     from types import SimpleNamespace
 
     from tradehub.journal import runner
@@ -243,7 +243,7 @@ def test_big_histories_run_alone_after_the_parallel_pass(monkeypatch):
     monkeypatch.setattr(runner, "run_forecaster", lambda supa, fc, now, freeze=True: order.append(fc.name) or {})
     fcs = [SimpleNamespace(name=n, version="v") for n in ("big", "a", "b")]
     out = runner.run_journal(None, fcs, T0)
-    assert order[-1] == "big" and list(out["forecasters"]) == ["big@v", "a@v", "b@v"]
+    assert order[0] == "big" and list(out["forecasters"]) == ["big@v", "a@v", "b@v"]
 
 
 def test_a_spent_settle_budget_still_scores(monkeypatch):
@@ -270,4 +270,7 @@ def test_big_groups_take_turns_scoring_by_hour(monkeypatch):
                         lambda supa, fc, now, freeze=True, settle=True: calls.append((fc.name, settle)) or {})
     fcs = [SimpleNamespace(name=n, version="v") for n in ("big1", "big2", "a")]
     runner.run_journal(None, fcs, T0.replace(hour=4))
-    assert calls[-2:] == [("big1", True), ("big2", False)]
+    assert calls[:2] == [("big1", True), ("big2", False)]
+    calls.clear()
+    out = runner.run_journal(None, fcs, T0.replace(hour=5), run_apart=lambda keys: {k: {"apart": True} for k in keys})
+    assert calls[0] == ("big1", False) and out["forecasters"]["big2@v"] == {"apart": True}

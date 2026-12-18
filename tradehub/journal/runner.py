@@ -114,7 +114,9 @@ def _group(fc: Forecaster) -> str:
 
 def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
                 retired: list[Forecaster] | tuple[Forecaster, ...] = (),
-                new_client: Any = None) -> dict[str, Any]:
+                new_client: Any = None, run_apart: Any = None) -> dict[str, Any]:
+    """`run_apart(keys) -> {key: summary}` runs the big group whose turn it is in a fresh process, so its
+    memory goes back when it exits; without it (tests) that group runs here, before anything else."""
     require_aware(now, "now")
     out: dict[str, Any] = {"as_of": now.isoformat(), "forecasters": {}, "failures": []}
     jobs = [(f, True) for f in forecasters] + [(f, False) for f in retired]
@@ -142,15 +144,25 @@ def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
 
     heavy = [g for g in groups.values() if big(g)]
     light = [g for g in groups.values() if g not in heavy]
+    # Each big group settles and scores in turn, one per run (every len(heavy) hours); the others only
+    # freeze. Three back to back passed the 20-minute limit (Dec 18 06:15), and ETH's 305k rows after
+    # the pool ran the 1000 MiB job out of memory (07:15), so the turn goes first, in its own process.
+    turn = heavy[now.hour % len(heavy)] if heavy else []
+    if turn and run_apart:
+        results = run_apart([f"{fc.name}@{fc.version}" for fc, _ in turn])
+    else:
+        results = run_group(turn) if turn else {}
+    gc.collect()
+    for group in heavy:
+        if group is not turn:
+            results.update(run_group(group, settle=False))
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        results = dict(r for part in pool.map(run_group, light) for r in part.items())
-    # Each big group settles and scores in turn, one per run (every len(heavy) hours); all freeze hourly.
-    # Three back to back passed the 20-minute limit (Dec 18 06:15).
-    for i, group in enumerate(heavy):
-        gc.collect()
-        results.update(run_group(group, settle=now.hour % len(heavy) == i))
+        results.update(r for part in pool.map(run_group, light) for r in part.items())
     # Retry failures once, alone: under 8 parallel reads the biggest histories can hit the statement timeout.
-    retry = [job for job in jobs if "error" in results[f"{job[0].name}@{job[0].version}"]]
+    # Not the turn group: a second big read in this process is what the separate process avoids.
+    skip = {f"{fc.name}@{fc.version}" for fc, _ in turn}
+    retry = [job for job in jobs if "error" in results[f"{job[0].name}@{job[0].version}"]
+             and f"{job[0].name}@{job[0].version}" not in skip]
     if retry:
         results.update(run_group(retry))
     results = list(results.items())
