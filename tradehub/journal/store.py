@@ -77,7 +77,12 @@ def register_calendar(supa, entries: list[CalendarEntry], now: datetime) -> int:
     return len(fresh)
 
 
-def fetch_forecasts(supa, forecaster: str, version: str, targets: list[str] | None = None) -> list[dict[str, Any]]:
+# What scoring reads: every column but `payload`, the big jsonb that ran parallel journal threads out of memory.
+SCORE_COLUMNS = "id,forecaster,forecaster_version,target,probability,market_prob,rebuilt,frozen_at"
+
+
+def fetch_forecasts(supa, forecaster: str, version: str, targets: list[str] | None = None,
+                    columns: str = "*") -> list[dict[str, Any]]:
     """Every frozen row for one (forecaster, version), or only `targets` when the caller names them.
 
     `targets` is the same filter `fetch_settlements` and `fetch_calendar` already push into the
@@ -90,7 +95,7 @@ def fetch_forecasts(supa, forecaster: str, version: str, targets: list[str] | No
         return q.eq("forecaster", forecaster).eq("forecaster_version", version)
 
     if targets is None:
-        return select_all(supa, FORECASTS, base, ("id",), keyset=True)
+        return select_all(supa, FORECASTS, base, ("id",), columns, keyset=True)
     return [row for chunk in _chunks(sorted(set(targets)))
             for row in select_all(supa, FORECASTS, lambda q, c=chunk: base(q).in_("target", c), ("id",), keyset=True)]
 
