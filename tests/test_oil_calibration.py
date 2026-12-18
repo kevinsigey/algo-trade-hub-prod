@@ -93,6 +93,13 @@ class _Q:
         self._range = (lo, hi)
         return self
 
+    def limit(self, n):
+        return self.range(0, n - 1)
+
+    def gt(self, key, value):  # keyset pages: no row here is past the first page
+        self.filters["__never__"] = object()
+        return self
+
     def execute(self):
         data = [r for r in self.rows
                 if all(r.get(k) == v for k, v in self.filters.items())

@@ -54,6 +54,13 @@ class _Q:
         self.rows = self.rows[lo:hi + 1]
         return self
 
+    def limit(self, n):
+        return self.range(0, n - 1)
+
+    def gt(self, col, val):
+        self.rows = [r for r in self.rows if r.get(col) is not None and r[col] > val]
+        return self
+
     def execute(self):
         return type("R", (), {"data": self.rows})()
 
