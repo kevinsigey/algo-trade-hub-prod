@@ -33,6 +33,10 @@ class _Query:
         self.filters.append(lambda r, c=col, v=vals: r.get(c) in v)
         return self
 
+    def gt(self, col, val):
+        self.filters.append(lambda r, c=col, v=val: r.get(c) is not None and r.get(c) > v)
+        return self
+
     def order(self, column, *, desc=False, **_k):  # one column per call, like postgrest-py
         self.order_by = (*self.order_by, column)
         self.desc = desc

@@ -22,11 +22,23 @@ IN_CHUNK = 200  # keep `in.(...)` filters well under URL length limits
 
 
 def select_all(supa, table: str, build: Callable[[Any], Any], order: tuple[str, ...],
-               columns: str = "*") -> list[dict[str, Any]]:
+               columns: str = "*", keyset: bool = False) -> list[dict[str, Any]]:
     """Read every matching row through ordered `.range()` pages (see api/main.py `_fetch_all`).
     `columns` narrows a big read: whole rows of the 15-minute tables ran the site out of memory."""
     rows: list[dict[str, Any]] = []
     lo = 0
+    if keyset:
+        # Keyset pages on "target" through the (forecaster, version, target) unique index, then back to
+        # id order. Offset pages rescan every earlier row, and id pages walk the whole table past 8s:
+        # a 190k-row forecaster's history timed out the hourly journal (Dec 18). Needs unique targets.
+        while True:
+            query = build(supa.table(table).select(columns)).order("target")
+            if rows:
+                query = query.gt("target", rows[-1]["target"])
+            chunk = query.limit(PAGE).execute().data or []
+            rows.extend(chunk)
+            if len(chunk) < PAGE:
+                return sorted(rows, key=lambda r: r["id"])
     while True:
         query = build(supa.table(table).select(columns))
         for col in order:  # postgrest-py's order() takes ONE column per call
@@ -77,9 +89,9 @@ def fetch_forecasts(supa, forecaster: str, version: str, targets: list[str] | No
         return q.eq("forecaster", forecaster).eq("forecaster_version", version)
 
     if targets is None:
-        return select_all(supa, FORECASTS, base, ("id",))
+        return select_all(supa, FORECASTS, base, ("id",), keyset=True)
     return [row for chunk in _chunks(sorted(set(targets)))
-            for row in select_all(supa, FORECASTS, lambda q, c=chunk: base(q).in_("target", c), ("id",))]
+            for row in select_all(supa, FORECASTS, lambda q, c=chunk: base(q).in_("target", c), ("id",), keyset=True)]
 
 
 # Whether `journal_forecasts.horizon_seconds` exists. `None` means "not asked yet"; the first freeze

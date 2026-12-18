@@ -57,6 +57,8 @@ def test_the_target_filter_chunks_rather_than_building_one_enormous_in_clause():
         def range(self, *_a):
             return self
 
+        limit = range
+
         def execute(self):
             return type("R", (), {"data": [{"id": 1, "target": "t"} for _ in range(len(self.vals or []))]})()
 
@@ -617,3 +619,17 @@ def test_a_transport_failure_during_the_missing_column_retry_propagates_too(monk
     raise AssertionError(
         "a connection failure during the missing-column retry became a missed forecast, which is a "
         "permanent gap")
+
+
+def test_forecasts_page_by_target_and_come_back_in_id_order():
+    """Offset pages rescan every earlier row; a 190k-row history timed out the journal (Dec 18)."""
+    from datetime import UTC, datetime
+
+    from tests.journal_fakes import FakeJournalDB
+    from tradehub.journal import store
+
+    db = FakeJournalDB(lambda: datetime(2026, 12, 18, tzinfo=UTC))
+    db.tables["journal_forecasts"] = [{"id": i, "forecaster": "f", "forecaster_version": "v", "target": f"t{i:05d}"}
+                                      for i in reversed(range(2 * store.PAGE + 5))]
+    rows = store.fetch_forecasts(db, "f", "v")
+    assert [r["id"] for r in rows] == list(range(2 * store.PAGE + 5))
