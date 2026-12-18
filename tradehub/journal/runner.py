@@ -7,7 +7,9 @@ target is retried on the next run; scoring is an idempotent recompute.
 from __future__ import annotations
 
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -58,23 +60,40 @@ def run_forecaster(supa, fc: Forecaster, now: datetime, *, freeze: bool = True,
     if not settle:  # a freeze-only pass: the caller settles and scores after every forecaster has frozen
         return summary
 
+    # One six-figure history at a time: three of them loading at once killed the 1000 MiB job (Dec 18, 137).
+    big = store.count_forecasts(supa, fc.name, fc.version) > BIG_HISTORY
+    with _BIG if big else nullcontext():
+        card = _settle_and_score(supa, fc, now, summary)
+    store.upsert_score(supa, fc.name, fc.version, card, now)
+    summary["gate_status"] = card["gate_status"]
+    return summary
+
+
+def _settle_and_score(supa, fc: Forecaster, now: datetime, summary: dict[str, Any]) -> dict[str, Any]:
     rows = store.fetch_forecasts(supa, fc.name, fc.version, columns=store.SCORE_COLUMNS)
     targets = [r["target"] for r in rows]
-    calendar = store.fetch_calendar(supa, targets)
+    calendar = store.fetch_calendar(supa, targets, columns=store.CALENDAR_SCORE_COLUMNS)
     settled = store.fetch_settlements(supa, targets)
     for target in targets:
         cutoff = calendar.get(target, {}).get("cutoff_at")
         if target in settled or cutoff is None or datetime.fromisoformat(str(cutoff)) > now:
             continue
-        result = fc.settle(target, now)
+        try:
+            result = fc.settle(target, now)
+        except Exception as exc:
+            if getattr(getattr(exc, "response", None), "status_code", None) != 429:
+                raise
+            # Rate-limited by the settlement source: score what is settled, the rest waits an hour.
+            log.warning("journal: %s/%s settle rate-limited, %s settled this run", fc.name, fc.version, summary["settled"])
+            break
         if result is not None and store.settle(supa, result):
             settled[target] = result.outcome
             summary["settled"] += 1
+    return score(rows, settled, calendar, fc.cadence, fc.name)
 
-    card = score(rows, settled, calendar, fc.cadence, fc.name)
-    store.upsert_score(supa, fc.name, fc.version, card, now)
-    summary["gate_status"] = card["gate_status"]
-    return summary
+
+BIG_HISTORY = 100_000
+_BIG = threading.Lock()
 
 
 # Dec 17: ~136 forecasters each re-read their whole history in sequence; the hourly run passed
