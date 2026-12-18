@@ -169,6 +169,8 @@ def test_same_name_forecasters_run_in_registry_order_across_threads(monkeypatch)
         return {"frozen": 0}
 
     monkeypatch.setattr(runner, "run_forecaster", fake)
+
+    monkeypatch.setattr(runner.store, "count_forecasts", lambda *a: 0)
     fcs = [SimpleNamespace(name="oil_wti_hourly", version="v4"), SimpleNamespace(name="oil_wti_hourly_cautious", version="w"),
            SimpleNamespace(name="oil_wti_hourly", version="v7"), SimpleNamespace(name="gold", version="a")]
     out = runner.run_journal(None, fcs, datetime(2026, 12, 17, tzinfo=UTC))
@@ -184,6 +186,7 @@ def test_each_thread_group_gets_its_own_client(monkeypatch):
 
     used = []
     monkeypatch.setattr(runner, "run_forecaster", lambda supa, fc, now, freeze=True: used.append(supa) or {})
+    monkeypatch.setattr(runner.store, "count_forecasts", lambda *a: 0)
     fcs = [SimpleNamespace(name=n, version="v") for n in ("a", "b", "c")]
     runner.run_journal("shared", fcs, datetime(2026, 12, 17, tzinfo=UTC), new_client=object)
     assert len(set(map(id, used))) == 3 and "shared" not in used
@@ -203,6 +206,7 @@ def test_failed_forecasters_are_retried_once_after_the_parallel_pass(monkeypatch
         return {}
 
     monkeypatch.setattr(runner, "run_forecaster", flaky)
+    monkeypatch.setattr(runner.store, "count_forecasts", lambda *a: 0)
     fcs = [SimpleNamespace(name=n, version="v") for n in ("big", "small")]
     out = runner.run_journal(None, fcs, datetime(2026, 12, 17, tzinfo=UTC))
     assert calls.count("big") == 2 and calls.count("small") == 1
@@ -229,14 +233,14 @@ def test_a_rate_limited_settle_still_scores_what_settled():
     assert db.tables["journal_scores"][0]["n_settled"] == 1
 
 
-def test_big_histories_take_the_lock(monkeypatch):
+def test_big_histories_run_alone_after_the_parallel_pass(monkeypatch):
+    from types import SimpleNamespace
+
     from tradehub.journal import runner
 
-    monkeypatch.setattr(runner, "BIG_HISTORY", 2)
-    held = []
-    real = runner._settle_and_score
-    monkeypatch.setattr(runner, "_settle_and_score", lambda *a: held.append(runner._BIG.locked()) or real(*a))
-    db = FakeJournalDB(Clock(T0))
-    run_journal(db, [StubForecaster()], T0)
-    run_journal(db, [StubForecaster(), Boom()], T0)
-    assert held == [True, True]
+    order = []
+    monkeypatch.setattr(runner.store, "count_forecasts", lambda supa, n, v: 200_000 if n == "big" else 10)
+    monkeypatch.setattr(runner, "run_forecaster", lambda supa, fc, now, freeze=True: order.append(fc.name) or {})
+    fcs = [SimpleNamespace(name=n, version="v") for n in ("big", "a", "b")]
+    out = runner.run_journal(None, fcs, T0)
+    assert order[-1] == "big" and list(out["forecasters"]) == ["big@v", "a@v", "b@v"]
