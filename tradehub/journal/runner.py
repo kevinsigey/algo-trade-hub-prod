@@ -7,9 +7,8 @@ target is retried on the next run; scoring is an idempotent recompute.
 from __future__ import annotations
 
 import logging
-import threading
+import gc
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -60,10 +59,7 @@ def run_forecaster(supa, fc: Forecaster, now: datetime, *, freeze: bool = True,
     if not settle:  # a freeze-only pass: the caller settles and scores after every forecaster has frozen
         return summary
 
-    # One six-figure history at a time: three of them loading at once killed the 1000 MiB job (Dec 18, 137).
-    big = store.count_forecasts(supa, fc.name, fc.version) > BIG_HISTORY
-    with _BIG if big else nullcontext():
-        card = _settle_and_score(supa, fc, now, summary)
+    card = _settle_and_score(supa, fc, now, summary)
     store.upsert_score(supa, fc.name, fc.version, card, now)
     summary["gate_status"] = card["gate_status"]
     return summary
@@ -92,8 +88,9 @@ def _settle_and_score(supa, fc: Forecaster, now: datetime, summary: dict[str, An
     return score(rows, settled, calendar, fc.cadence, fc.name)
 
 
+# Six-figure histories run alone after the parallel pass: three at once, then one beside seven
+# other threads, both ran the 1000 MiB job out of memory (Dec 18 03:15 and 05:15, status 137).
 BIG_HISTORY = 100_000
-_BIG = threading.Lock()
 
 
 # Dec 17: ~136 forecasters each re-read their whole history in sequence; the hourly run passed
@@ -133,8 +130,16 @@ def run_journal(supa, forecasters: list[Forecaster], now: datetime, *,
                 done[key] = {"error": f"{type(exc).__name__}: {exc}"}
         return done
 
+    def big(group: list) -> bool:
+        return any(store.count_forecasts(supa, fc.name, fc.version) > BIG_HISTORY for fc, _ in group)
+
+    heavy = [g for g in groups.values() if big(g)]
+    light = [g for g in groups.values() if g not in heavy]
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        results = dict(r for part in pool.map(run_group, groups.values()) for r in part.items())
+        results = dict(r for part in pool.map(run_group, light) for r in part.items())
+    for group in heavy:
+        gc.collect()
+        results.update(run_group(group))
     # Retry failures once, alone: under 8 parallel reads the biggest histories can hit the statement timeout.
     retry = [job for job in jobs if "error" in results[f"{job[0].name}@{job[0].version}"]]
     if retry:
