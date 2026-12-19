@@ -62,8 +62,6 @@ class MarketShrunk:
         # the one applied is the F3 collision all over again, wearing a different number.
         self.version = f"{inner.version}+w{round(self.weight * 100)}"
         self.cadence = inner.cadence
-        self._rows: dict[str, dict] | None = None
-        self._read_at: datetime | None = None
 
     def bind_store(self, supa) -> None:
         """Adopt the client the run was actually given.
@@ -75,11 +73,6 @@ class MarketShrunk:
         before driving us, so the cautious row is a function of the same store the pure row came from.
         """
         self._store_factory = lambda: supa
-        # Drop the cache: it belongs to the client we were just swapped off. Keyed on the hour only,
-        # so without this a second run in the same hour against a different store would read the FIRST
-        # store's frozen rows and freeze a cautious row from another database's history.
-        self._rows = None
-        self._read_at = None
 
     @property
     def store(self):
@@ -91,22 +84,12 @@ class MarketShrunk:
     def _frozen_row(self, target: str, now: datetime) -> dict | None:
         """The inner's frozen row for one target, or None while there is none.
 
-        Read once per hour and cached, because a row whose `market_prob` is NULL is a permanent gap
-        until its cutoff and an uncached read meant a full paginated history read PER TARGET, every
-        hourly run, forever (24 SELECTs for a 20-target sports run).
-
-        A MISS re-reads. The cache cannot be trusted to stay authoritative within the hour: the model
-        is driven immediately before this wrapper in the same run, and on a retry the row it freezes
-        this hour is the very row we came for. So the cache is an optimisation for the common case
-        where the row is already there, and never the reason a gap is reported as a gap.
+        Read per target, never cached: the model freezes it just before this wrapper in the same run.
+        A whole-history read (195k BTC + 309k ETH rows with payloads) ran the hourly job out of
+        memory whenever both froze in one process (Dec 18-19, 16:15/19:15 UTC, status 137).
         """
-        hour = now.replace(minute=0, second=0, microsecond=0)
-        if self._rows is None or self._read_at != hour:
-            self._read_at = hour
-            self._rows = {r["target"]: r for r in fetch_forecasts(self.store(), self.inner.name, self.inner.version)}
-        if target not in self._rows:
-            self._rows = {r["target"]: r for r in fetch_forecasts(self.store(), self.inner.name, self.inner.version)}
-        return self._rows.get(target)
+        rows = fetch_forecasts(self.store(), self.inner.name, self.inner.version, [target])
+        return rows[0] if rows else None
 
     def forecast(self, entry: CalendarEntry, now: datetime) -> Forecast | None:
         row = self._frozen_row(entry.target, now)
