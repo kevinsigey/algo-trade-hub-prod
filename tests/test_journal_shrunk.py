@@ -242,28 +242,25 @@ def test_the_store_must_be_a_callable_not_a_client():
         MarketShrunk(Inner(), 0.5)
 
 
-def test_the_store_history_is_read_once_an_hour_not_once_per_target(monkeypatch):
-    """Counts `shrunk.fetch_forecasts` calls, which is precisely what the per-hour cache governs.
-
-    Counting the client instead would also count the runner's own reads, which the cache has nothing
-    to do with -- and counting the constructor's factory counted nothing at all once `bind_store` began
-    overriding it, which is the correct behaviour and the reason this had to be measured differently.
-    """
+def test_the_cautious_row_reads_only_its_own_target_never_the_whole_history(monkeypatch):
+    """A whole-history read per forecaster (195k BTC + 309k ETH rows) ran the hourly job out of memory
+    (Dec 19 19:15, status 137). Every read the wrapper makes must name exactly one target."""
     import tradehub.journal.forecasters.shrunk as shrunk_mod
 
     db = FakeJournalDB(lambda: NOW)
     real = shrunk_mod.fetch_forecasts
-    reads = []
+    asked = []
 
-    def counting(supa, forecaster, version):
-        reads.append(forecaster)
-        return real(supa, forecaster, version)
+    def counting(supa, forecaster, version, targets=None):
+        asked.append(targets)
+        return real(supa, forecaster, version, targets)
 
     monkeypatch.setattr(shrunk_mod, "fetch_forecasts", counting)
     inner = _ManyTargets(6)
-    run_journal(db, [inner, MarketShrunk(inner, lambda: db)], NOW)
+    out = run_journal(db, [inner, MarketShrunk(inner, lambda: db)], NOW)
 
-    assert len(reads) == 1, f"{len(reads)} store reads for 6 targets; the history should be read once"
+    assert asked and all(t is not None and len(t) == 1 for t in asked), asked
+    assert out["forecasters"]["model_x_cautious@v1+w25"]["frozen"] == 6
 
 
 class _ManyTargets(Inner):
