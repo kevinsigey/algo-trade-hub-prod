@@ -185,7 +185,7 @@ def test_record_reports_the_gated_record_by_series(monkeypatch):
 
 
 class _Chain:
-    """The supabase query chain store.select_all walks: select/order/range/execute."""
+    """The supabase query chain store.select_all walks: select/order/range or gt/limit/execute."""
 
     def __init__(self, rows):
         self._rows = rows
@@ -198,6 +198,14 @@ class _Chain:
 
     def range(self, lo, hi):
         self._slice = self._rows[lo:hi + 1]
+        return self
+
+    def gt(self, col, val):
+        self._rows = [r for r in self._rows if r[col] > val]
+        return self
+
+    def limit(self, n):
+        self._slice = self._rows[:n]
         return self
 
     def execute(self):

@@ -439,7 +439,7 @@ def board(supa) -> dict[str, Any]:
         lambda q: q.gte("close_time", "2026-11-14T00:00:00+00:00"),
         ("close_time", "series", "target", "offset_min"),
         "series,target,close_time,offset_min,prob_up,prob_source,yes_bid,yes_ask,"
-        "side,side_cost,edge_net,outcome,pnl")
+        "side,side_cost,edge_net,outcome,pnl", by_id=True)
     # close_time by (series, target) for the live trades' tape lookups.
     close_by_target = {}
     for row in offsets:
