@@ -12,7 +12,7 @@ public trade tape. Two records per run, both gzip JSON lines under `<root>/<YYYY
 Read only. No orders, no credentials (the market-data API is public). A run that hits its time budget
 stops listing and says so (`truncated`) rather than pretending it saw everything.
 
-Each run also prunes whole date folders older than `RETENTION_DAYS` (60), after the write succeeds, and
+Each run also prunes whole date folders older than `RETENTION_DAYS` (14), after the write succeeds, and
 names what it deleted in its output -- about 38 MB a day otherwise accumulates.
 """
 
@@ -39,7 +39,7 @@ MAX_PAGES = 1000
 DEPTH_CAP = 300
 EXTREME = 0.10
 BUDGET_SECONDS = 8 * 60
-RETENTION_DAYS = 60
+RETENTION_DAYS = 14  # 2026-12-21: disk at 96%; the Mac archive keeps every day (no --delete)
 ROOT_ENV = "TRADEHUB_ORDERBOOK_DIR"
 DEFAULT_ROOT = Path("/cache/orderbooks")
 TOP_FIELDS = ("yes_bid_dollars", "yes_ask_dollars", "yes_bid_size_fp", "yes_ask_size_fp",
