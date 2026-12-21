@@ -9,6 +9,8 @@ card then shows no anchor rather than a wrong one):
 
 from __future__ import annotations
 
+from tradehub.screening.sources import _yf
+
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -21,7 +23,7 @@ _CACHE_TTL_S = 60.0
 def _fetch(ticker: str) -> dict | None:
     import yfinance as yf
 
-    info = yf.Ticker(ticker).fast_info
+    info = yf.Ticker(_yf(ticker)).fast_info
 
     def pick(*names: str) -> float | None:
         for name in names:

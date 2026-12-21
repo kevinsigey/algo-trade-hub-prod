@@ -117,6 +117,11 @@ def _http_get(url: str, headers: dict, timeout: int = 30) -> bytes:
             return resp.read()
 
 
+def _yf(ticker: str) -> str:
+    """Yahoo writes share classes with a dash: BF.B is BF-B there (it said "delisted" for BF.B)."""
+    return ticker.replace(".", "-")
+
+
 def _yf_period(years: int) -> str:
     """yfinance accepts only fixed history periods (1y, 2y, 5y, 10y, max):
     the smallest one that covers `years`."""
@@ -176,7 +181,7 @@ class DataStore:
         import yfinance as yf
 
         try:
-            hist = yf.Ticker(ticker).history(period="1y", auto_adjust=False)
+            hist = yf.Ticker(_yf(ticker)).history(period="1y", auto_adjust=False)
         except Exception as e:
             self.note_missing(ticker, "quote", e)
             return None
@@ -217,13 +222,14 @@ class DataStore:
         if hit is not None:
             self._note_asof("prices")
             return hit
-        raw = yf.download(tickers, period=_yf_period(years), auto_adjust=True,
+        raw = yf.download([_yf(t) for t in tickers], period=_yf_period(years), auto_adjust=True,
                           progress=False, threads=True)
         if raw is None or len(raw) == 0:
             raise RuntimeError("yfinance download returned no data")
         closes = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]
         if isinstance(closes, pd.Series):
             closes = closes.to_frame(tickers[0])
+        closes = closes.rename(columns={_yf(t): t for t in tickers})
         closes = closes[[c for c in closes.columns if c in tickers]]
         closes.index = pd.DatetimeIndex(closes.index).tz_localize(None)
         closes = closes.sort_index()
@@ -245,7 +251,7 @@ class DataStore:
         if hit is not None:
             self._note_asof("prices")
             return hit
-        hist = yf.Ticker(ticker).history(period=_yf_period(years), auto_adjust=False, actions=True)
+        hist = yf.Ticker(_yf(ticker)).history(period=_yf_period(years), auto_adjust=False, actions=True)
         if hist is None or len(hist) == 0 or "Close" not in hist.columns \
                 or "Stock Splits" not in hist.columns:
             raise RuntimeError(f"price history for {ticker} could not be read")
@@ -268,7 +274,7 @@ class DataStore:
             self._note_asof("info")
             return hit
         try:
-            info = yf.Ticker(ticker).info or {}
+            info = yf.Ticker(_yf(ticker)).info or {}
         except Exception as e:
             self.note_missing(ticker, "info", e)
             return {}
@@ -287,7 +293,7 @@ class DataStore:
         if hit is not None:
             self._note_asof("statements")
             return hit
-        t = yf.Ticker(ticker)
+        t = yf.Ticker(_yf(ticker))
         out = {}
         for name, attr in (("income", "quarterly_income_stmt"),
                            ("balance", "quarterly_balance_sheet"),
@@ -314,7 +320,7 @@ class DataStore:
             return hit
         df = pd.DataFrame()
         try:
-            got = yf.Ticker(ticker).get_earnings_dates(limit=12)
+            got = yf.Ticker(_yf(ticker)).get_earnings_dates(limit=12)
             if isinstance(got, pd.DataFrame):
                 df = got
         except Exception as e:
@@ -333,7 +339,7 @@ class DataStore:
         if hit is not None:
             self._note_asof("options")
             return hit
-        t = yf.Ticker(ticker)
+        t = yf.Ticker(_yf(ticker))
         try:
             expiries = t.options
             if not expiries:

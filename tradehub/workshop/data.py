@@ -3,6 +3,8 @@ VPS) and FRED series (the keyed fetcher the journal uses). Fetchers are injectab
 
 from __future__ import annotations
 
+from tradehub.screening.sources import _yf
+
 import os
 import tempfile
 from datetime import UTC, date, datetime, timedelta
@@ -270,7 +272,7 @@ def rule_series(spec, fred_start: date, *, fred=None, analyst_fn=None, news_fn=N
 
 def _yahoo_dividends(ticker: str) -> pd.Series:
     import yfinance as yf
-    return yf.Ticker(ticker).dividends
+    return yf.Ticker(_yf(ticker)).dividends
 
 
 def div_yields(spec, closes: pd.DataFrame, *, fetch=None) -> dict[str, float]:
@@ -302,7 +304,7 @@ _NAMES: dict[str, dict] = {}  # only real answers are kept: a throttled Yahoo st
 
 def _yahoo_info(ticker: str) -> dict:
     import yfinance as yf
-    return yf.Ticker(ticker).info
+    return yf.Ticker(_yf(ticker)).info
 
 
 def ticker_info(ticker: str, *, fetch=None) -> dict | None:
