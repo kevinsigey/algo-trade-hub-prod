@@ -124,7 +124,10 @@ def model_row(version: str, label: str, series: str, trades: list[dict],
     model sat out (its own decision rows with no trade), so the pairing
     covers every window the model saw -- traded or sat out -- and skips
     live windows outside that span."""
-    ordered = sorted(trades, key=lambda t: t["frozen_at"])
+    # Same-minute trades need a fixed order: the account replay compounds, and it once took whatever order
+    # the database returned (a read-paging change moved one model's balance $5,220 -> $4,548, Dec 21).
+    ordered = sorted(trades, key=lambda t: (str(t["frozen_at"]), str(t.get("target") or ""),
+                                            str(t.get("side") or ""), int(t.get("offset") or 0)))
     pnls = [float(t["pnl"]) for t in ordered]
     n = len(pnls)
     net = sum(pnls) / n if n else None
