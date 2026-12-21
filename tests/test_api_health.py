@@ -5,6 +5,7 @@ database or a table is missing -- an operator needs to SEE "no data", not an err
 """
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -216,3 +217,15 @@ def test_health_endpoint_is_trimmed_and_full_needs_admin(monkeypatch):
         assert full.status_code == 200 and "history" in full.json()["report"]
     finally:
         main.app.dependency_overrides.clear()
+
+
+def test_background_status_needs_no_database_and_hides_error_text_from_the_public(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRADEHUB_SNAPSHOT_DIR", str(tmp_path))
+    client = TestClient(main.app)
+    assert client.get("/api/background-status").json() == {"built_at": None, "checks": [], "events": []}
+    row = {"key": "db", "label": "Database connection", "down": True, "since": 5.0, "detail": "HTTP 502"}
+    (tmp_path / "background_status.json").write_text(json.dumps(
+        {"built_at": 9.0, "checks": [row], "events": [{"key": "db", "start": 1.0, "end": 2.0, "detail": "secret"}]}))
+    body = client.get("/api/background-status").json()
+    assert body["checks"][0]["down"] and "HTTP 502" not in json.dumps(body) and "secret" not in json.dumps(body)
+    assert client.get("/api/background-status/full").status_code in (401, 403)

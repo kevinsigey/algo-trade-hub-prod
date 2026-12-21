@@ -3,6 +3,8 @@ import { Activity, AlertTriangle, Loader2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { useHealth } from "@/hooks/useHealth";
+import { useBackgroundStatus } from "@/hooks/useBackgroundStatus";
+import { PEEK } from "@/pages/portfolio/shared";
 import { adminJson } from "@/lib/workshop";
 import { ct } from "@/lib/paperPortfolio";
 import {
@@ -60,6 +62,8 @@ export default function Health() {
           <Link to="/machine-keys" className="mt-2 inline-block text-xs font-medium text-sky-400 hover:text-sky-300">Machine keys →</Link>
         </header>
 
+        <BackgroundChecks />
+
         {loading ? (
           <div className="flex items-center gap-2 text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading…
@@ -74,6 +78,63 @@ export default function Health() {
         ) : null}
       </div>
     </div>
+  );
+}
+
+const at = (s: number) => ct(new Date(s * 1000).toISOString());
+
+/** The host's own checks (scripts/vps/background_check.py): database, live trading, recorders, jobs, sites.
+ * Drawn outside the report below, which comes from the database these checks watch. */
+function BackgroundChecks() {
+  const { status, down } = useBackgroundStatus(true);
+  const [showAll, setShowAll] = useState(false);
+  if (!down) return null;
+  const total = status?.checks.length ?? 0;
+  const failing = status?.checks.filter((c) => c.down).length ?? 0;
+  const checksKnown = !down.some((c) => c.key === "checker" || c.key === "server");
+  const rows = showAll ? [...down, ...(status?.checks ?? []).filter((c) => !c.down)] : down.slice(0, PEEK);
+  const events = (status?.events ?? []).slice(0, PEEK);
+  return (
+    <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+      <div className="flex items-center gap-3">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400">Background checks</h2>
+        <ChipBadge chip={down.length ? { label: "Broken", tone: "bad" } : { label: "All working", tone: "ok" }} />
+        <span className="ml-auto text-sm tabular-nums text-slate-300">{checksKnown ? `${total - failing}/${total}` : "—"}</span>
+      </div>
+      {rows.length > 0 && (
+        <ul className="mt-2 max-h-72 divide-y divide-slate-800/70 overflow-y-auto text-xs">
+          {rows.map((c) => {
+            const bad = down.includes(c);
+            return (
+              <li key={c.key} className="flex flex-wrap items-baseline gap-x-3 py-1.5">
+                <span className={`font-medium ${bad ? "text-rose-300" : "text-slate-200"}`}>{c.label}</span>
+                <span className="min-w-0 break-words text-slate-500">{c.detail}</span>
+                <span className="ml-auto shrink-0 text-slate-400">{bad ? (c.since ? `down since ${at(c.since)}` : "down") : checksKnown ? "ok" : "—"}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="mt-2 flex flex-wrap items-start gap-x-6 gap-y-2 text-xs">
+        {total > 0 && (
+          <button type="button" onClick={() => setShowAll(!showAll)} className="font-medium text-sky-400 hover:text-sky-300">
+            {showAll ? "Show less" : `Show all ${total}`}
+          </button>
+        )}
+        {events.length > 0 && (
+          <details>
+            <summary className="cursor-pointer font-medium text-slate-400">Last {events.length} outage{events.length === 1 ? "" : "s"}</summary>
+            <ul className="mt-1 space-y-1 text-slate-400">
+              {events.map((e) => (
+                <li key={`${e.key}-${e.end}`}>
+                  <span className="text-slate-200">{e.label}</span> · {at(e.start)} · {formatAge(e.end - e.start)}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+    </section>
   );
 }
 

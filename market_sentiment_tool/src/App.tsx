@@ -13,6 +13,7 @@ import Health from "@/pages/Health";
 import MachineKeys from "@/pages/MachineKeys";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import Weather from "@/pages/Weather";
+import { BackgroundBanner } from "@/components/BackgroundBanner";
 import { NoOrdersBanner } from "@/components/NoOrdersBanner";
 import Portfolio from "@/pages/Portfolio";
 import IdeaRecord from "@/pages/IdeaRecord";
@@ -346,6 +347,7 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
         <span className="text-sm font-bold uppercase italic tracking-tight text-white">Algo Trade Hub</span>
       </div>
       <main className="flex-1 min-h-screen overflow-auto bg-slate-950 text-slate-100">
+        <BackgroundBanner />
         <NoOrdersBanner />
         {children}
       </main>
