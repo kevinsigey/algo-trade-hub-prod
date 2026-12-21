@@ -104,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     rows = store.select_all(
         client, OFFSETS_TABLE,
         lambda q: q.gte("close_time", fc.PREREG_AT.isoformat()),
-        ("close_time", "series", "target", "offset_min"))
+        ("close_time", "series", "target", "offset_min"), by_id=True)
     fills = _fills(client, rows)
     announced = _announced(client)
     now = datetime.now(UTC)

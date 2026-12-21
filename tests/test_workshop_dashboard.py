@@ -20,6 +20,11 @@ class FakeQuery:
         self.filters.append((col, val))
         return self
 
+    def in_(self, col, vals):
+        keep = set(vals)
+        self.filters.append((col, type("In", (), {"__eq__": lambda _s, v: v in keep, "__hash__": None})()))
+        return self
+
     def is_(self, col, val):
         self.filters.append((col, None if val == "null" else val))
         return self

@@ -280,6 +280,12 @@ def test_track_record_endpoint_surfaces_clv_fields():
         def range(self, *_a, **_k):
             return self
 
+        def gt(self, *_a):
+            return self
+
+        def limit(self, *_a):
+            return self
+
         def execute(self):
             return _Result(self.rows)
 

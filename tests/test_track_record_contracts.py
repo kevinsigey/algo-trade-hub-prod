@@ -85,6 +85,14 @@ class _Upserts:
         self._slice = (start, end)
         return self
 
+    def gt(self, col, val):
+        self.rows = [r for r in self.rows if r[col] > val]
+        return self
+
+    def limit(self, n):
+        self._slice = (0, n - 1)
+        return self
+
     def upsert(self, payload, on_conflict):
         self.upserts.append((payload, on_conflict))
         return self
