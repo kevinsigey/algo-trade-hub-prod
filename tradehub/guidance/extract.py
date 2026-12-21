@@ -8,6 +8,8 @@ and mark the filing extracted / no_guidance / failed.
 
 from __future__ import annotations
 
+from tradehub.screening.sources import _yf
+
 import re
 from collections.abc import Callable
 from html.parser import HTMLParser
@@ -422,7 +424,7 @@ def consensus(
         return None, None, None
 
     try:
-        tk = yf.Ticker(ticker)
+        tk = yf.Ticker(_yf(ticker))
 
         # Determine row: "0q" for quarterly (Q in period), else "0y" for annual
         row_label = "0q" if "Q" in period.upper() else "0y"
