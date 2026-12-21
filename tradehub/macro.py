@@ -242,8 +242,8 @@ def compose_macro(supabase) -> tuple[dict[str, Any], bool]:
     forecasts = guarded(lambda: store.select_all(
         supabase, "journal_forecasts",
         lambda q: q.in_("forecaster", list(MACRO_FORECASTERS)), ("id",)), [])
-    settlements = guarded(lambda: store.select_all(
-        supabase, "journal_settlements", lambda q: q, ("target",)), [])
+    # Only the macro forecasts' targets: the whole table is 613k rows, read hourly by offset pages.
+    settlements = guarded(lambda: store.settlement_rows(supabase, [f["target"] for f in forecasts if f.get("target")]), [])
     payload = build_macro(jobs_rows=jobs_rows, scoreboard_rows=rows, journal_scores=scores,
                           journal_forecasts=forecasts, journal_settlements=settlements,
                           today=datetime.now(timezone.utc).date())

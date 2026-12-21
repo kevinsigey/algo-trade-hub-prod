@@ -10,6 +10,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from tradehub.journal import store as journal_store
 from tradehub.api.schemas import (
     ShadowPerformanceResponse,
 )
@@ -319,8 +320,8 @@ def get_weather_panel(supabase=Depends(get_supabase)):
         else:
             raise _table_fault("journal_forecasts", exc) from exc
     try:
-        settlements = _fetch_all(supabase, "journal_settlements", lambda q: q.select("*"),
-                                 order=("settled_at",))
+        # Only these forecasts' targets: the whole table (613k rows) re-sorted on every offset page.
+        settlements = journal_store.settlement_rows(supabase, [f["target"] for f in forecasts if f.get("target")])
     except Exception as exc:  # noqa: BLE001 - classified by _table_fault
         if table_missing(exc, "journal_settlements"):
             settlements = []
