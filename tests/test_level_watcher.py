@@ -603,6 +603,9 @@ def test_runner_skips_minute_on_db_outage_but_real_bugs_raise(monkeypatch,
     assert capsys.readouterr().out == (
         "level watcher: database unreachable (APIError 502) "
         "— skipped this minute\n")
+    boom(APIError({"message": "x", "code": 401, "details": "<html>Unauthorized</html>"}))
+    with pytest.raises(APIError):
+        run.main()
     boom(ValueError("real bug"))
     with pytest.raises(ValueError):
         run.main()

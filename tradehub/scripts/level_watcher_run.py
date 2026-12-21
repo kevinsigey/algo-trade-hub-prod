@@ -27,11 +27,10 @@ def _unreachable_reason(exc: Exception) -> str | None:
         return type(exc).__name__
     if isinstance(exc, APIError):
         code = str(exc.code)
-        body = str(exc.details).lower()
-        # PGRST000-003: PostgREST is up but cannot reach Postgres.
+        # PGRST000-003: PostgREST is up but cannot reach Postgres. Status codes only: an HTML 401/404
+        # means a wrong URL or key, which must stay loud.
         if code in {"502", "503", "504", "PGRST000", "PGRST001",
-                    "PGRST002", "PGRST003"} \
-                or "<html" in body or "<!doctype" in body:
+                    "PGRST002", "PGRST003"}:
             return f"APIError {code}"
     return None
 
