@@ -14,6 +14,7 @@ import MachineKeys from "@/pages/MachineKeys";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import Weather from "@/pages/Weather";
 import { BackgroundBanner } from "@/components/BackgroundBanner";
+import { useBackgroundStatus } from "@/hooks/useBackgroundStatus";
 import { NoOrdersBanner } from "@/components/NoOrdersBanner";
 import Portfolio from "@/pages/Portfolio";
 import IdeaRecord from "@/pages/IdeaRecord";
@@ -114,7 +115,7 @@ const itemClass = (collapsed: boolean, sub?: boolean) => ({ isActive }: { isActi
     isActive ? "bg-slate-800/80 text-white font-semibold" : "text-slate-400 hover:bg-slate-900 hover:text-slate-100",
   ].join(" ");
 
-function NavEntry({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
+function NavEntry({ item, collapsed, broken = 0 }: { item: NavItem; collapsed: boolean; broken?: number }) {
   const Icon = item.icon;
   return (
     <NavLink to={item.to} end={item.end} className={itemClass(collapsed, item.sub)} title={collapsed ? item.label : undefined}>
@@ -123,6 +124,10 @@ function NavEntry({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
           {isActive && !collapsed && <span aria-hidden="true" className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-emerald-400" />}
           <Icon className={`${item.sub && !collapsed ? "h-4 w-4" : "h-[18px] w-[18px]"} shrink-0 ${isActive ? "text-emerald-300" : ""}`} aria-hidden="true" />
           <span className={collapsed ? "sr-only" : "truncate"}>{item.label}</span>
+          {broken > 0 && (
+            <span aria-label={`${broken} not working`}
+                  className={`${collapsed ? "" : "ml-auto"} rounded-full bg-rose-500/20 px-1.5 text-[11px] font-semibold tabular-nums text-rose-300`}>{broken}</span>
+          )}
         </>
       )}
     </NavLink>
@@ -146,8 +151,8 @@ const ClosedRedirect = () => {
   return <Navigate to={`/portfolio?book=${params.get("book") === "big" ? "big" : "main"}&tab=trade`} replace />;
 };
 
-const SidebarBody = ({ onNavigate, collapsed = false, onToggle }: {
-  onNavigate?: () => void; collapsed?: boolean; onToggle?: () => void;
+const SidebarBody = ({ broken, onNavigate, collapsed = false, onToggle }: {
+  broken: number; onNavigate?: () => void; collapsed?: boolean; onToggle?: () => void;
 }) => {
   const { data, loading } = useApi<PortfolioPayload>("/api/portfolio");
   const admin = useAdminSession();
@@ -198,7 +203,7 @@ const SidebarBody = ({ onNavigate, collapsed = false, onToggle }: {
                   {/* Step 14: the Admin pages sit behind the lock in the menu itself --
                       a signed-out (or still-checking) viewer sees only the Sign in
                       lock entry, never the page list. */}
-                  {(group.label !== "Admin" || admin === "admin") && group.items.map((item) => <NavEntry key={item.to} item={item} collapsed={collapsed} />)}
+                  {(group.label !== "Admin" || admin === "admin") && group.items.map((item) => <NavEntry key={item.to} item={item} collapsed={collapsed} broken={item.to === "/health" ? broken : 0} />)}
                   {group.label === "Admin" && (admin === "admin" ? (
                     <button type="button" onClick={() => void supabase.auth.signOut()}
                             className={`${itemClass(collapsed)({ isActive: false })} ${collapsed ? "" : "w-full"}`} title={collapsed ? "Sign out" : undefined}>
@@ -246,7 +251,7 @@ const SidebarBody = ({ onNavigate, collapsed = false, onToggle }: {
  * browser. Below 768px it is display:none and the menu button opens the same nav as an overlay;
  * the breakpoint is CSS, so there is no width check in JavaScript to fall out of step with it.
  */
-const SidebarRail = () => {
+const SidebarRail = ({ broken }: { broken: number }) => {
   const [collapsed, setCollapsed] = useStored<boolean>("atr:nav-collapsed", false, (v): v is boolean => typeof v === "boolean");
   return (
     <div
@@ -254,7 +259,7 @@ const SidebarRail = () => {
       data-collapsed={collapsed ? "true" : "false"}
       className={`hidden md:flex flex-col shrink-0 ${collapsed ? "w-[72px]" : "w-64"} bg-slate-950 text-slate-200 border-r border-slate-900 h-screen sticky top-0 transition-[width] duration-200 ease-out motion-reduce:transition-none`}
     >
-      <SidebarBody collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
+      <SidebarBody broken={broken} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
     </div>
   );
 };
@@ -273,6 +278,7 @@ const SidebarRail = () => {
  */
 export const AppShell = ({ children }: { children: React.ReactNode }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const { down } = useBackgroundStatus();
   const { pathname } = useLocation();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
@@ -305,7 +311,7 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
     // Column on a phone (the menu bar sits above the page), row from 768px up (the rail sits
     // beside the page, as it always has).
     <div className="flex min-h-screen flex-col bg-slate-950 md:flex-row">
-      <SidebarRail />
+      <SidebarRail broken={down?.length ?? 0} />
       {menuOpen && (
         <>
           <div
@@ -323,7 +329,7 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
             ref={overlayRef}
             className="md:hidden fixed inset-y-0 left-0 z-50 flex flex-col w-64 bg-slate-950 text-slate-200 border-r border-slate-900 h-screen shadow-2xl"
           >
-            <SidebarBody onNavigate={closeMenu} />
+            <SidebarBody broken={down?.length ?? 0} onNavigate={closeMenu} />
           </div>
         </>
       )}
@@ -347,7 +353,7 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => {
         <span className="text-sm font-bold uppercase italic tracking-tight text-white">Algo Trade Hub</span>
       </div>
       <main className="flex-1 min-h-screen overflow-auto bg-slate-950 text-slate-100">
-        <BackgroundBanner />
+        <BackgroundBanner down={down} />
         <NoOrdersBanner />
         {children}
       </main>

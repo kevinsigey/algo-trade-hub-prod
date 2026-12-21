@@ -21,15 +21,14 @@ def test_a_failure_counts_after_the_grace_and_its_recovery_is_history():
     assert row["down"] and row["since"] == t                             # since the first failure
     out = bc.judge(good, state, t + 3600)
     assert not out["checks"][0]["down"]
-    assert out["events"] == [{"key": "db", "label": "Database connection", "start": t, "end": t + 3600, "detail": "HTTP 502"}]
+    assert out["events"] == [{"key": "db", "label": "Database", "start": t, "end": t + 3600, "detail": "HTTP 502"}]
 
 
 def test_no_new_evidence_keeps_a_failure_failing():
     state = {}
     bc.judge([("job:scan", "scan job", False, "exit-code")], state, 0.5)
     row = bc.judge([("job:scan", "scan job", None, "")], state, 3600)["checks"][0]
-    assert row["down"] and not row["quiet"]
-    assert bc.judge([], state, 3 * 3600)["checks"][0]["quiet"]           # off the banner, still down
+    assert row["down"] and row["job"]
 
 
 def test_the_502_outage_reads_as_live_trading_down():
@@ -64,3 +63,14 @@ def test_one_broken_check_does_not_hide_the_others():
 def test_memory_reads_available_not_free():
     assert bc.check_memory("MemTotal: 1000 kB\nMemFree: 10 kB\nMemAvailable: 300 kB\n")[2]
     assert not bc.check_memory("MemTotal: 1000 kB\nMemFree: 10 kB\nMemAvailable: 50 kB\n")[2]
+
+
+def test_a_job_that_failed_in_a_database_outage_says_so_in_plain_words():
+    state = {"events": [{"key": "db", "label": "Database", "start": 1000.0, "end": 9000.0, "detail": "HTTP 502"}]}
+    row = bc.judge([("job:scan", "scan job", False, "last run: exit-code (exit 1)", 5000.0, 9999.0)], state, 9500.0)["checks"][0]
+    assert (row["label"], row["cause"], row["since"], row["next"]) == (
+        "Hourly forecast scan", "the database was down when it ran", 5000.0, 9999.0)
+    assert bc.describe("job:orderbooks", "x", "last run: exit-code (exit 137)", 1.0, [])["cause"] == "ran out of memory"
+    assert bc.describe("live-lane", "x", "every pass fails: state_unreadable", 1.0, [])["cause"] == "couldn't reach the database"
+    assert bc.describe("disk", "x", "96% full", 1.0, [])["cause"] == "96% full"
+    assert bc.epoch("Mon 2026-12-21 19:05:41 UTC") == 1797879941.0 and bc.epoch("n/a") is None

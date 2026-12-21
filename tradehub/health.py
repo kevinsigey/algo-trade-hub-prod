@@ -671,7 +671,7 @@ def collect_health(supa, *, now: datetime | None = None, orderbook_dir: Path | N
     # (now, now+24h]. If the calendar read fails, fall back to cadence-only behavior.
     calendar_by_family = _fetch_calendar_by_family(supa, now)
 
-    return build_health_report(
+    report = build_health_report(
         timers=timers,
         frozen_by_family=frozen,
         cadences=cadences,
@@ -686,6 +686,17 @@ def collect_health(supa, *, now: datetime | None = None, orderbook_dir: Path | N
         market_week=driven,
         session_window_hours=session_window_hours,
     )
+    if not _db_answers(supa):
+        report["db_unreadable"] = True
+    return report
+
+
+def _db_answers(supa) -> bool:
+    try:
+        supa.table("scanner_runs").select("id").limit(1).execute()
+        return True
+    except Exception:  # noqa: BLE001 - not answering is the finding
+        return False
 
 
 def _kalshi_demo_counts(supa, now: datetime) -> dict[str, dict[str, int]] | None:

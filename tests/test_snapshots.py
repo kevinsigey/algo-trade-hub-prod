@@ -129,3 +129,14 @@ def test_weather_endpoint_serves_snapshot(tmp_path, monkeypatch):
     snapshots.write_snapshot("weather", payload, now=datetime.now(timezone.utc), dir=tmp_path)
     body = _client().get("/api/weather").json()
     assert body["as_of"] == "snap"
+
+
+def test_a_health_report_built_while_the_database_is_down_is_not_kept(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRADEHUB_SNAPSHOT_DIR", str(tmp_path))
+
+    class Down:
+        def __getattr__(self, _name):
+            raise RuntimeError("502 Bad Gateway")
+
+    assert precompute.write_all(Down(), NOW)["health"] == "database unreadable, not snapshotted"
+    assert not (tmp_path / "health.json").exists()

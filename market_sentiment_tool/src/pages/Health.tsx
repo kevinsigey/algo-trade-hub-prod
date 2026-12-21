@@ -98,18 +98,34 @@ function BackgroundChecks() {
     <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
       <div className="flex items-center gap-3">
         <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400">Background checks</h2>
-        <ChipBadge chip={down.length ? { label: "Broken", tone: "bad" } : { label: "All working", tone: "ok" }} />
+        <ChipBadge chip={down.length ? { label: `${down.length} not working`, tone: "bad" } : { label: "All working", tone: "ok" }} />
         <span className="ml-auto text-sm tabular-nums text-slate-300">{checksKnown ? `${total - failing}/${total}` : "—"}</span>
       </div>
       {rows.length > 0 && (
-        <ul className="mt-2 max-h-72 divide-y divide-slate-800/70 overflow-y-auto text-xs">
+        <ul className="mt-2 max-h-[27rem] divide-y divide-slate-800/70 overflow-y-auto text-sm">
           {rows.map((c) => {
             const bad = down.includes(c);
             return (
-              <li key={c.key} className="flex flex-wrap items-baseline gap-x-3 py-1.5">
-                <span className={`font-medium ${bad ? "text-rose-300" : "text-slate-200"}`}>{c.label}</span>
-                <span className="min-w-0 break-words text-slate-500">{c.detail}</span>
-                <span className="ml-auto shrink-0 text-slate-400">{bad ? (c.since ? `down since ${at(c.since)}` : "down") : checksKnown ? "ok" : "—"}</span>
+              <li key={c.key} className="py-2">
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <span className={`font-medium ${bad ? "text-rose-300" : "text-slate-200"}`}>
+                    {c.label}{bad && c.cause ? `: ${c.cause}` : ""}
+                  </span>
+                  <span className="ml-auto shrink-0 text-slate-400">
+                    {bad ? (c.since ? `since ${at(c.since)}` : "now") : checksKnown ? "ok" : "—"}
+                  </span>
+                </div>
+                {bad && (
+                  <div className="mt-0.5 text-slate-400">
+                    {c.means}{c.next && c.next * 1000 > Date.now() ? ` Tries again ${at(c.next)}.` : ""}
+                    {c.detail && (
+                      <details className="mt-0.5 text-slate-500">
+                        <summary className="cursor-pointer">Error text</summary>
+                        <span className="break-words">{c.detail}</span>
+                      </details>
+                    )}
+                  </div>
+                )}
               </li>
             );
           })}
@@ -123,7 +139,7 @@ function BackgroundChecks() {
         )}
         {events.length > 0 && (
           <details>
-            <summary className="cursor-pointer font-medium text-slate-400">Last {events.length} outage{events.length === 1 ? "" : "s"}</summary>
+            <summary className="cursor-pointer font-medium text-slate-400">Past outages ({events.length})</summary>
             <ul className="mt-1 space-y-1 text-slate-400">
               {events.map((e) => (
                 <li key={`${e.key}-${e.end}`}>

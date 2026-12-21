@@ -28,8 +28,13 @@ def write_all(supa, now: datetime, *, health_report: dict | None = None) -> dict
 
     try:
         report = health_report if health_report is not None else collect_health(supa, now=now)
-        snapshots.write_snapshot("health", report, now=now)
-        statuses["health"] = "written"
+        # Every table read fails soft to None, so a report built while the database is down says "never"
+        # everywhere and would be served as the truth for 90 minutes (issue #772).
+        if report.get("db_unreadable"):
+            statuses["health"] = "database unreadable, not snapshotted"
+        else:
+            snapshots.write_snapshot("health", report, now=now)
+            statuses["health"] = "written"
     except Exception as exc:  # noqa: BLE001 -- one build never blocks the rest
         statuses["health"] = f"failed: {exc}"[:200]
 

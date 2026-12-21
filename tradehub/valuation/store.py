@@ -94,12 +94,12 @@ def insert_sheet(client, sheet: dict) -> None:
 
 
 def latest_sheets(client) -> list[dict]:
-    rows = (client.table("valuation_fact_sheets").select("*")
-            .order("computed_at", desc=True).execute().data) or []
-    seen: dict[str, dict] = {}
-    for r in rows:
-        seen.setdefault(r["ticker"], _lift_multiple_fields(r))
-    return [seen[t] for t in sorted(seen)]
+    """Each ticker's newest sheet, one small indexed read apiece: reading the whole table (79 MB) ran
+    PostgREST out of memory on every call and caused the Dec 21 outage."""
+    # ponytail: the ticker pass still grows with the table (~0.4 MB now); a distinct-on view ends that
+    names = client.table("valuation_fact_sheets").select("ticker").execute().data or []
+    sheets = (latest_sheet(client, t) for t in sorted({r["ticker"] for r in names}))
+    return [s for s in sheets if s]
 
 
 def latest_sheet(client, ticker: str) -> dict | None:
