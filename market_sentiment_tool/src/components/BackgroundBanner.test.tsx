@@ -1,31 +1,28 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { BackgroundBanner } from "@/components/BackgroundBanner";
-import { faults, type BackgroundStatus } from "@/hooks/useBackgroundStatus";
+import { faults, type BackgroundCheck } from "@/hooks/useBackgroundStatus";
 
 const now = Date.now() / 1000;
-const ok = { key: "disk", label: "Server disk", down: false, since: null };
-const db = { key: "db", label: "Database connection", down: true, since: now - 600 };
-
-const show = (body: BackgroundStatus) => {
-  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => body })));
-  render(<MemoryRouter><BackgroundBanner /></MemoryRouter>);
+const ok: BackgroundCheck = { key: "disk", label: "Server disk", down: false, since: null };
+const live: BackgroundCheck = {
+  key: "live-lane", label: "Live trading", down: true, since: now - 600,
+  cause: "couldn't reach the database", means: "No new real-money bets are being placed.",
 };
-
-afterEach(() => vi.unstubAllGlobals());
+const job: BackgroundCheck = { ...live, key: "job:scan", label: "Hourly forecast scan", job: true };
+const show = (down: BackgroundCheck[] | null) => render(<MemoryRouter><BackgroundBanner down={down} /></MemoryRouter>);
 
 describe("BackgroundBanner", () => {
-  it("names the fault and counts the rest", async () => {
-    show({ built_at: now, checks: [db, { ...db, key: "live-lane", label: "Live trading" }, ok], events: [] });
-    expect((await screen.findByRole("alert")).textContent).toMatch(/^Database connection is down since .* · 1 more$/);
+  it("says what broke, why and what it means", () => {
+    show([live, { ...live, key: "db" }, job]);
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /^Live trading: couldn't reach the database\. No new real-money bets are being placed\. Since .*\. 1 more on Health\.$/);
   });
 
-  it("draws nothing when all is well", async () => {
-    show({ built_at: now, checks: [ok, { ...db, key: "job:scan", quiet: true }], events: [] });
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
-    await Promise.resolve();
+  it("stays away when all is well, unknown, or only a job failed", () => {
+    for (const down of [[], null, [job]]) show(down);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

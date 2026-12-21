@@ -157,6 +157,20 @@ def test_transition_into_actionable_zone_logs_one_crossing_then_silence():
     assert out["crossings_written"] == 0 and len(rig.crossings()) == 2
 
 
+def test_the_default_portfolio_check_gets_the_client(monkeypatch):
+    """Every other test injects a fake here, so the real default crashed the live scan on Dec 21."""
+    from tradehub.portfolio import portfolio_check
+    seen = []
+    monkeypatch.setattr(portfolio_check, "check_order",
+                        lambda client, book, deltas, **kw: seen.append((client, kw["record"])) or {"outcome": "pass"})
+    rig = Rig([sheet(price=220.0)])
+    rig.scan()
+    rig.db.db["valuation_fact_sheets"] = [sheet(price=200.0)]
+    rig.pc = None
+    assert rig.scan()["crossings_written"] > 0
+    assert seen and all(client is rig.db and record is False for client, record in seen)
+
+
 def test_zone_exit_logs_a_none_row_once():
     rig = Rig([sheet(price=200.0)])
     rig.scan()  # baseline with starter candidate in state

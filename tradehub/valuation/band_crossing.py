@@ -38,6 +38,7 @@ from __future__ import annotations
 import math
 import statistics
 from datetime import datetime, timezone
+from functools import partial
 
 CONTROLS = "band_crossing_controls"
 SCANS = "band_crossing_scans"
@@ -362,7 +363,7 @@ def run_scan(client, *, kind: str, now: datetime | None = None,
     positions_reader = positions_reader or _default_positions
     equity_reader = equity_reader or _default_equity
     t1_reader = t1_reader or t1_classification
-    pc_runner = pc_runner or _default_pc
+    pc_runner = pc_runner or partial(_default_pc, client)
 
     sheets, snapshot_id = _snapshot_sheets(client)
     state_empty = not (client.table(STATE).select("ticker").limit(1)
@@ -482,7 +483,7 @@ def run_watcher_evaluation(client, *, prices: dict, now: datetime | None = None,
     positions_reader = positions_reader or _default_positions
     equity_reader = equity_reader or _default_equity
     t1_reader = t1_reader or t1_classification
-    pc_runner = pc_runner or _default_pc
+    pc_runner = pc_runner or partial(_default_pc, client)
 
     state_empty = not (client.table(STATE).select("ticker").limit(1)
                        .execute().data or [])

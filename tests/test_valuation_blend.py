@@ -109,6 +109,12 @@ class _Table:
     def select(self, *_a):
         return self
 
+    def eq(self, *_a):
+        return self
+
+    def limit(self, *_a):
+        return self
+
     def order(self, *_a, **_kw):
         return self
 

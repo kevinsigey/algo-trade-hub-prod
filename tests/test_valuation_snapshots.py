@@ -263,3 +263,22 @@ def test_scan_transition_rows_carry_snapshot_and_source():
     assert row["snapshot_id"] == s2
     assert row["source"] == "scan"
     assert row["action"] == "starter"
+
+
+def test_latest_sheets_never_reads_the_whole_table():
+    """The full read (79 MB) crashed PostgREST on every call: the cause of the Dec 21 outage."""
+    from tradehub.valuation import store as val_store
+    db = DB()
+    db.db["valuation_fact_sheets"] = [
+        {"id": i, "ticker": t, "computed_at": f"2026-12-{i:02d}"} for i, t in enumerate(["CEG", "VST", "CEG"], 1)]
+    reads, real = [], db.table
+
+    def table(name):
+        q = real(name)
+        select = q.select
+        q.select = lambda cols, *a, **k: (reads.append((cols, q)), select(cols, *a, **k))[1]
+        return q
+
+    db.table = table
+    assert [(s["ticker"], s["id"]) for s in val_store.latest_sheets(db)] == [("CEG", 3), ("VST", 2)]
+    assert all(q.bounds == (0, 0) for cols, q in reads if cols == "*")

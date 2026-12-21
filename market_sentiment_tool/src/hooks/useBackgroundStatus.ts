@@ -2,7 +2,12 @@ import { useEffect, useState } from "react";
 
 import { buildApiUrl } from "@/lib/api";
 
-export interface BackgroundCheck { key: string; label: string; down: boolean; since: number | null; quiet?: boolean; detail?: string }
+/** `cause` and `means` are plain sentences for the reader; `detail` is the raw evidence, admin only.
+ * `job` = a scheduled task: its failure waits on Health instead of the site-wide banner. */
+export interface BackgroundCheck {
+  key: string; label: string; down: boolean; since: number | null;
+  cause?: string; means?: string; next?: number | null; job?: boolean; detail?: string;
+}
 export interface BackgroundEvent { key: string; label: string; start: number; end: number; detail?: string }
 export interface BackgroundStatus { built_at: number | null; checks: BackgroundCheck[]; events: BackgroundEvent[] }
 
@@ -10,8 +15,14 @@ const POLL_MS = 60_000;
 /** The checker writes every minute; older than this and it has stopped, so its all-clear means nothing. */
 const STALE_S = 300;
 
-export const NO_CHECKER: BackgroundCheck = { key: "checker", label: "The background checker", down: true, since: null };
-export const NO_SERVER: BackgroundCheck = { key: "server", label: "The trade hub server", down: true, since: null };
+export const NO_CHECKER: BackgroundCheck = {
+  key: "checker", label: "Background checks", down: true, since: null,
+  cause: "stopped reporting", means: "Anything else could be broken without showing here.",
+};
+export const NO_SERVER: BackgroundCheck = {
+  key: "server", label: "Trade hub server", down: true, since: null,
+  cause: "isn't answering", means: "Pages can't load fresh numbers, and live trading may have stopped.",
+};
 
 /** What is broken now, worst first. A silent or stopped checker is itself a fault, never an all-clear. */
 export function faults(status: BackgroundStatus, nowMs = Date.now()): BackgroundCheck[] {
