@@ -61,6 +61,14 @@ class FakeSupa:
                 self.span = (lo, hi)
                 return self
 
+            def gt(self, col, val):
+                self.filters.append(lambda r: r.get(col) is not None and r[col] > val)
+                return self
+
+            def limit(self, n):
+                self.span = (0, n - 1)
+                return self
+
             def upsert(self, rows, on_conflict=None):
                 self.mode, self.payload, self.conflict = "upsert", rows, on_conflict
                 return self

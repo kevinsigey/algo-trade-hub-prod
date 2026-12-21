@@ -646,3 +646,25 @@ def test_settlement_rows_reads_only_the_asked_targets_in_chunks():
     rows = store.settlement_rows(db, asked)
     assert sorted(r["target"] for r in rows) == sorted(asked[:-1])
     assert store.fetch_settlements(db, ["t0001"]) == {"t0001": 1}
+
+
+def test_select_all_pages_on_the_primary_key_and_keeps_the_asked_order():
+    """Offset pages re-sorted and skipped every earlier row: the 227k-row offsets read took 271 s."""
+    from tradehub.journal import store
+
+    rows = [{"id": i, "t": f"2026-12-{28 - i % 28:02d}"} for i in range(1, 2501)]
+    calls = []
+
+    class Q:
+        def __init__(self): self.rows, self.n = rows, None
+        def select(self, cols): calls.append(cols); return self
+        def order(self, col): assert col == "id"; return self
+        def gt(self, col, v): self.rows = [r for r in self.rows if r["id"] > v]; return self
+        def limit(self, n): self.n = n; return self
+        def range(self, *_a): raise AssertionError("offset paging")
+        def execute(self): return type("R", (), {"data": self.rows[:self.n]})()
+
+    supa = type("S", (), {"table": lambda self, _n: Q()})()
+    got = store.select_all(supa, "x", lambda q: q, ("t", "id"), "t", by_id=True)
+    assert len(got) == 2500 and calls == ["id,t"] * 3
+    assert got == sorted(rows, key=lambda r: (r["t"], r["id"]))

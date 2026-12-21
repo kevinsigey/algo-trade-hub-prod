@@ -22,11 +22,27 @@ IN_CHUNK = 200  # keep `in.(...)` filters well under URL length limits
 
 
 def select_all(supa, table: str, build: Callable[[Any], Any], order: tuple[str, ...],
-               columns: str = "*", keyset: bool = False) -> list[dict[str, Any]]:
+               columns: str = "*", keyset: bool = False, by_id: bool = False) -> list[dict[str, Any]]:
     """Read every matching row through ordered `.range()` pages (see api/main.py `_fetch_all`).
-    `columns` narrows a big read: whole rows of the 15-minute tables ran the site out of memory."""
+    `columns` narrows a big read: whole rows of the 15-minute tables ran the site out of memory.
+    `by_id` (always on for an id-ordered read) pages on the primary key and sorts here: offset pages
+    re-sort and skip every earlier row, which made the 227k-row offsets read take 271 s (Dec 21)."""
     rows: list[dict[str, Any]] = []
     lo = 0
+    if by_id or order == ("id",):
+        if columns != "*" and "id" not in columns.split(","):
+            columns = f"id,{columns}"
+        while True:
+            query = build(supa.table(table).select(columns)).order("id")
+            if rows:
+                query = query.gt("id", rows[-1]["id"])
+            chunk = query.limit(PAGE).execute().data or []
+            rows.extend(chunk)
+            if len(chunk) < PAGE:
+                break
+        if order != ("id",):
+            rows.sort(key=lambda r: tuple((r.get(c) is None, r.get(c)) for c in order))
+        return rows
     if keyset:
         # Keyset pages on "target" through the (forecaster, version, target) unique index, then back to
         # id order. Offset pages rescan every earlier row, and id pages walk the whole table past 8s:
