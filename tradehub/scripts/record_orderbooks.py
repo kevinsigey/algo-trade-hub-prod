@@ -85,7 +85,8 @@ def snapshot(now: datetime, get: Callable[..., Any], *, base: str = KALSHI_PUBLI
         pages += 1
         markets = data.get("markets") or []
         listed += len(markets)
-        traded += [m for m in markets if (_f(m.get("volume_fp")) or 0) > 0]
+        # Only the saved fields: whole market records ran the job out of memory (Dec 21 18:53, exit 137).
+        traded += [top_row(m) for m in markets if (_f(m.get("volume_fp")) or 0) > 0]
         cursor = data.get("cursor")
         if not cursor:
             break
@@ -101,7 +102,7 @@ def snapshot(now: datetime, get: Callable[..., Any], *, base: str = KALSHI_PUBLI
             continue
         depth.append({"ticker": market["ticker"], "book": book.get("orderbook_fp") or book.get("orderbook")})
     return {"as_of": now.isoformat(), "pages": pages, "listed": listed, "truncated": truncated,
-            "top": [top_row(m) for m in traded], "depth": depth, "depth_failed": depth_failed}
+            "top": traded, "depth": depth, "depth_failed": depth_failed}
 
 
 def write(snap: dict[str, Any], root: Path, now: datetime) -> Path:

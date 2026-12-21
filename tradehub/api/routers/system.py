@@ -3,6 +3,7 @@
 the app in main.py includes this router, so every path is unchanged.
 """
 
+import json
 import logging
 from datetime import datetime, timezone
 
@@ -15,6 +16,7 @@ from tradehub.api.schemas import (
 from tradehub.api.dependencies import get_supabase
 from tradehub.api import admin
 from tradehub.engine_health import engine_health
+from tradehub.snapshots import snapshot_dir
 
 
 from tradehub.api.shared import (
@@ -50,6 +52,29 @@ def health(supabase=Depends(get_supabase)):
     now = datetime.now(timezone.utc)
     return HealthResponse(status="ok", timestamp=now,
                           report=_api.public_health_report(_api.collect_health(supabase, now=now)))
+
+
+def _background_status(detail: bool) -> dict:
+    """The host checker's file (scripts/vps/background_check.py, every minute). No database read:
+    this has to answer while the database is down. `built_at` None = the file is missing."""
+    try:
+        raw = json.loads((snapshot_dir() / "background_status.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"built_at": None, "checks": [], "events": []}
+    if not detail:  # raw error text stays behind the admin login
+        for row in [*raw.get("checks", []), *raw.get("events", [])]:
+            row.pop("detail", None)
+    return raw
+
+
+@router.get("/api/background-status", tags=["System"])
+def background_status() -> dict:
+    return _background_status(detail=False)
+
+
+@router.get("/api/background-status/full", tags=["System"])
+def background_status_full(_admin: dict = Depends(admin.require_admin)) -> dict:
+    return _background_status(detail=True)
 
 
 @router.get("/api/health/full", response_model=HealthResponse, tags=["System"])
