@@ -296,3 +296,16 @@ def test_fills_reads_four_columns_and_keeps_only_the_minutes_something_trades_at
     assert got == {("KXWTI15M", "c1", 5): {"yes": 50, "no": 5}, ("KXWTI15M", "c1", 12): {"yes": 120, "no": 12}}
     assert asked == ["close_time,elapsed_min,yes_ask_size,no_ask_size"]
     assert {5, 6, 11, 12, 13} == _fill_minutes()
+
+
+def test_the_account_replay_does_not_depend_on_read_order():
+    """Same-minute trades used to keep the database's row order, so a paging change moved a balance."""
+    import random
+
+    rows = [_t(0.4 + k / 20, (0.6 if (m + k) % 3 else -0.4) - k / 20, 9,
+               at=f"2026-12-21T14:{m:02d}:00+00:00", target=f"kalshi:X-{k}") for m in range(10) for k in range(3)]
+    shuffled = rows[:]
+    random.Random(7).shuffle(shuffled)
+    a = model_row("v", "V", "KXWTI15M", rows, {}, fill_short=0, needed=100)["account"]
+    b = model_row("v", "V", "KXWTI15M", shuffled, {}, fill_short=0, needed=100)["account"]
+    assert a == b
