@@ -419,9 +419,12 @@ def _latest_saved_map(supabase) -> dict[int, dict]:
     saved_ids = {s["run_id"] for s in _fetch_all(supabase, "idea_run_saves", lambda q: q.select("run_id"),
                                                  order=("run_id",))}
     latest: dict[int, dict] = {}
-    for r in _fetch_all(supabase, "idea_runs", lambda q: q.select("id,idea_id,variation,verdict,result,spec")):
-        if r["id"] not in saved_ids:
-            continue
+    # Only saved runs: each run row carries ~51 KB of results, and previews pile up.
+    ids = sorted(saved_ids)
+    runs = [r for i in range(0, len(ids), 200) for r in _fetch_all(
+        supabase, "idea_runs",
+        lambda q, c=ids[i:i + 200]: q.select("id,idea_id,variation,verdict,result,spec").in_("id", c))]
+    for r in runs:
         cur = latest.get(r["idea_id"])
         if cur is None or r["id"] > cur["id"]:
             latest[r["idea_id"]] = r

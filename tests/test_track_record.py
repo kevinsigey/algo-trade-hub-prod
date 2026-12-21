@@ -190,8 +190,12 @@ class _PagedQuery:
     def order(self, *_a, **_k):
         return self
 
-    def range(self, start, end):
-        self._range = (start, end)
+    def gt(self, col, val):
+        self._rows = [r for r in self._rows if r[col] > val]
+        return self
+
+    def limit(self, n):
+        self._range = (0, n - 1)
         return self
 
     def execute(self):

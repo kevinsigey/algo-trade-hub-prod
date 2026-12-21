@@ -182,18 +182,15 @@ PAGE_SIZE = 1000  # PostgREST's default max rows per response
 def fetch_settled_rows(supa, engine: str) -> list[dict[str, Any]]:
     """All SETTLED prediction rows for one engine, paged past PostgREST's 1000-row cap."""
     rows: list[dict[str, Any]] = []
-    start = 0
     while True:
-        res = (
-            supa.table("predictions").select("*")
-            .eq("engine", engine).eq("status", "SETTLED")
-            .order("id").range(start, start + PAGE_SIZE - 1).execute()
-        )
-        page = res.data or []
+        # Keyset on id, not offset: offset pages re-sort and skip every earlier row.
+        query = supa.table("predictions").select("*").eq("engine", engine).eq("status", "SETTLED").order("id")
+        if rows:
+            query = query.gt("id", rows[-1]["id"])
+        page = query.limit(PAGE_SIZE).execute().data or []
         rows.extend(page)
         if len(page) < PAGE_SIZE:
             return rows
-        start += PAGE_SIZE
 
 
 def refresh_track_record(supa, engine: str, cadence: str = "daily",

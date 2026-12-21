@@ -209,7 +209,7 @@ class _FakeStore:
         self.canned = canned
         self.calls = []
 
-    def __call__(self, client, table, build, order):
+    def __call__(self, client, table, build, order, **_kw):
         self.calls.append((table, order))
         return list(self.canned.get(table, []))
 

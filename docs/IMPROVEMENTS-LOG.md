@@ -1,0 +1,20 @@
+# Improvements log
+
+Newest first. One line per change: what changed, why, the measured effect. Add a line with every PR.
+
+## 2026-12-21
+
+- **Heavy reads, round 2** (this PR): the predictions track-record read, the daily 15-min candidate scorer and the Ideas saved-run read stop using offset pages or reading every run.
+- **#783** The Journal weather panel and hourly macro read only their own settlements, not all 613k. Panel: 502 after 166 s → 200 in 14 s.
+- **#782** The scoreboard account replay sorts same-minute trades in a fixed order; balances stop depending on read order.
+- **#781** The level watcher skips the minute with one line when the DB returns 5xx, instead of printing a traceback each minute.
+- **#780** Keyset paging wins over id paging (fixes a #779 regression on the 1M-row forecasts read).
+- **#779** Big id-ordered reads page on the primary key. Scoreboard build 6–10 min → about 2 min.
+- **#778** Share-class tickers (BF.B) map to Yahoo's BF-B; valuation gets prices for them.
+- **#777** The nightly Mac archive pull includes `rti` ticks (Dec 14–17 rti was lost before this).
+- **#776** Retention: ticks 7 → 4 days, orderbooks 60 → 14 days (disk was at 99%).
+- **#775** Plain wording for paper-protect and paper-orders failures on Health.
+- **#774** Outage root cause: `latest_sheets` read 79 MB in one call and crashed PostgREST (128 MB). Now one sheet per ticker. Health skips its snapshot when the DB is unreadable. Plain-language background-check text.
+- **#773** Background checks: a host checker every minute, a site banner, a Health card and a nav badge; orderbook recorder memory fix.
+- **predictor-hub #231** The server keeps no rollback images (rollback = re-pull by sha). Disk 86% → 77%.
+- **Server** The gateway re-resolves PostgREST every 10 s (Muse), so a PostgREST restart no longer leaves 502s.
