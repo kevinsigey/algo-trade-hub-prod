@@ -77,7 +77,7 @@ RTI_SUBS = ({"channels": ["cfbenchmarks_value_5hz"],
 RAW_SERIES = ("KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXGOLD15M", "KXSILVER15M", "KXCOPPER15M")
 KALSHI_CHANNELS = ["orderbook_delta", "ticker", "trade"]
 BOOK_LEVELS = 5
-KEEP_DAYS = 7   # 2026-12-13: crypto added; the Mac archive pulls nightly and keeps everything (no --delete)
+KEEP_DAYS = 4   # 2026-12-21: kalshi_top ~600 MB a day filled the disk; the oil stop-loss reads 4 days back at most, and the Mac archive pulls nightly and keeps everything (no --delete)
 KEEP_FOREVER = ("side50", "trend")   # the paper shadows' decisions: tiny, and schedule_board reads them all
 # Each rule's open decisions, rewritten as they are made. The live lane reads one of them
 # (kalshi_live_lane.FAST_FILE); since 2026-12-10 that is the trend-agree file. It trades only
