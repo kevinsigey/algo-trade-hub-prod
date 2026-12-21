@@ -579,3 +579,33 @@ def test_surface_states_stage_rung_cap_and_the_cpi_gap():
     assert len(surface["fires"]) == 1
     assert len(surface["alerts_pending"]) == 1
     assert surface["watches"][0]["name"].startswith("TEST")
+
+
+# ── cron runner: database outage ─────────────────────────────────────────────
+
+def test_runner_skips_minute_on_db_outage_but_real_bugs_raise(monkeypatch,
+                                                              capsys):
+    from postgrest.exceptions import APIError
+
+    from tradehub.scripts import level_watcher_run as run
+
+    monkeypatch.setattr(run, "load_local_env", lambda: None)
+    monkeypatch.setattr(run, "get_client", lambda: None)
+
+    def boom(exc):
+        def tick_(client):
+            raise exc
+        monkeypatch.setattr(run.lw, "run_tick", tick_)
+
+    boom(APIError({"message": "JSON could not be generated", "code": 502,
+                   "details": "b'<html>Bad Gateway</html>'"}))
+    assert run.main() == 0
+    assert capsys.readouterr().out == (
+        "level watcher: database unreachable (APIError 502) "
+        "— skipped this minute\n")
+    boom(APIError({"message": "x", "code": 401, "details": "<html>Unauthorized</html>"}))
+    with pytest.raises(APIError):
+        run.main()
+    boom(ValueError("real bug"))
+    with pytest.raises(ValueError):
+        run.main()
