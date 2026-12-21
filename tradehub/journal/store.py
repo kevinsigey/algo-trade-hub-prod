@@ -29,7 +29,7 @@ def select_all(supa, table: str, build: Callable[[Any], Any], order: tuple[str, 
     re-sort and skip every earlier row, which made the 227k-row offsets read take 271 s (Dec 21)."""
     rows: list[dict[str, Any]] = []
     lo = 0
-    if by_id or order == ("id",):
+    if not keyset and (by_id or order == ("id",)):  # keyset (target pages) wins: id pages timed out Dec 18
         if columns != "*" and "id" not in columns.split(","):
             columns = f"id,{columns}"
         while True:

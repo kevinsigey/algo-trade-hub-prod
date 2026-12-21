@@ -668,3 +668,24 @@ def test_select_all_pages_on_the_primary_key_and_keeps_the_asked_order():
     got = store.select_all(supa, "x", lambda q: q, ("t", "id"), "t", by_id=True)
     assert len(got) == 2500 and calls == ["id,t"] * 3
     assert got == sorted(rows, key=lambda r: (r["t"], r["id"]))
+
+
+def test_keyset_reads_still_page_on_target_not_id():
+    """fetch_forecasts asks for ("id",) with keyset=True: id pages over 1M forecasts timed out the journal (Dec 18)."""
+    from tradehub.journal import store
+
+    seen = []
+
+    class Q:
+        def select(self, _c): return self
+        def eq(self, *_a): return self
+        def in_(self, *_a): return self
+        def order(self, col): seen.append(col); return self
+        def gt(self, col, _v): seen.append(f"gt:{col}"); return self
+        def limit(self, _n): return self
+        def range(self, *_a): raise AssertionError("offset paging")
+        def execute(self): return type("R", (), {"data": [{"id": 1, "target": "t"}]})()
+
+    supa = type("S", (), {"table": lambda self, _n: Q()})()
+    store.select_all(supa, store.FORECASTS, lambda q: q, ("id",), keyset=True)
+    assert seen == ["target"]
