@@ -115,6 +115,24 @@ def _daily(items: list[tuple[str, float]]) -> list[list]:
     return [days[k] for k in sorted(days)]
 
 
+def markout_read(trades: list[dict], mids: dict[tuple[str, int], tuple[float, float]]) -> dict | None:
+    """Early read: the side's mid one minute after entry minus the price paid, cents a contract, before
+    fees, with a day-clustered 95% band. A screen, never a verdict: on Dec 21 it tracked settle P&L
+    (r +0.40, model rank +0.73) but each model's mean missed its settle mean by up to ~6c."""
+    items = []
+    for t in trades:
+        quote = mids.get((t.get("target"), int(t["offset"]) + 1)) if t.get("offset") is not None else None
+        if not quote or t.get("cost") is None or t.get("side") not in ("yes", "no"):
+            continue
+        mid = (quote[0] + quote[1]) / 2
+        items.append((str(t["frozen_at"])[:10], ((mid if t["side"] == "yes" else 1 - mid) - float(t["cost"])) * 100))
+    stats = edge_stats.cluster_stats(items)
+    if not stats:
+        return None
+    n, mean, var = stats
+    return {"n": n, "cents": round(mean, 1), "band": round(1.96 * math.sqrt(var) / n, 1)}
+
+
 def model_row(version: str, label: str, series: str, trades: list[dict],
               live_by_target: dict[str, float], *, fill_short: int,
               needed: int, extra_windows: list[dict] | None = None) -> dict[str, Any]:
@@ -468,10 +486,14 @@ def board(supa) -> dict[str, Any]:
             weights[r["series"]] = (r["day"], r["weight"])
 
     pool: dict[str, dict[str, tuple]] = {}
+    mids = {(r["target"], int(r["offset_min"])): (float(r["yes_bid"]), float(r["yes_ask"]))
+            for r in offsets if r.get("yes_bid") is not None and r.get("yes_ask") is not None}
 
     def row(*args, **kw):
         pool.setdefault(args[0], {})[args[2]] = (args, kw)
-        return model_row(*args, **kw)
+        made = model_row(*args, **kw)
+        made["markout"] = markout_read(args[3], mids)
+        return made
 
     cards = []
     for series, commodity in COMMODITIES:
