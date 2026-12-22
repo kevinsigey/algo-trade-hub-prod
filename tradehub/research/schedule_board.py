@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 from tradehub import oil_fifteen_rule as rule
 from tradehub import edge_stats
-from tradehub.kalshi_live_lane import METALS_NO_SERIES, OIL_SERIES, SCHEDULE
+from tradehub.kalshi_live_lane import LIVE_SERIES, METALS_NO_SERIES, OIL_SERIES, PAUSED_SERIES, SCHEDULE, wanted
 from tradehub.research import side50_live_price as s
 
 ET = ZoneInfo("America/New_York")
@@ -324,11 +324,69 @@ def new_markets(root: Path, cache: Path) -> dict:
     return out
 
 
+LOSS_TESTS_FROM = "2026-12-23"   # first full ET day the recorder stores the tags (prereg below)
+MOVE_GATE_BP = 2.0
+CAL_SHRINK, CAL_EDGE = 0.5, 0.10
+K_CHASE_C = 3.0
+MID_PRICE = (0.50, 0.70)
+
+
+def calibrated_keep(d: dict) -> bool | None:
+    """Calibrated edge: pull the model halfway to Kalshi's mid, still need 10c after the fee."""
+    bid, ask = d.get("yes_bid"), d.get("yes_ask")
+    if bid is None or ask is None or d.get("p") is None or d.get("cost") is None:
+        return None
+    mid = (float(bid) + float(ask)) / 2
+    shrunk = mid + CAL_SHRINK * (float(d["p"]) - mid)
+    side_p = shrunk if d["side"] == "yes" else 1 - shrunk
+    cost = float(d["cost"])
+    return side_p - cost - rule.fee(cost) >= CAL_EDGE - 1e-9
+
+
+def loss_study_tests(root: Path, cache: Path) -> dict:
+    """The loss study's paper tests (Kevin, 2026-12-22; spec
+    docs/superpowers/specs/2026-12-22-move-gate-take-ask.md). Bets as the live lane would take them
+    without the gate: the first live-eligible decision per window from either rule, at the 1 s send.
+    Each test splits that set in two; the read is each half's band from LOSS_TESTS_FROM.
+    1 move gate (HL >= 2 bp our way in 10 s), 2 calibrated edge, 3 Kalshi chase tag
+    (our side's mid up >= 3c in 60 s), 4 mid-price tag (ask 0.50-0.69)."""
+    first: dict[str, dict] = {}
+    for kind in ("trend", "side50"):
+        for t, d in s.shadow_decisions(root, kind).items():
+            series = s.series_of(t)
+            if series not in LIVE_SERIES or series in PAUSED_SERIES:
+                continue
+            if not wanted(series, kind, d["side"], datetime.fromtimestamp(d["decided_ns"] / s.NS, UTC)):
+                continue
+            if t not in first or d["decided_ns"] < first[t]["decided_ns"]:
+                first[t] = d
+    results = s.fetch_results(sorted(first), cache)
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for t, d in first.items():
+        snd = d.get("sends", {}).get(str(s.PRIMARY_DELAY), {})
+        if d.get("hl_10s_bp") is None or snd.get("status") != "bought" or results.get(t) not in ("yes", "no"):
+            continue
+        x = trade("loss", t, d["side"], d["decided_ns"], snd["ask"], results[t])
+        if x["day"] < LOSS_TESTS_FROM:
+            continue
+        groups["all"].append(x)
+        groups["gated" if d["hl_10s_bp"] >= MOVE_GATE_BP - 1e-9 else "not_gated"].append(x)
+        if (cal := calibrated_keep(d)) is not None:
+            groups["calibrated" if cal else "calibrated_dropped"].append(x)
+        if d.get("k_chase60_c") is not None:
+            groups["k_chase" if d["k_chase60_c"] >= K_CHASE_C else "k_no_chase"].append(x)
+        groups["mid_price" if MID_PRICE[0] <= snd["ask"] < MID_PRICE[1] else "other_price"].append(x)
+    return {"from": LOSS_TESTS_FROM,
+            **{k: {**stats(v), "band": edge_stats.band_read([(x["day"], x["c"] / 100) for x in v], 1)}
+               for k, v in sorted(groups.items())}}
+
+
 def main(argv: list[str] | None = None) -> int:
     trades = seed_trades() + forward_trades(TICK_DIR, RESULTS_CACHE)
     out = board(trades, datetime.now(ET).date().isoformat())
     out["metals_rising"] = metals_rising(TICK_DIR, RESULTS_CACHE)
     out["new_markets"] = new_markets(TICK_DIR, RESULTS_CACHE)
+    out["loss_tests"] = loss_study_tests(TICK_DIR, RESULTS_CACHE)
     tmp = OUT.with_suffix(".tmp")
     tmp.write_text(json.dumps(out, indent=1))
     tmp.replace(OUT)

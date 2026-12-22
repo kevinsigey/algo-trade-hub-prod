@@ -140,3 +140,38 @@ def test_new_markets_scores_each_rule_per_new_series(tmp_path, monkeypatch):
     assert by["KXUSDJPY15M"]["side50"]["n"] == 0                      # not bought at 1 s
     assert by["KXPLATINUM15M"]["trend"]["n"] == 1 and by["KXPLATINUM15M"]["trend"]["cents"] < 0
     assert "band" in by["KXINX15M"]["side50"]
+
+
+def test_loss_study_tests_split_the_lanes_first_decisions_four_ways(tmp_path, monkeypatch):
+    ns = int(datetime(2026, 12, 23, 20, tzinfo=UTC).timestamp() * 1e9)   # 15:00 ET: WTI YES, metals NO
+
+    def d(t, side, hl10, ask=0.40, p=0.60, bid=0.38, yask=0.40, kc=0.0, at=ns):
+        return {"ticker": t, "side": side, "p": p, "cost": ask, "hl_10s_bp": hl10, "yes_bid": bid,
+                "yes_ask": yask, "k_chase60_c": kc, "decided_ns": at,
+                "sends": {"1.0": {"status": "bought", "ask": ask}}}
+
+    wti, gold, old = "KXWTI15M-26DEC231515-15", "KXGOLD15M-26DEC231515-15", "KXWTI15M-26DEC221515-15"
+    rows = {
+        "side50": {wti: d(wti, "yes", 3.0, kc=4.0),                          # gated, chased, wins
+                   gold: d(gold, "no", 0.5, ask=0.55, p=0.30, bid=0.44, yask=0.46),   # not gated, mid-price, loses
+                   "KXWTI15M-26DEC231530-30": d("KXWTI15M-26DEC231530-30", "no", 9.0),  # WTI NO: not live-eligible
+                   old: d(old, "yes", 5.0, at=ns - 86_400 * 10**9)},          # before the prereg day
+        "trend": {wti: d(wti, "yes", None, at=ns + 1)},                     # later decision, same window: ignored
+    }
+    monkeypatch.setattr(sb.s, "shadow_decisions", lambda root, kind: rows[kind])
+    monkeypatch.setattr(sb.s, "fetch_results", lambda ts, cache: {wti: "yes", gold: "yes", old: "yes"})
+    out = sb.loss_study_tests(tmp_path, tmp_path / "r.json")
+    assert out["all"]["n"] == 2
+    assert out["gated"]["n"] == 1 and out["gated"]["cents"] > 0
+    assert out["not_gated"]["n"] == 1 and out["not_gated"]["cents"] < 0
+    assert out["k_chase"]["n"] == 1 and out["k_no_chase"]["n"] == 1
+    assert out["mid_price"]["n"] == 1 and out["other_price"]["n"] == 1
+    # calibrated: WTI p 0.60 vs mid 0.39 -> 0.495, minus 0.40 and the fee: under 10c, dropped
+    assert out["calibrated_dropped"]["n"] == 2 and "calibrated" not in out
+
+
+def test_calibrated_keep_needs_ten_cents_after_halving_the_gap_to_the_mid():
+    base = {"side": "yes", "p": 0.80, "cost": 0.40, "yes_bid": 0.38, "yes_ask": 0.40}   # mid 0.39 -> 0.595
+    assert sb.calibrated_keep(base) is True
+    assert sb.calibrated_keep({**base, "p": 0.62}) is False
+    assert sb.calibrated_keep({**base, "yes_bid": None}) is None

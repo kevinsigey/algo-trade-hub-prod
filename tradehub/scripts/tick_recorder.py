@@ -285,7 +285,8 @@ class Shadow:
         self._published = set(decided)
         now = time.time_ns()
         rows = [{"ticker": t, "series": d["series"], "side": d["side"], "p": d["p"],
-                 "cost": d["cost"], "decided_ns": d["decided_ns"], "close_time": c.isoformat()}
+                 "cost": d["cost"], "decided_ns": d["decided_ns"], "close_time": c.isoformat(),
+                 "hl_10s_bp": d.get("hl_10s_bp")}
                 for t, d in decided.items()
                 if (c := close_of(t)) is not None and c.timestamp() * 1e9 > now]
         tmp = self.live_path + ".tmp"

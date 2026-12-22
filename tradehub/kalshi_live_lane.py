@@ -136,6 +136,15 @@ RECROSS_SUFFIX = "-r1"
 REST_S = 30
 REST_IMPROVE = 0.01
 
+# Move gate + take the ask (Kevin, 2026-12-22; loss study model-studies/loss-anatomy, spec
+# docs/superpowers/specs/2026-12-22-move-gate-take-ask.md): the paper edge sits in decisions made
+# after the Hyperliquid perp moved >= 2 bp toward our side in the prior 10 s (live-eligible
+# paper Dec 15+: +15.8c [+9.7, +21.9] n=162 vs +1.9c for the rest), and a bid resting 1c under
+# the ask filled those only 31-43% of the time against 73-76% for the rest. So only gated
+# decisions are sent, and they cross at the ask (IOC, +1c aggression inside the edge cap).
+MOVE_GATE_BP = 2.0
+TAKE_ASK = True
+
 SENT_STATUSES = ("placed", "filled", "unfilled", "settled")
 
 
@@ -585,7 +594,7 @@ def fast_open_decisions(supa, now: datetime, paths: dict[str, str] | None = None
                             "ticker": d["ticker"], "side": d["side"], "cost": float(d["cost"]),
                             "model_prob": round(float(d["p"]), 5),
                             "frozen_at": _iso(decided), "close_time": d["close_time"],
-                            "fast": True, "rule": rule_name})
+                            "fast": True, "rule": rule_name, "hl_10s_bp": d.get("hl_10s_bp")})
             except (KeyError, TypeError, ValueError):
                 continue
     out.sort(key=lambda d: d["frozen_at"])
@@ -1569,6 +1578,11 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
         if send_edge(side_prob(d["model_prob"], d["side"]), price) <= SEND_MIN_EDGE + 1e-9:
             skip("skipped_no_depth", "edge_below_bar_at_live_ask", price)
             continue
+        move = d.get("hl_10s_bp")
+        if move is None or float(move) < MOVE_GATE_BP - 1e-9:
+            # No move our way in the last 10 s (or unmeasured): the no-edge trades. Logged, no alert.
+            skip("skipped_no_depth", "no_hl_move_10s", price, alert=False)
+            continue
 
         sizing_balance = _exchange_balance(portfolio, d["ticker"],
                                            balance, by_exchange)
@@ -1653,7 +1667,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
         notional_today += contracts * reserve
         window["contracts"] += contracts
         window["cost"] += contracts * reserve
-        rest = bool(d.get("fast"))
+        rest = bool(d.get("fast")) and not TAKE_ASK
         p_side = side_prob(d["model_prob"], d["side"])
         limit1 = (max(0.01, round(min(price - REST_IMPROVE, max_price(p_side)), 2)) if rest
                   else limit_price(price, p_side))
