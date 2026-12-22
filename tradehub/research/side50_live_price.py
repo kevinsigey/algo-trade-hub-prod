@@ -141,6 +141,9 @@ def trend_skip(side: str, now: float | None, before: float | None) -> str | None
     return trend_skip_reason(side, now, before)
 
 
+BASELINE_SLACK_S = 5   # chase_bp: the baseline frame may be at most this much older than the look-back
+
+
 class Study:
     """The event-driven state machine. Feed it events in recv_ns order."""
 
@@ -210,10 +213,12 @@ class Study:
         """The perp's move over the last `secs` seconds toward `side`, in basis points. Positive
         means we would be buying after the move. 1 s: the replay's chasing trades, which did
         worse. 10 s: the loss study's edge (Dec 22), the live lane's gate."""
-        then = [m for ns, m in self._recent[coin] if ns <= now_ns - secs * NS]
+        then = [(ns, m) for ns, m in self._recent[coin] if ns <= now_ns - secs * NS]
         if not then or coin not in self.mid:
             return None
-        move = math.log(self.mid[coin] / then[-1]) * 1e4
+        if then[-1][0] < now_ns - (secs + BASELINE_SLACK_S) * NS:
+            return None  # the coin's feed was silent across the look-back: a stale baseline, no move
+        move = math.log(self.mid[coin] / then[-1][1]) * 1e4
         return round(move if side == "yes" else -move, 3)
 
     # -- events --------------------------------------------------------------

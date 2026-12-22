@@ -248,3 +248,12 @@ def test_kalshi_chase_tag_is_our_sides_mid_move_over_60s():
     assert st.k_chase60_c(tk, "yes", 70 * s.NS) == 5.0
     assert st.k_chase60_c(tk, "no", 70 * s.NS) == -5.0
     assert st.k_chase60_c(tk, "yes", 50 * s.NS) is None   # no quote 60 s back yet
+
+
+def test_a_feed_gap_gives_no_move_rather_than_a_stale_one():
+    st = s.Study(kind="side50")
+    coin = "xyz:CL"
+    st.feed(0, "hl", {"coin": coin, "mid": 100.0})
+    st.feed(300 * s.NS, "hl", {"coin": coin, "mid": 101.0})       # 5 minutes of silence, then a jump
+    assert st.chase_bp(coin, "yes", 300 * s.NS, 10) is None
+    assert st.chase_bp(coin, "yes", 300 * s.NS) is None
