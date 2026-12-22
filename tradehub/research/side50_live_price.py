@@ -163,9 +163,19 @@ class Study:
         # by the first event after the boundary when the feed was live across it.
         self.boundary_mid: dict[tuple[str, int], float] = {}
         self._last_hl: dict[str, tuple[int, float]] = {}
-        self._recent: dict[str, deque] = {c: deque() for c in COINS.values()}   # (ns, mid), last ~2 s
+        self._recent: dict[str, deque] = {c: deque() for c in COINS.values()}   # (ns, mid), last ~11 s
         self.windows_seen: set[str] = set()
         self.windows_no_open: set[str] = set()
+        self._kmid: dict[str, deque] = {}   # ticker -> (ns, yes mid), last ~61 s: the chase tag
+
+    def k_chase60_c(self, ticker: str, side: str, now_ns: int) -> float | None:
+        """Our side's Kalshi mid now minus 60 s ago, in cents (the loss study's chase tag)."""
+        hist = self._kmid.get(ticker) or ()
+        then = [m for ns, m in hist if ns <= now_ns - 60 * NS]
+        if not then or not hist:
+            return None
+        move = (hist[-1][1] - then[-1]) * 100
+        return round(move if side == "yes" else -move, 2)
 
     # -- model ---------------------------------------------------------------
     def sigma(self, coin: str, minute: int) -> float | None:
@@ -196,10 +206,11 @@ class Study:
         remaining = (close.timestamp() * NS - now_ns) / (60 * NS)
         return prob_up(self.open_px[ticker], self.mid[coin], sig, remaining)
 
-    def chase_bp(self, coin: str, side: str, now_ns: int) -> float | None:
-        """The perp's move over the last second toward `side`, in basis points. Positive means
-        we would be buying after the move (the replay's chasing trades, which did worse)."""
-        then = [m for ns, m in self._recent[coin] if ns <= now_ns - NS]
+    def chase_bp(self, coin: str, side: str, now_ns: int, secs: int = 1) -> float | None:
+        """The perp's move over the last `secs` seconds toward `side`, in basis points. Positive
+        means we would be buying after the move. 1 s: the replay's chasing trades, which did
+        worse. 10 s: the loss study's edge (Dec 22), the live lane's gate."""
+        then = [m for ns, m in self._recent[coin] if ns <= now_ns - secs * NS]
         if not then or coin not in self.mid:
             return None
         move = math.log(self.mid[coin] / then[-1]) * 1e4
@@ -224,7 +235,7 @@ class Study:
             self.mid[coin] = data["mid"]
             rec = self._recent[coin]
             rec.append((recv_ns, data["mid"]))
-            while len(rec) > 1 and rec[1][0] <= recv_ns - 2 * NS:
+            while len(rec) > 1 and rec[1][0] <= recv_ns - 11 * NS:  # 10 s gate + 1 s slack
                 rec.popleft()
             self.minute_mid[coin][recv_ns // (60 * NS)] = data["mid"]
             touched = [t for t in self.book if COINS[series_of(t)] == coin]
@@ -236,6 +247,11 @@ class Study:
         else:
             t = data["tk"]
             self.book[t] = data
+            if data.get("bid") is not None and data.get("ask") is not None:
+                hist = self._kmid.setdefault(t, deque())
+                hist.append((recv_ns, (float(data["bid"]) + float(data["ask"])) / 2))
+                while len(hist) > 1 and hist[1][0] <= recv_ns - 61 * NS:
+                    hist.popleft()
             touched = [t]
         for t in touched:
             self._maybe_open(t, recv_ns)
@@ -298,6 +314,11 @@ class Study:
         self.decided[ticker] = {"ticker": ticker, "series": series_of(ticker), "side": side,
                                 "p": round(p, 5), "cost": cost, "edge": round(edge, 4),
                                 "hl_1s_bp": self.chase_bp(coin, side, now_ns),
+                                "hl_10s_bp": self.chase_bp(coin, side, now_ns, 10),
+                                # The loss study's paper tests (Dec 22): Kalshi's book at the decision
+                                # (calibrated edge) and our side's 60 s Kalshi move (chase tag).
+                                "yes_bid": b.get("bid"), "yes_ask": b.get("ask"),
+                                "k_chase60_c": self.k_chase60_c(ticker, side, now_ns),
                                 # The perp's move over the last 15 minutes (the metals rising-skip
                                 # shadow, 2026-12-16; schedule_board.metals_rising scores it).
                                 "m15_bp": round(math.log(self.mid[coin] / before) * 1e4, 2) if before else None,
@@ -374,7 +395,7 @@ class LiveShadow:
         for t in [t for t in st.open_px if (c := close_of(t)) is None or c.timestamp() * NS < cutoff]:
             if t in st.decided and t not in self.emitted:
                 continue
-            for d in (st.open_px, st.decided, st.book, st.gap_open):
+            for d in (st.open_px, st.decided, st.book, st.gap_open, st._kmid):
                 d.pop(t, None)
             self.emitted.discard(t)
         for seen in (st.windows_seen, st.windows_no_open):

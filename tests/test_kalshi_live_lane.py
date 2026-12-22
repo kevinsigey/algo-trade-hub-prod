@@ -103,6 +103,7 @@ def decision(series=WTI, minutes=0, **over):
         "side": "yes", "cost": 0.40, "model_prob": 0.55,
         "frozen_at": (NOW - timedelta(minutes=2)).isoformat(),
         "close_time": close.isoformat(),
+        "hl_10s_bp": 5.0,   # past the move gate (Dec 22); gate tests override it
     }
     row.update(over)
     return row
@@ -1675,19 +1676,37 @@ def test_recorder_publishes_open_decisions_atomically(tmp_path):
     assert [r["ticker"] for r in rows] == [tk]                     # closed window left out
 
 
-def test_fast_decision_sends_at_its_own_price_not_the_rest_quote(db):
+def test_fast_decision_takes_its_own_ask_not_the_rest_quote(db):
     portfolio = FakeLivePortfolio()
     portfolio.live_ask_cents = 87.0          # a stale REST quote far from the book
     portfolio.fill_count = "0.00"            # the IOC misses
     seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True)])
     summary = lane.run_once(db, portfolio, NOW)
     assert summary["placed"] == 1
-    assert portfolio.placed[0]["limit_price_cents"] == 39   # rests 1c under the decision price
-    assert portfolio.placed[0]["time_in_force"] == "good_till_canceled"
+    assert portfolio.placed[0]["limit_price_cents"] == 41   # the decision's ask + 1c, inside the edge cap
+    assert portfolio.placed[0]["time_in_force"] == "immediate_or_cancel"
     assert len(portfolio.placed) == 1        # unfilled or not, no re-cross
 
 
-def test_resting_order_is_cancelled_after_its_rest_then_resolved_from_the_exchange(db):
+@pytest.mark.parametrize("move", [None, 0.0, 1.9, -6.0])
+def test_move_gate_skips_decisions_without_a_10s_move_our_way(db, move):
+    portfolio = FakeLivePortfolio()
+    seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True, hl_10s_bp=move)])
+    lane.run_once(db, portfolio, NOW)
+    assert portfolio.placed == []
+    row = db.db[lane.ORDERS][0]
+    assert (row["status"], row["skip_reason"], row["live_ask"]) == ("skipped_no_depth", "no_hl_move_10s", 0.40)
+
+
+def test_move_gate_sends_at_exactly_two_bp(db):
+    portfolio = FakeLivePortfolio()
+    seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True, hl_10s_bp=2.0)])
+    lane.run_once(db, portfolio, NOW)
+    assert len(portfolio.placed) == 1
+
+
+def test_resting_order_is_cancelled_after_its_rest_then_resolved_from_the_exchange(db, monkeypatch):
+    monkeypatch.setattr(lane, "TAKE_ASK", False)   # the resting path, kept for rows sent before Dec 22
     portfolio = FakeLivePortfolio()
     portfolio.fill_count = "0.00"
     seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True)])
@@ -1704,7 +1723,8 @@ def test_resting_order_is_cancelled_after_its_rest_then_resolved_from_the_exchan
     assert (row["status"], row["skip_reason"]) == ("unfilled", "rest_unfilled")
 
 
-def test_resting_order_that_fills_later_becomes_filled(db):
+def test_resting_order_that_fills_later_becomes_filled(db, monkeypatch):
+    monkeypatch.setattr(lane, "TAKE_ASK", False)
     portfolio = FakeLivePortfolio()
     portfolio.fill_count = "0.00"
     seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True)])

@@ -223,3 +223,28 @@ def test_chase_bp_is_the_last_second_move_toward_the_side():
     assert round(st.chase_bp(coin, "yes", int(11.5 * s.NS)), 1) == 10.0
     assert round(st.chase_bp(coin, "no", int(11.5 * s.NS)), 1) == -10.0
     assert st.chase_bp(coin, "yes", int(10.5 * s.NS)) is None
+
+
+def test_ten_second_move_survives_the_recent_buffer_and_ignores_older_frames():
+    st = s.Study(kind="side50")
+    coin = "xyz:CL"
+    st.feed(0, "hl", {"coin": coin, "mid": 99.0})                 # older than the 10 s look-back
+    st.feed(5 * s.NS, "hl", {"coin": coin, "mid": 100.0})
+    for k in range(6, 16):                                       # frames every second, flat
+        st.feed(k * s.NS, "hl", {"coin": coin, "mid": 100.0})
+    st.feed(int(15.5 * s.NS), "hl", {"coin": coin, "mid": 100.03})
+    # 10 s before 15.5 s is 5.5 s: the last frame at or before it is 100.0 at 5 s, not 99.0 at 0 s
+    assert round(st.chase_bp(coin, "yes", int(15.5 * s.NS), 10), 1) == 3.0
+    assert round(st.chase_bp(coin, "no", int(15.5 * s.NS), 10), 1) == -3.0
+
+
+def test_kalshi_chase_tag_is_our_sides_mid_move_over_60s():
+    st = s.Study(kind="side50")
+    tk = "KXWTI15M-26DEC221415-15"
+    st.feed(0, "k", {"tk": tk, "bid": 0.40, "ask": 0.42})
+    st.feed(30 * s.NS, "k", {"tk": tk, "bid": 0.44, "ask": 0.46})
+    st.feed(70 * s.NS, "k", {"tk": tk, "bid": 0.45, "ask": 0.47})
+    # 60 s before 70 s is 10 s: the mid then was 0.41 (the 0 s quote), now 0.46
+    assert st.k_chase60_c(tk, "yes", 70 * s.NS) == 5.0
+    assert st.k_chase60_c(tk, "no", 70 * s.NS) == -5.0
+    assert st.k_chase60_c(tk, "yes", 50 * s.NS) is None   # no quote 60 s back yet

@@ -4,7 +4,9 @@ Newest first. One line per change: what changed, why, the measured effect. Add a
 
 ## 2026-12-22
 
-- **Early read on the Strategy Lab** (this PR): each model shows its 1-minute markout (Kalshi mid a minute after entry minus price paid) with a band, labelled screen only. Dec 21 study: tracks settle P&L (r +0.40) but can be off by ~6c per model.
+- **Live: move gate + take the ask** (this PR): the lane sends only decisions after a 2 bp Hyperliquid move our way in the prior 10 s, and takes the ask instead of resting 1c under. Paper tests started (move gate, calibrated edge, Kalshi chase and mid-price tags). Spec docs/superpowers/specs/2026-12-22-move-gate-take-ask.md.
+- **#786** Markout read on raw shadows and the pooled Oil card.
+- **#785** Early read on the Strategy Lab: each model shows its 1-minute markout (Kalshi mid a minute after entry minus price paid) with a band, labelled screen only. Dec 21 study: tracks settle P&L (r +0.40) but can be off by ~6c per model.
 
 ## 2026-12-21
 
