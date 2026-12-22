@@ -25,7 +25,7 @@ windows outside the model's span are not paired.
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -115,13 +115,30 @@ def _daily(items: list[tuple[str, float]]) -> list[list]:
     return [days[k] for k in sorted(days)]
 
 
-def markout_read(trades: list[dict], mids: dict[tuple[str, int], tuple[float, float]]) -> dict | None:
+def _entry_minute(t: dict, close_of: dict[str, str]) -> int | None:
+    """The window minute a trade entered: its own offset, else (raw shadows) its freeze time
+    against the window's close, rounded so the next minute's quote sits about 60 s later."""
+    if t.get("offset") is not None:
+        return int(t["offset"])
+    close = close_of.get(t.get("target"))
+    if not close or not t.get("frozen_at"):
+        return None
+    try:
+        opened = datetime.fromisoformat(str(close)) - timedelta(minutes=15)
+        return round((datetime.fromisoformat(str(t["frozen_at"])) - opened).total_seconds() / 60)
+    except (TypeError, ValueError):
+        return None  # an unparseable time drops the trade from the read, never the board
+
+
+def markout_read(trades: list[dict], mids: dict[tuple[str, int], tuple[float, float]],
+                 close_of: dict[str, str] | None = None) -> dict | None:
     """Early read: the side's mid one minute after entry minus the price paid, cents a contract, before
     fees, with a day-clustered 95% band. A screen, never a verdict: on Dec 21 it tracked settle P&L
     (r +0.40, model rank +0.73) but each model's mean missed its settle mean by up to ~6c."""
     items = []
     for t in trades:
-        quote = mids.get((t.get("target"), int(t["offset"]) + 1)) if t.get("offset") is not None else None
+        minute = _entry_minute(t, close_of or {})
+        quote = mids.get((t.get("target"), minute + 1)) if minute is not None else None
         if not quote or t.get("cost") is None or t.get("side") not in ("yes", "no"):
             continue
         mid = (quote[0] + quote[1]) / 2
@@ -488,11 +505,12 @@ def board(supa) -> dict[str, Any]:
     pool: dict[str, dict[str, tuple]] = {}
     mids = {(r["target"], int(r["offset_min"])): (float(r["yes_bid"]), float(r["yes_ask"]))
             for r in offsets if r.get("yes_bid") is not None and r.get("yes_ask") is not None}
+    close_of = {target: close for (_series, target), close in close_by_target.items()}
 
     def row(*args, **kw):
         pool.setdefault(args[0], {})[args[2]] = (args, kw)
         made = model_row(*args, **kw)
-        made["markout"] = markout_read(args[3], mids)
+        made["markout"] = markout_read(args[3], mids, close_of)
         return made
 
     cards = []
@@ -554,7 +572,10 @@ def board(supa) -> dict[str, Any]:
         scored = verdicts(supa, "fifteen")
     except Exception:  # noqa: BLE001 -- no verdicts reads as "recording"
         scored = {}
-    cards.append(pooled_oil(pool, [r for r in offsets if r["series"] in POOLED]))
+    oil = pooled_oil(pool, [r for r in offsets if r["series"] in POOLED])
+    for m in oil["models"]:
+        m["markout"] = markout_read([t for s in POOLED for t in pool[m["version"]][s][0][3]], mids, close_of)
+    cards.append(oil)
     attach_edges(cards)
     from tradehub import fifteen_autopick
     killed = {v for v, verdict in scored.items() if verdict == "killed"}

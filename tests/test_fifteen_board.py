@@ -325,3 +325,16 @@ def test_markout_read_is_the_side_mid_a_minute_after_entry_minus_the_price():
     got = markout_read(trades, mids)
     assert got["n"] == 2 * days and got["cents"] == 1.0
     assert markout_read([], mids) is None
+
+
+def test_markout_read_finds_a_raw_shadows_entry_minute_from_its_freeze_time():
+    from tradehub import edge_stats
+    from tradehub.fifteen_board import markout_read
+
+    days = edge_stats.MIN_DAYS
+    close_of = {f"R{d}": f"2026-12-{d + 1:02d}T14:15:00+00:00" for d in range(days)}
+    mids = {(f"R{d}", 6): (0.60, 0.62) for d in range(days)}  # entry 14:05:10 -> minute 5, quote at minute 6
+    trades = [{"target": f"R{d}", "side": "yes", "cost": 0.55, "frozen_at": f"2026-12-{d + 1:02d}T14:05:10+00:00"}
+              for d in range(days)]
+    got = markout_read(trades, mids, close_of)
+    assert got["n"] == days and got["cents"] == 6.0
