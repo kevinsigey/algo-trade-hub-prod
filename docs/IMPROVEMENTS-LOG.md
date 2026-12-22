@@ -2,6 +2,10 @@
 
 Newest first. One line per change: what changed, why, the measured effect. Add a line with every PR.
 
+## 2026-12-22
+
+- **Early read on the Strategy Lab** (this PR): each model shows its 1-minute markout (Kalshi mid a minute after entry minus price paid) with a band, labelled screen only. Dec 21 study: tracks settle P&L (r +0.40) but can be off by ~6c per model.
+
 ## 2026-12-21
 
 - **Heavy reads, round 2** (this PR): the predictions track-record read, the daily 15-min candidate scorer and the Ideas saved-run read stop using offset pages or reading every run.

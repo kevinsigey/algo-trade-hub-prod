@@ -309,3 +309,19 @@ def test_the_account_replay_does_not_depend_on_read_order():
     a = model_row("v", "V", "KXWTI15M", rows, {}, fill_short=0, needed=100)["account"]
     b = model_row("v", "V", "KXWTI15M", shuffled, {}, fill_short=0, needed=100)["account"]
     assert a == b
+
+
+def test_markout_read_is_the_side_mid_a_minute_after_entry_minus_the_price():
+    from tradehub import edge_stats
+    from tradehub.fifteen_board import markout_read
+
+    days = edge_stats.MIN_DAYS
+    mids = {(f"Y{d}", 6): (0.50, 0.54) for d in range(days)} | {(f"N{d}", 6): (0.30, 0.34) for d in range(days)}
+    trades = [{"target": f"Y{d}", "offset": 5, "side": "yes", "cost": 0.48, "frozen_at": f"2026-12-{d + 1:02d}T14:05"}
+              for d in range(days)]  # yes mid 0.52: +4c
+    trades += [{"target": f"N{d}", "offset": 5, "side": "no", "cost": 0.70, "frozen_at": f"2026-12-{d + 1:02d}T15:05"}
+               for d in range(days)]  # no mid 0.68: -2c
+    trades.append({"target": "X", "offset": 5, "side": "yes", "cost": 0.40, "frozen_at": "2026-12-01T16:05"})  # no quote
+    got = markout_read(trades, mids)
+    assert got["n"] == 2 * days and got["cents"] == 1.0
+    assert markout_read([], mids) is None

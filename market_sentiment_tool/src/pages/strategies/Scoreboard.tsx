@@ -15,6 +15,8 @@ interface BoardAccount { start: number; balance: number; drawdown: number; bust:
 export interface BoardModel { version: string; label: string; series: string; trades: number;
                               net_cents: number | null; low95: number | null; paired_low95: number | null;
                               fill_short: number; too_few: boolean; weight?: number;
+                              /** Early read: side mid 1 min after entry minus price paid, ¢ before fees. A screen, not a verdict. */
+                              markout?: { n: number; cents: number; band: number } | null;
                               /** Anytime-valid band (cents), family-widened, with the shrunk edge and P(edge>0) the
                                * board ranks by. null = under five days of trades; absent on old payloads. */
                               edge?: { band_lo: number; band_hi: number; verdict: string; family: number;
@@ -208,6 +210,13 @@ function AnswerBoxes({ m, compact = false }: { m: BoardModel; compact?: boolean 
       {box("2 · Unlucky case", cents(m.edge?.band_lo), a.bar,
            a.bar === "wait" && m.band_rule ? `needs +2¢ · ~${m.progress.needed} trades to know` : "needs +2¢")}
       {box("3 · Chance it's real", pctOf(m), a.real, a.real === "yes" ? "not luck" : a.real === "wait" ? "could still be luck" : undefined)}
+      <p className="col-span-3 text-[11px] text-slate-500" title="Kalshi mid 1 minute after entry minus the price paid, before fees. Flags likely losers in days; can be off by ~6¢, so it never decides a verdict.">
+        Early read, 1 min after entry:{" "}
+        <span className={`tabular-nums ${toneOf(m.markout?.cents) ?? "text-slate-400"}`}>
+          {m.markout ? `${signed(m.markout.cents)}¢ ±${m.markout.band}` : "—"}
+        </span>
+        {m.markout && ` · ${m.markout.n} trades · screen only`}
+      </p>
     </div>
   );
 }
