@@ -91,6 +91,7 @@ HOUR_NS = 3600 * 10**9
 # The lane's feed-lag guard (2026-12-23): Kalshi frames reached us up to ~8 s after Kalshi sent
 # them in busy hours. Once a second the Kalshi loop writes the worst lag it saw that second.
 LAG_FILE = "kalshi_lag.json"
+LAG_BAR_MS = 1000   # kalshi_live_lane.MAX_FEED_LAG_MS: a frame over it is published at once
 LIST_SECONDS = 60
 # Closed windows stay subscribed (they go quiet). Past this many, reconnect with only the open set:
 # a ~1s recorded gap about every 8 hours instead of an unbounded subscription list. Scaled for the
@@ -390,15 +391,22 @@ class LagMeter:
         self.worst = 0.0
         self.frames = 0
         self._next = 0
+        self._published = 0.0
 
     def see(self, ns: int, msg: dict) -> None:
         sent = msg.get("sending_ts_ms") if isinstance(msg, dict) else None
+        crossed = False
         if sent is not None:
-            self.worst = max(self.worst, ns / 1e6 - float(sent))
+            lag = ns / 1e6 - float(sent)
+            # Crossing the lane's bar is written at once, not at the second's end, so no
+            # decision made on this frame can be sent on the last (clean) reading.
+            crossed = lag > LAG_BAR_MS >= self.worst and self._published <= LAG_BAR_MS
+            self.worst = max(self.worst, lag)
             self.frames += 1
-        if ns >= self._next and self.frames:
+        if (ns >= self._next or crossed) and self.frames:
             self._next = ns + 10**9
             self._dump(ns, round(self.worst, 1))
+            self._published = self.worst
             self.worst, self.frames = 0.0, 0
 
     def _dump(self, ns: int, lag_ms: float | None) -> None:
