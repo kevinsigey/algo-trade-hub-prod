@@ -1,4 +1,6 @@
+import pytest
 import gzip
+import pytest
 import json
 from datetime import UTC, datetime
 
@@ -9,6 +11,14 @@ WTI = "KXWTI15M-26DEC141200-00"
 
 def t(day, block, combo, c, close, ns=0):
     return {"day": day, "block": block, "combo": combo, "c": c, "close": close, "ns": ns}
+
+
+
+@pytest.fixture(autouse=True)
+def _all_clean(monkeypatch, request):
+    """Fixture decisions carry no lag tag; count them clean unless a test says otherwise."""
+    if "laggy" not in request.node.name:
+        monkeypatch.setattr(sb.s, "clean", lambda kind, t, d: True)
 
 
 def test_seed_loads_and_frozen_matches_the_live_schedule():
@@ -110,7 +120,7 @@ def test_metals_rising_splits_first_metals_no_by_the_15_minute_move(tmp_path, mo
         "trend": {"KXGOLD15M-26DEC161515-15": d("KXGOLD15M-26DEC161515-15", m15=-9.0, at=ns + 1),  # later: loses
                   "KXSILVER15M-26DEC161545-45": d("KXSILVER15M-26DEC161545-45", m15=None)},     # pre-prereg: unscored
     }
-    monkeypatch.setattr(sb.s, "shadow_decisions", lambda root, kind: rows[kind])
+    monkeypatch.setattr(sb.s, "shadow_decisions", lambda root, kind, clean_only=False: rows[kind])
     monkeypatch.setattr(sb.s, "fetch_results", lambda ts, cache: {t: "no" for t in ts} | {"KXGOLD15M-26DEC161515-15": "yes"})
     out = sb.metals_rising(tmp_path, tmp_path / "r.json")
     assert out["all"]["n"] == 2
@@ -132,7 +142,7 @@ def test_new_markets_scores_each_rule_per_new_series(tmp_path, monkeypatch):
                    "KXUSDJPY15M-26DEC161515-15": d("KXUSDJPY15M-26DEC161515-15", status="skipped")},
         "trend": {"KXPLATINUM15M-26DEC161515-15": d("KXPLATINUM15M-26DEC161515-15", side="no")},
     }
-    monkeypatch.setattr(sb.s, "shadow_decisions", lambda root, kind: rows[kind])
+    monkeypatch.setattr(sb.s, "shadow_decisions", lambda root, kind, clean_only=False: rows[kind])
     monkeypatch.setattr(sb.s, "fetch_results", lambda ts, cache: {t: "yes" for t in ts})
     out = sb.new_markets(tmp_path, tmp_path / "r.json")
     by = {m["series"]: m for m in out["markets"]}
@@ -150,7 +160,7 @@ def test_loss_study_tests_split_the_lanes_first_decisions_four_ways(tmp_path, mo
                 "yes_ask": yask, "k_chase60_c": kc, "decided_ns": at,
                 "sends": {"1.0": {"status": "bought", "ask": ask}}}
 
-    wti, gold, old = "KXWTI15M-26DEC231515-15", "KXGOLD15M-26DEC231515-15", "KXWTI15M-26DEC221515-15"
+    wti, gold, old = "KXWTI15M-26DEC231515-15", "KXSILVER15M-26DEC231515-15", "KXWTI15M-26DEC221515-15"
     rows = {
         "side50": {wti: d(wti, "yes", 3.0, kc=4.0),                          # gated, chased, wins
                    gold: d(gold, "no", 0.5, ask=0.55, p=0.30, bid=0.44, yask=0.46),   # not gated, mid-price, loses
@@ -158,7 +168,7 @@ def test_loss_study_tests_split_the_lanes_first_decisions_four_ways(tmp_path, mo
                    old: d(old, "yes", 5.0, at=ns - 86_400 * 10**9)},          # before the prereg day
         "trend": {wti: d(wti, "yes", None, at=ns + 1)},                     # later decision, same window: ignored
     }
-    monkeypatch.setattr(sb.s, "shadow_decisions", lambda root, kind: rows[kind])
+    monkeypatch.setattr(sb.s, "shadow_decisions", lambda root, kind, clean_only=False: rows[kind])
     monkeypatch.setattr(sb.s, "fetch_results", lambda ts, cache: {wti: "yes", gold: "yes", old: "yes"})
     out = sb.loss_study_tests(tmp_path, tmp_path / "r.json")
     assert out["all"]["n"] == 2
@@ -175,3 +185,15 @@ def test_calibrated_keep_needs_ten_cents_after_halving_the_gap_to_the_mid():
     assert sb.calibrated_keep(base) is True
     assert sb.calibrated_keep({**base, "p": 0.62}) is False
     assert sb.calibrated_keep({**base, "yes_bid": None}) is None
+
+
+def test_forward_trades_drop_laggy_decisions(tmp_path, monkeypatch):
+    ns = 1797264000 * 10**9
+    rec = lambda lag: {"ticker": WTI, "side": "no", "decided_ns": ns, "k_lag_ms": lag,
+                       "sends": {"1.0": {"status": "bought", "ask": 0.4}}}
+    for kind, rows in (("trend", [rec(4000.0)]), ("side50", [rec(30.0)])):
+        (tmp_path / kind).mkdir()
+        with gzip.open(tmp_path / kind / "2026-12-14T15.1.jsonl.gz", "wt") as fh:
+            fh.writelines(json.dumps(r) + "\n" for r in rows)
+    monkeypatch.setattr(sb.s, "fetch_results", lambda tickers, cache: {tk: "no" for tk in tickers})
+    assert [x["combo"] for x in sb.forward_trades(tmp_path, tmp_path / "cache.json")] == ["side50-no"]

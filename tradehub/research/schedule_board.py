@@ -60,7 +60,7 @@ def seed_trades(path: Path = SEED) -> list[dict]:
 
 
 def forward_trades(root: Path, cache: Path) -> list[dict]:
-    decided = {k: s.shadow_decisions(root, k) for k in ("trend", "side50")}
+    decided = {k: s.shadow_decisions(root, k, clean_only=True) for k in ("trend", "side50")}
     tickers = sorted({t for d in decided.values() for t in d if s.series_of(t) in OIL_SERIES})
     results = s.fetch_results(tickers, cache)
     out = []
@@ -274,7 +274,7 @@ def metals_rising(root: Path, cache: Path) -> dict:
     trading, so the skip earns its keep; "promote" means the skip would throw away edge."""
     first: dict[str, dict] = {}
     for kind in ("trend", "side50"):
-        for t, d in s.shadow_decisions(root, kind).items():
+        for t, d in s.shadow_decisions(root, kind, clean_only=True).items():
             if s.series_of(t) in METALS_NO_SERIES and d.get("side") == "no" \
                     and (t not in first or d["decided_ns"] < first[t]["decided_ns"]):
                 first[t] = d
@@ -304,7 +304,7 @@ def new_markets(root: Path, cache: Path) -> dict:
     live lane doesn't trade. Same pricing as the oil shadows: each rule's own decision per window,
     at the live ask 1 s later. The 3-day minute-candle replay had S&P side50 at +39c on 5 trades
     (luck-sized); this is the record that decides whether any of them is real."""
-    decided = {kind: s.shadow_decisions(root, kind) for kind in s.KINDS}
+    decided = {kind: s.shadow_decisions(root, kind, clean_only=True) for kind in s.KINDS}
     tickers = sorted({t for d in decided.values() for t in d if s.series_of(t) in dict(NEW_SERIES)})
     results = s.fetch_results(tickers, cache)
     out: dict = {"from": NEW_FROM, "markets": []}
@@ -352,7 +352,7 @@ def loss_study_tests(root: Path, cache: Path) -> dict:
     (our side's mid up >= 3c in 60 s), 4 mid-price tag (ask 0.50-0.69)."""
     first: dict[str, dict] = {}
     for kind in ("trend", "side50"):
-        for t, d in s.shadow_decisions(root, kind).items():
+        for t, d in s.shadow_decisions(root, kind, clean_only=True).items():
             series = s.series_of(t)
             if series not in LIVE_SERIES or series in PAUSED_SERIES:
                 continue

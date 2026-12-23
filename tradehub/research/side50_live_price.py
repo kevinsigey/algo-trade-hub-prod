@@ -22,6 +22,7 @@ lane's own record for the same windows, exported from the VPS database:
 from __future__ import annotations
 
 import argparse
+import functools
 import gzip
 import heapq
 import json
@@ -151,6 +152,7 @@ class Study:
         assert kind in KINDS, kind
         self.kind = kind
         self.delays = delays
+        self.k_lag_ms: float | None = None   # set by the recorder from its LagMeter; None in replays
         self.mid: dict[str, float] = {}
         self.minute_mid: dict[str, dict[int, float]] = {c: {} for c in COINS.values()}
         self.book: dict[str, dict] = {}
@@ -324,6 +326,9 @@ class Study:
                                 # (calibrated edge) and our side's 60 s Kalshi move (chase tag).
                                 "yes_bid": b.get("bid"), "yes_ask": b.get("ask"),
                                 "k_chase60_c": self.k_chase60_c(ticker, side, now_ns),
+                                # The recorder's Kalshi feed lag at the decision (None = unknown); paper
+                                # scores drop decisions over CLEAN_LAG_MS (Kevin, 2026-12-23).
+                                "k_lag_ms": self.k_lag_ms,
                                 # The perp's move over the last 15 minutes (the metals rising-skip
                                 # shadow, 2026-12-16; schedule_board.metals_rising scores it).
                                 "m15_bp": round(math.log(self.mid[coin] / before) * 1e4, 2) if before else None,
@@ -515,14 +520,34 @@ DAY1 = {"side50": SHADOW_DAY1, "trend": "2026-12-10"}
 LANES = {"side50": "live-side50-v1", "trend": "live-trend-v1"}
 
 
-def shadow_decisions(root: Path, kind: str = "side50") -> dict[str, dict]:
+CLEAN_LAG_MS = 1000   # the live lane's MAX_FEED_LAG_MS
+CLEAN_SEED = Path(__file__).with_name("shadow_clean_seed.json")
+
+
+@functools.lru_cache(maxsize=1)
+def _clean_seed() -> dict[str, frozenset]:
+    got = json.loads(CLEAN_SEED.read_text())
+    return {k: frozenset(v) for k, v in got.items() if isinstance(v, list)}
+
+
+def clean(kind: str, ticker: str, d: dict) -> bool:
+    """Kevin, 2026-12-23: paper scores count only decisions made while the Kalshi feed was on
+    time. When the feed lagged, the shadow bought an ask already gone after the perp moved:
+    a win live trading can't get. The recorder tags k_lag_ms from Dec 23; earlier decisions
+    use the seed built from the archive's Hyperliquid receive lag. Unknown counts as lagged."""
+    if "k_lag_ms" in d:
+        return d["k_lag_ms"] is not None and float(d["k_lag_ms"]) <= CLEAN_LAG_MS
+    return ticker in _clean_seed().get(kind, ())
+
+
+def shadow_decisions(root: Path, kind: str = "side50", clean_only: bool = False) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for path in sorted((root / kind).glob("*.jsonl.gz")):
         for rec in _lines(path):
             day = datetime.fromtimestamp(rec.get("decided_ns", 0) / NS, UTC).date().isoformat()
             if "ticker" in rec and day >= DAY1[kind]:
                 out.setdefault(rec["ticker"], rec)   # a restart can't decide a window twice; keep the first
-    return out
+    return {t: d for t, d in out.items() if clean(kind, t, d)} if clean_only else out
 
 
 LANE = "live-side50-v1"
@@ -605,7 +630,7 @@ def score_shadow(root: Path, out_path: Path, cache: Path, lane_path: Path | None
                  kind: str = "side50") -> int:
     from tradehub.edge_stats import band_read
     study = Study(kind=kind)
-    study.decided = shadow_decisions(root, kind)
+    study.decided = shadow_decisions(root, kind, clean_only=True)
     results = fetch_results(sorted(study.decided), cache)
     summary = summarize(study, results)
     key = str(PRIMARY_DELAY)
