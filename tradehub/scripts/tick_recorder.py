@@ -124,7 +124,8 @@ class Sink:
     def write_raw(self, ns: int, raw: str) -> None:
         """A frame as it came off the socket, wrapped as {"recv_ns", "msg"} without a
         json round trip (2026-12-23: the re-encode was a third of the raw sink's cost)."""
-        self._write_line(ns, f'{{"recv_ns":{ns},"msg":{raw}}}')
+        # Kalshi ends each frame with a newline; JSON never holds a raw one inside a string.
+        self._write_line(ns, f'{{"recv_ns":{ns},"msg":{raw.replace(chr(10), "")}}}')
 
     def _write_line(self, ns: int, line: str) -> None:
         if self._fh is None or not self._hour_start <= ns < self._hour_end:
@@ -181,11 +182,17 @@ def read_lines(path: str):
 
 
 def _parse(lines):
+    held = b""
     for line in lines:
+        if held:
+            line, held = held + line, b""
         try:
             yield json.loads(line)
         except ValueError:
-            continue  # the half-written last line of a killed run
+            # Dec 23 19:04-19:3x raw files split each record before its closing brace (the
+            # frame's own newline): join it to the next line. Else the half-written last line.
+            if line.startswith(b'{"recv_ns"') and not line.endswith(b"}}"):
+                held = line
 
 
 DUST = 1e-6  # deltas are floats: a level summed back to ~1e-15 is empty, not a live quote

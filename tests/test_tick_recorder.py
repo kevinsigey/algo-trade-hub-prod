@@ -206,7 +206,7 @@ def test_incremental_top_matches_a_full_rescan():
 
 def test_raw_frames_are_written_as_received(tmp_path):
     sink = tr.Sink(str(tmp_path), "kalshi")
-    raw = '{"type":"orderbook_delta","sending_ts_ms":5,"msg":{"market_ticker":"W"}}'
+    raw = '{"type":"orderbook_delta","sending_ts_ms":5,"msg":{"market_ticker":"W"}}\n'   # Kalshi's trailing newline
     sink.write_raw(123, raw)
     sink.close()
     (path,) = (tmp_path / "kalshi").iterdir()
@@ -234,3 +234,10 @@ def test_lag_meter_publishes_a_crossing_of_the_bar_at_once(tmp_path):
     meter.see(t, {"sending_ts_ms": t / 1e6 - 20})
     meter.see(t + 10**8, {"sending_ts_ms": (t + 10**8) / 1e6 - 1500})   # mid-second, over the bar
     assert json.loads(open(path).read())["lag_ms"] == 1500.0
+
+
+def test_read_lines_joins_records_split_by_a_frame_newline(tmp_path):
+    path = tmp_path / "x.jsonl.gz"
+    with gzip.open(path, "wb") as fh:
+        fh.write(b'{"recv_ns":1,"msg":{"a":1}\n}\n{"recv_ns":2,"msg":{"a":2}}\n{"recv_ns":3,"msg":{"a":3}\n}\n')
+    assert [r["recv_ns"] for r in tr.read_lines(str(path))] == [1, 2, 3]
