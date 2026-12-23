@@ -257,3 +257,19 @@ def test_a_feed_gap_gives_no_move_rather_than_a_stale_one():
     st.feed(300 * s.NS, "hl", {"coin": coin, "mid": 101.0})       # 5 minutes of silence, then a jump
     assert st.chase_bp(coin, "yes", 300 * s.NS, 10) is None
     assert st.chase_bp(coin, "yes", 300 * s.NS) is None
+
+
+def test_clean_uses_the_lag_tag_then_the_seed(monkeypatch):
+    monkeypatch.setattr(s, "_clean_seed", lambda: {"trend": frozenset({"OLD-CLEAN"})})
+    assert s.clean("trend", "X", {"k_lag_ms": 30.0})
+    assert not s.clean("trend", "X", {"k_lag_ms": 1000.1})
+    assert not s.clean("trend", "X", {"k_lag_ms": None})       # feed down: unknown
+    assert s.clean("trend", "OLD-CLEAN", {})                    # before the tag: the seed
+    assert not s.clean("trend", "OLD-LAGGY", {})
+    assert not s.clean("side50", "OLD-CLEAN", {})
+
+
+def test_real_seed_loads():
+    s._clean_seed.cache_clear()
+    seed = s._clean_seed()
+    assert len(seed["side50"]) > 1000 and len(seed["trend"]) > 1000

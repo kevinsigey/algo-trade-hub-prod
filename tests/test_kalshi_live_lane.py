@@ -1690,7 +1690,8 @@ def test_fast_decision_takes_its_own_ask_not_the_rest_quote(db):
 
 
 @pytest.mark.parametrize("move", [None, 0.0, 1.9, -6.0])
-def test_move_gate_skips_decisions_without_a_10s_move_our_way(db, move):
+def test_move_gate_skips_decisions_without_a_10s_move_our_way(db, monkeypatch, move):
+    monkeypatch.setattr(lane, "MOVE_GATE_BP", 2.0)
     portfolio = FakeLivePortfolio()
     seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True, hl_10s_bp=move)])
     lane.run_once(db, portfolio, NOW)
@@ -1729,7 +1730,8 @@ def test_feed_lag_reason_reads_the_recorder_file(tmp_path, monkeypatch):
     assert lane.feed_lag_reason(NOW, path) == "feed_lag_unknown"
 
 
-def test_move_gate_sends_at_exactly_two_bp(db):
+def test_move_gate_sends_at_exactly_two_bp(db, monkeypatch):
+    monkeypatch.setattr(lane, "MOVE_GATE_BP", 2.0)
     portfolio = FakeLivePortfolio()
     seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True, hl_10s_bp=2.0)])
     lane.run_once(db, portfolio, NOW)
@@ -1850,3 +1852,19 @@ def test_value_history_thins_old_points_to_one_per_15_minutes():
     assert len(h) - 31 in (2, 3)          # 30 old minutes span 2-3 windows; recent kept whole
     assert h[-1]["usd"] == 25.0
     assert [p["at"] for p in h] == sorted(p["at"] for p in h)
+
+
+def test_gate_off_sends_without_a_move(db):
+    portfolio = FakeLivePortfolio()
+    seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True, hl_10s_bp=None)])
+    lane.run_once(db, portfolio, NOW)
+    assert len(portfolio.placed) == 1
+
+
+def test_gold_is_off_noon_to_six_et():
+    at = lambda h: datetime(2026, 12, 23, h, 30, tzinfo=lane.ET)
+    assert lane.wanted("KXGOLD15M", "trend", "no", at(11))
+    assert not lane.wanted("KXGOLD15M", "trend", "no", at(12))
+    assert not lane.wanted("KXGOLD15M", "side50", "no", at(17))
+    assert lane.wanted("KXGOLD15M", "trend", "no", at(18))
+    assert lane.wanted("KXSILVER15M", "trend", "no", at(14))   # silver unchanged

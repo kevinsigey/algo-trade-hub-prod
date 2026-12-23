@@ -142,7 +142,9 @@ REST_IMPROVE = 0.01
 # paper Dec 15+: +15.8c [+9.7, +21.9] n=162 vs +1.9c for the rest), and a bid resting 1c under
 # the ask filled those only 31-43% of the time against 73-76% for the rest. So only gated
 # decisions are sent, and they cross at the ask (IOC, +1c aggression inside the edge cap).
-MOVE_GATE_BP = 2.0
+# Off since 2026-12-23 (Kevin): the gate's edge came from seconds the Kalshi feed lagged. On clean
+# seconds gated +6.6c (n=149) vs not +6.8c (n=291), so it only cut trades. None = no gate.
+MOVE_GATE_BP: float | None = None
 TAKE_ASK = True
 # Feed-lag guard (Kevin, 2026-12-23): the recorder got Kalshi frames up to ~8 s after Kalshi sent
 # them in busy hours, so a fast decision's ask was seconds old. 22 of 29 gated IOCs missed and 6 of
@@ -560,10 +562,14 @@ METALS_NO_SERIES = frozenset({"KXGOLD15M", "KXSILVER15M"})
 # +5.0c [-4, +14] (n=239). Brent stays on the time-of-day schedule.
 WTI_YES_SERIES = frozenset({"KXWTI15M"})
 LIVE_SERIES = OIL_SERIES | METALS_NO_SERIES
+# Kevin, 2026-12-23: no gold 12-18 ET. Lost live (-11c, n=14) and on clean shadow seconds (-42c, n=16).
+GOLD_OFF_HOURS_ET = range(12, 18)
 
 
 def wanted(series: str, rule_name: str, side: str, decided: datetime) -> bool:
     """Metals: NO from either rule. WTI: YES from either rule. Brent: the time-of-day schedule's rule and side."""
+    if series == "KXGOLD15M" and decided.astimezone(ET).hour in GOLD_OFF_HOURS_ET:
+        return False
     if series in METALS_NO_SERIES:
         return side == "no"
     if series in WTI_YES_SERIES:
@@ -1600,7 +1606,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
             skip("skipped_no_depth", "edge_below_bar_at_live_ask", price)
             continue
         move = d.get("hl_10s_bp")
-        if move is None or float(move) < MOVE_GATE_BP - 1e-9:
+        if MOVE_GATE_BP is not None and (move is None or float(move) < MOVE_GATE_BP - 1e-9):
             # No move our way in the last 10 s (or unmeasured): the no-edge trades. Logged, no alert.
             skip("skipped_no_depth", "no_hl_move_10s", price, alert=False)
             continue

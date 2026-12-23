@@ -416,6 +416,10 @@ class LagMeter:
             self._published = self.worst
             self.worst, self.frames = 0.0, 0
 
+    def current(self) -> float:
+        """The worst lag of this second so far, or of the last one written if worse."""
+        return max(self.worst if self.frames else 0.0, self._published)
+
     def _dump(self, ns: int, lag_ms: float | None) -> None:
         try:
             tmp = self.path + ".tmp"
@@ -492,11 +496,14 @@ async def run_kalshi(sink: Sink, top_sink: Sink, shadows: list[Shadow] = ()) -> 
                         if top:
                             top_sink.write({"recv_ns": ns, **top})
                             for shadow in shadows if shadow_wants(top) else ():
+                                shadow.live.study.k_lag_ms = lag.current()
                                 shadow.call(shadow.live.on_top, ns, top)
                                 shadow.call(shadow.publish)
                 finally:
                     refresher.cancel()
                     lag.close()
+                    for shadow in shadows:
+                        shadow.live.study.k_lag_ms = None   # no feed: decisions made now are unknown
         except Exception as exc:  # noqa: BLE001
             sink.event("disconnected", error=f"{type(exc).__name__}: {exc}"[:200])
         backoff = _backoff(backoff, time.monotonic() - up >= 60)
