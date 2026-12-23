@@ -86,6 +86,11 @@ LIVE_DECISIONS = {"side50": "side50_live.json", "trend": "trend_live.json"}
 RAW_KEEP_DAYS = 1   # 2026-12-12: raw kalshi roughly triples with six series; the disk was at 88%
 RAW_FEEDS = ("kalshi",)
 FLUSH_SECONDS = 5
+GZIP_LEVEL = 3
+HOUR_NS = 3600 * 10**9
+# The lane's feed-lag guard (2026-12-23): Kalshi frames reached us up to ~8 s after Kalshi sent
+# them in busy hours. Once a second the Kalshi loop writes the worst lag it saw that second.
+LAG_FILE = "kalshi_lag.json"
 LIST_SECONDS = 60
 # Closed windows stay subscribed (they go quiet). Past this many, reconnect with only the open set:
 # a ~1s recorded gap about every 8 hours instead of an unbounded subscription list. Scaled for the
@@ -104,6 +109,7 @@ class Sink:
         self.root, self.feed = root, feed
         self.run_tag = run_tag or datetime.now(UTC).strftime("%H%M%S")
         self._hour: str | None = None
+        self._hour_start = self._hour_end = 0   # ns at which the current file's hour ends: path_for runs once an hour, not per frame
         self._fh = None
         self._last_flush = 0.0
 
@@ -112,15 +118,25 @@ class Sink:
         return os.path.join(self.root, self.feed, f"{hour}.{self.run_tag}.jsonl.gz")
 
     def write(self, record: dict) -> None:
-        ns = record["recv_ns"]
-        path = self.path_for(ns)
-        if path != self._hour:
+        self._write_line(record["recv_ns"], json.dumps(record, separators=(",", ":")))
+
+    def write_raw(self, ns: int, raw: str) -> None:
+        """A frame as it came off the socket, wrapped as {"recv_ns", "msg"} without a
+        json round trip (2026-12-23: the re-encode was a third of the raw sink's cost)."""
+        self._write_line(ns, f'{{"recv_ns":{ns},"msg":{raw}}}')
+
+    def _write_line(self, ns: int, line: str) -> None:
+        if self._fh is None or not self._hour_start <= ns < self._hour_end:
+            path = self.path_for(ns)
             self.close()
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            self._fh = gzip.open(path, "ab")  # noqa: SIM115 -- held open for the hour, closed on rotation
+            # Level 3 (2026-12-23): level 9 cost ~2x the CPU on the feed thread for ~15% less disk.
+            self._fh = gzip.open(path, "ab", compresslevel=GZIP_LEVEL)  # noqa: SIM115 -- held open for the hour
             self._hour = path
+            self._hour_start = ns // HOUR_NS * HOUR_NS
+            self._hour_end = self._hour_start + HOUR_NS
             prune(self.root, datetime.fromtimestamp(ns / 1e9, UTC))
-        self._fh.write((json.dumps(record, separators=(",", ":")) + "\n").encode())
+        self._fh.write((line + "\n").encode())
         now = time.monotonic()
         if now - self._last_flush >= FLUSH_SECONDS:
             self._fh.flush()  # a sync flush: a killed process loses at most FLUSH_SECONDS
@@ -181,6 +197,7 @@ class TopBook:
 
     def __init__(self):
         self.books: dict[str, dict[str, dict[float, float]]] = {}
+        self.best: dict[str, dict[str, tuple[float | None, float]]] = {}
         self.top: dict[str, tuple] = {}
 
     @staticmethod
@@ -197,14 +214,22 @@ class TopBook:
         if kind == "orderbook_snapshot":
             self.books[tk] = {side: {round(float(p), 4): float(q) for p, q in body.get(f"{side}_dollars_fp", [])}
                               for side in ("yes", "no")}
+            self.best[tk] = {side: self._best(levels) for side, levels in self.books[tk].items()}
         elif kind == "orderbook_delta" and tk in self.books:
-            side = self.books[tk][body["side"]]
+            name = body["side"]
+            side = self.books[tk][name]
             price = round(float(body["price_dollars"]), 4)
-            side[price] = side.get(price, 0.0) + float(body["delta_fp"])
+            q = side[price] = side.get(price, 0.0) + float(body["delta_fp"])
+            best_p, _ = self.best[tk][name]
+            # Only a change at or above the best moves it; a full rescan only when the best empties.
+            if q > DUST and (best_p is None or price >= best_p):
+                self.best[tk][name] = (price, q)
+            elif price == best_p:
+                self.best[tk][name] = self._best(side)
         else:
             return None
-        bid, bid_sz = self._best(self.books[tk]["yes"])
-        no_bid, ask_sz = self._best(self.books[tk]["no"])
+        bid, bid_sz = self.best[tk]["yes"]
+        no_bid, ask_sz = self.best[tk]["no"]
         top = (bid, None if no_bid is None else round(1 - no_bid, 4), bid_sz, ask_sz)
         if self.top.get(tk) == top:
             return None
@@ -355,6 +380,70 @@ def shadow_wants(top: dict) -> bool:
     return tk.split("-")[0] in SHADOW_SERIES
 
 
+class LagMeter:
+    """Kalshi's send time to our receipt, worst per second, written atomically to `path` as
+    {"written_ns", "lag_ms", "frames"}. The live lane sends nothing when it is missing, old or
+    over its bar (kalshi_live_lane.MAX_FEED_LAG_MS). Paper data only: it trades nothing."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self.worst = 0.0
+        self.frames = 0
+        self._next = 0
+
+    def see(self, ns: int, msg: dict) -> None:
+        sent = msg.get("sending_ts_ms") if isinstance(msg, dict) else None
+        if sent is not None:
+            self.worst = max(self.worst, ns / 1e6 - float(sent))
+            self.frames += 1
+        if ns >= self._next and self.frames:
+            self._next = ns + 10**9
+            self._dump(ns, round(self.worst, 1))
+            self.worst, self.frames = 0.0, 0
+
+    def _dump(self, ns: int, lag_ms: float | None) -> None:
+        try:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w") as fh:
+                json.dump({"written_ns": ns, "lag_ms": lag_ms, "frames": self.frames}, fh)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass  # a full disk fails the feed's own writes; the lane reads a stale file as lagged
+
+    def close(self) -> None:
+        """A dropped connection: no lag known, so the lane must not trade on the old reading."""
+        self._dump(time.time_ns(), None)
+
+
+async def _refresh_subscriptions(ws, sink: Sink) -> None:
+    """Lists open markets every LIST_SECONDS and subscribes the new ones. Any failure closes
+    the socket, so run_kalshi reconnects as it did when this ran inline."""
+    try:
+        await _subscribe_loop(ws, sink)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 -- recorded, then the reconnect path takes over
+        sink.event("subscribe_error", error=f"{type(exc).__name__}: {exc}"[:200])
+        await ws.close()
+
+
+async def _subscribe_loop(ws, sink: Sink) -> None:
+    subscribed: set[str] = set()
+    cmd_id = 0
+    while True:
+        fresh = await asyncio.to_thread(open_tickers) - subscribed
+        if fresh:
+            cmd_id += 1
+            await ws.send(json.dumps(kalshi_subscribe(cmd_id, list(fresh))))
+            subscribed |= fresh
+            sink.event("subscribed", tickers=sorted(fresh))
+        if len(subscribed) > MAX_SUBSCRIBED:
+            sink.event("resubscribing", count=len(subscribed))
+            await ws.close()  # ends the read loop; run_kalshi reconnects with only the open set
+            return
+        await asyncio.sleep(LIST_SECONDS)
+
+
 async def run_kalshi(sink: Sink, top_sink: Sink, shadows: list[Shadow] = ()) -> None:
     backoff = 2.0
     while True:
@@ -370,38 +459,29 @@ async def run_kalshi(sink: Sink, top_sink: Sink, shadows: list[Shadow] = ()) -> 
                                           max_size=2**22, ping_interval=20) as ws:
                 sink.event("connected")
                 book = TopBook()  # a fresh connection resends snapshots
-                subscribed: set[str] = set()
-                cmd_id = 0
-                next_list = 0.0
-                while True:
-                    if time.monotonic() >= next_list:
-                        fresh = await asyncio.to_thread(open_tickers) - subscribed
-                        if fresh:
-                            cmd_id += 1
-                            await ws.send(json.dumps(kalshi_subscribe(cmd_id, list(fresh))))
-                            subscribed |= fresh
-                            sink.event("subscribed", tickers=sorted(fresh))
-                        next_list = time.monotonic() + LIST_SECONDS
-                        if len(subscribed) > MAX_SUBSCRIBED:
-                            sink.event("resubscribing", count=len(subscribed))
-                            break
-                    try:
-                        raw = await asyncio.wait_for(ws.recv(), timeout=5)
-                    except TimeoutError:
-                        continue
-                    ns = time.time_ns()
-                    try:
-                        msg = json.loads(raw)
-                        if raw_keep(msg):
-                            sink.write({"recv_ns": ns, "msg": msg})
-                        top = book.apply(msg)
-                    except (ValueError, TypeError, KeyError):
-                        continue
-                    if top:
-                        top_sink.write({"recv_ns": ns, **top})
-                        for shadow in shadows if shadow_wants(top) else ():
-                            shadow.call(shadow.live.on_top, ns, top)
-                            shadow.call(shadow.publish)
+                lag = LagMeter(os.path.join(sink.root, LAG_FILE))
+                # Subscriptions refresh in their own task: the read loop is a plain `async for`
+                # (2026-12-23: a wait_for per frame cost a task per frame on the feed thread).
+                refresher = asyncio.create_task(_refresh_subscriptions(ws, sink))
+                try:
+                    async for raw in ws:
+                        ns = time.time_ns()
+                        try:
+                            msg = json.loads(raw)
+                            lag.see(ns, msg)
+                            if raw_keep(msg):
+                                sink.write_raw(ns, raw if isinstance(raw, str) else raw.decode())
+                            top = book.apply(msg)
+                        except (ValueError, TypeError, KeyError, AttributeError):
+                            continue
+                        if top:
+                            top_sink.write({"recv_ns": ns, **top})
+                            for shadow in shadows if shadow_wants(top) else ():
+                                shadow.call(shadow.live.on_top, ns, top)
+                                shadow.call(shadow.publish)
+                finally:
+                    refresher.cancel()
+                    lag.close()
         except Exception as exc:  # noqa: BLE001
             sink.event("disconnected", error=f"{type(exc).__name__}: {exc}"[:200])
         backoff = _backoff(backoff, time.monotonic() - up >= 60)

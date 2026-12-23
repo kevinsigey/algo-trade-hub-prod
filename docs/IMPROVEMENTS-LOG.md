@@ -24,3 +24,4 @@ Newest first. One line per change: what changed, why, the measured effect. Add a
 - **#773** Background checks: a host checker every minute, a site banner, a Health card and a nav badge; orderbook recorder memory fix.
 - **predictor-hub #231** The server keeps no rollback images (rollback = re-pull by sha). Disk 86% → 77%.
 - **Server** The gateway re-resolves PostgREST every 10 s (Muse), so a PostgREST restart no longer leaves 502s.
+- **Recorder lag guard** The tick recorder got Kalshi frames up to ~8 s late in busy hours, so 22 of 29 gated IOCs missed and 6 of 7 fills lost. The Kalshi loop is ~5x cheaper per frame (no per-frame wait_for, raw frames written as received, incremental best quote, gzip 3, hour path cached). It writes `kalshi_lag.json` each second, and the lane skips fast decisions when that lag is over 1 s, old or unknown (`feed_lag` / `feed_lag_unknown`).

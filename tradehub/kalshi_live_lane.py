@@ -144,6 +144,11 @@ REST_IMPROVE = 0.01
 # decisions are sent, and they cross at the ask (IOC, +1c aggression inside the edge cap).
 MOVE_GATE_BP = 2.0
 TAKE_ASK = True
+# Feed-lag guard (Kevin, 2026-12-23): the recorder got Kalshi frames up to ~8 s after Kalshi sent
+# them in busy hours, so a fast decision's ask was seconds old. 22 of 29 gated IOCs missed and 6 of
+# the 7 fills lost. A fast decision is sent only while the recorder's lag file is fresh and under this.
+MAX_FEED_LAG_MS = 1000
+LAG_FILE_STALE_S = 5
 
 SENT_STATUSES = ("placed", "filled", "unfilled", "settled")
 
@@ -569,6 +574,22 @@ def wanted(series: str, rule_name: str, side: str, decided: datetime) -> bool:
 def window_key(series: str, close_time: str) -> tuple[str, bool]:
     """The window cap's bucket: oil (WTI and Brent are nearly one bet) and metals apart."""
     return close_time, series in METALS_NO_SERIES
+
+
+def feed_lag_reason(now: datetime, path: str | None = None) -> str | None:
+    """None when the recorder's Kalshi feed is current, else why not. Missing, unreadable,
+    old or unknown (a dropped socket) all count as lagged: nothing is sent on a guess."""
+    import json
+    try:
+        with open(path or os.path.join(TICK_DIR, "kalshi_lag.json")) as fh:
+            got = json.load(fh)
+        written = datetime.fromtimestamp(int(got["written_ns"]) / 1e9, timezone.utc)
+        lag = got.get("lag_ms")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return "feed_lag_unknown"
+    if abs((now - written).total_seconds()) > LAG_FILE_STALE_S or lag is None:
+        return "feed_lag_unknown"
+    return "feed_lag" if float(lag) > MAX_FEED_LAG_MS else None
 
 
 def fast_open_decisions(supa, now: datetime, paths: dict[str, str] | None = None) -> list[dict]:
@@ -1582,6 +1603,10 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
         if move is None or float(move) < MOVE_GATE_BP - 1e-9:
             # No move our way in the last 10 s (or unmeasured): the no-edge trades. Logged, no alert.
             skip("skipped_no_depth", "no_hl_move_10s", price, alert=False)
+            continue
+        if d.get("fast") and (lagged := feed_lag_reason(_utcnow())):
+            # The decision's ask is from a feed running behind: it is likely gone already.
+            skip("skipped_no_depth", lagged, price, alert=False)
             continue
 
         sizing_balance = _exchange_balance(portfolio, d["ticker"],
