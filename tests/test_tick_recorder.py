@@ -225,3 +225,12 @@ def test_lag_meter_writes_the_worst_lag_each_second_and_unknown_on_close(tmp_pat
     assert json.loads(open(path).read())["lag_ms"] == 900.0             # the second's worst
     meter.close()
     assert json.loads(open(path).read())["lag_ms"] is None
+
+
+def test_lag_meter_publishes_a_crossing_of_the_bar_at_once(tmp_path):
+    path = str(tmp_path / tr.LAG_FILE)
+    meter = tr.LagMeter(path)
+    t = 1_000_000 * 10**9
+    meter.see(t, {"sending_ts_ms": t / 1e6 - 20})
+    meter.see(t + 10**8, {"sending_ts_ms": (t + 10**8) / 1e6 - 1500})   # mid-second, over the bar
+    assert json.loads(open(path).read())["lag_ms"] == 1500.0
