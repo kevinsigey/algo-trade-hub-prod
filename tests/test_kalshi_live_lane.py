@@ -128,6 +128,7 @@ def _seams(monkeypatch):
     monkeypatch.setattr(kalshi_demo, "_settle_prod_fills",
                         lambda supa, tracked, now, summary: None)
     monkeypatch.setattr(lane, "_utcnow", lambda: NOW)
+    monkeypatch.setattr(lane, "feed_lag_reason", lambda now, path=None: None)  # a current feed; lag tests override
     from tradehub import kalshi_prod_book  # no test reaches the network
     monkeypatch.setattr(kalshi_prod_book, "read_market", lambda ticker: None)
 
@@ -1696,6 +1697,36 @@ def test_move_gate_skips_decisions_without_a_10s_move_our_way(db, move):
     assert portfolio.placed == []
     row = db.db[lane.ORDERS][0]
     assert (row["status"], row["skip_reason"], row["live_ask"]) == ("skipped_no_depth", "no_hl_move_10s", 0.40)
+
+
+@pytest.mark.parametrize("reason", ["feed_lag", "feed_lag_unknown"])
+def test_lagged_feed_skips_fast_decisions(db, monkeypatch, reason):
+    monkeypatch.setattr(lane, "feed_lag_reason", lambda now, path=None: reason)
+    portfolio = FakeLivePortfolio()
+    seed_open(db, [decision(cost=0.40, model_prob=0.55, fast=True)])
+    lane.run_once(db, portfolio, NOW)
+    assert portfolio.placed == []
+    row = db.db[lane.ORDERS][0]
+    assert (row["status"], row["skip_reason"]) == ("skipped_no_depth", reason)
+
+
+def test_feed_lag_reason_reads_the_recorder_file(tmp_path, monkeypatch):
+    import json
+    monkeypatch.undo()   # the real function, not the autouse stub
+    path = str(tmp_path / "kalshi_lag.json")
+    ns = int(NOW.timestamp() * 1e9)
+
+    def put(**kw):
+        (tmp_path / "kalshi_lag.json").write_text(json.dumps({"written_ns": ns, "lag_ms": 40.0, **kw}))
+    assert lane.feed_lag_reason(NOW, path) == "feed_lag_unknown"             # no file
+    put()
+    assert lane.feed_lag_reason(NOW, path) is None
+    put(lag_ms=1000.1)
+    assert lane.feed_lag_reason(NOW, path) == "feed_lag"
+    put(lag_ms=None)                                                         # socket dropped
+    assert lane.feed_lag_reason(NOW, path) == "feed_lag_unknown"
+    put(written_ns=ns - 6 * 10**9)                                           # recorder stalled
+    assert lane.feed_lag_reason(NOW, path) == "feed_lag_unknown"
 
 
 def test_move_gate_sends_at_exactly_two_bp(db):

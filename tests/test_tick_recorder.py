@@ -185,3 +185,43 @@ def test_shadow_filter_takes_trades_and_tops_without_raising():
     assert shadow_wants({"tk": "KXBRENT15M-26DEC140930-30", "bid": 0.3, "ask": 0.32})
     assert not shadow_wants({"tk": "KXNOPE15M-26DEC140930-30", "bid": 0.5, "ask": 0.51})
     assert not shadow_wants({"trade": {"tk": "KXNOPE15M-26DEC140930-30"}})
+
+
+def test_incremental_top_matches_a_full_rescan():
+    import random
+    rng = random.Random(7)
+    book = tr.TopBook()
+    book.apply({"type": "orderbook_snapshot", "msg": {"market_ticker": "W",
+                "yes_dollars_fp": [["0.40", "10"]], "no_dollars_fp": [["0.50", "7"]]}})
+    for _ in range(5000):
+        side = rng.choice(("yes", "no"))
+        price = f"{rng.randint(1, 99) / 100:.2f}"
+        have = book.books["W"][side].get(round(float(price), 4), 0.0)
+        qty = rng.choice((rng.randint(1, 50), -have, -have / 2))
+        book.apply({"type": "orderbook_delta", "msg": {"market_ticker": "W", "side": side,
+                    "price_dollars": price, "delta_fp": str(qty)}})
+        for s in ("yes", "no"):
+            assert book.best["W"][s] == tr.TopBook._best(book.books["W"][s])
+
+
+def test_raw_frames_are_written_as_received(tmp_path):
+    sink = tr.Sink(str(tmp_path), "kalshi")
+    raw = '{"type":"orderbook_delta","sending_ts_ms":5,"msg":{"market_ticker":"W"}}'
+    sink.write_raw(123, raw)
+    sink.close()
+    (path,) = (tmp_path / "kalshi").iterdir()
+    assert list(tr.read_lines(str(path))) == [{"recv_ns": 123, "msg": json.loads(raw)}]
+
+
+def test_lag_meter_writes_the_worst_lag_each_second_and_unknown_on_close(tmp_path):
+    path = str(tmp_path / tr.LAG_FILE)
+    meter = tr.LagMeter(path)
+    t = 1_000_000 * 10**9
+    meter.see(t, {"sending_ts_ms": t / 1e6 - 30})
+    assert json.loads(open(path).read())["lag_ms"] == 30.0
+    meter.see(t + 10**8, {"sending_ts_ms": (t + 10**8) / 1e6 - 900})   # same second: held
+    meter.see(t + 2 * 10**8, {"type": "ok"})                            # no send time: not counted
+    meter.see(t + 10**9, {"sending_ts_ms": (t + 10**9) / 1e6 - 10})
+    assert json.loads(open(path).read())["lag_ms"] == 900.0             # the second's worst
+    meter.close()
+    assert json.loads(open(path).read())["lag_ms"] is None
