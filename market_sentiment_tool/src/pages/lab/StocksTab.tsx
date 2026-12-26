@@ -235,6 +235,13 @@ function FilingDetail({ rows }: { rows: FilingRow[] }) {
 const graveRows = (g: LabBoard["graveyard"]) =>
   g.map((x) => ({ key: x.id, label: x.label ?? x.id, aside: x.at ? day(x.at) : undefined, value: x.why, valueClass: "text-slate-500" }));
 
+const trialRows = (trials: LabBoard["trials"]) =>
+  trials.map((t) => ({
+    key: t.id, label: [t.name, t.source === "muse" ? "Muse" : null, t.stale ? "stale" : null].filter(Boolean).join(" · "), aside: t.n == null ? "—" : `${t.n}/${t.needed}`,
+    value: t.score == null ? t.status : `${t.score >= 0 ? "+" : "−"}${Math.abs(t.score).toFixed(2)}`,
+    valueClass: t.score == null ? "text-slate-400" : tone(t.score),
+  }));
+
 /** The Stocks tab: every stock test on one board (docs/superpowers/specs/2026-12-08-strategy-lab-stocks-design.md). */
 export default function StocksTab() {
   const { data: raw, error } = useApi<LabBoard>("/api/lab/stocks");
@@ -290,12 +297,9 @@ export default function StocksTab() {
       </section>
 
       <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
-        <DashCard title="Trials">
-          <PeekRows empty="No stock trials." rows={(data?.trials ?? []).slice(0, PEEK).map((t) => ({
-            key: t.id, label: [t.name, t.source === "muse" ? "Muse" : null, t.stale ? "stale" : null].filter(Boolean).join(" · "), aside: t.n == null ? "—" : `${t.n}/${t.needed}`,
-            value: t.score == null ? t.status : `${t.score >= 0 ? "+" : "−"}${Math.abs(t.score).toFixed(2)}`,
-            valueClass: t.score == null ? "text-slate-400" : tone(t.score),
-          }))} />
+        <DashCard title="Trials"
+                  detail={<PeekRows empty="No stock trials." rows={trialRows(data?.trials ?? [])} />}>
+          <PeekRows empty="No stock trials." rows={trialRows((data?.trials ?? []).slice(0, PEEK))} />
         </DashCard>
         <DashCard title="Filing reads"
                   detail={<FilingDetail rows={data?.filings ?? []} />}>

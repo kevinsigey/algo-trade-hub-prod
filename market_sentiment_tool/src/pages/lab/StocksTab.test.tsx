@@ -128,6 +128,20 @@ describe("Strategy Lab Stocks tab", () => {
     expect(within(card).getByText("Weekend fade")).toBeInTheDocument();
   });
 
+  it("the trials card opens to every trial past the 5-row peek", async () => {
+    const hub = (id: string, name: string) => ({ id, name, n: 1, needed: 40, unit: "forward trades", status: "recording", score: 0.1, score_label: null, source: "hub" });
+    const muse = (id: string, name: string) => ({ id, name, n: 1, needed: 20, unit: "sessions", status: "recording", score: 0.1, score_label: null, source: "muse" });
+    serve({ ...BOARD, trials: [hub("leaps", "LEAPS shadow"), hub("level-watcher", "Level watcher"), hub("weekend-fade", "Weekend fade"),
+                               muse("retest-short", "Breakdown-retest short shadow"), muse("dissonance-gauge", "Dissonance gauge shadow"),
+                               muse("uw-flow", "UW flow")] });
+    show();
+    const card = await screen.findByRole("region", { name: "Trials" });
+    expect(within(card).queryByText("UW flow")).toBeNull();  // 6th, past the peek
+    expect(within(card).getByText("Dissonance gauge shadow · Muse")).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "Open Trials" }));
+    expect(within(await screen.findByRole("dialog")).getByText("UW flow · Muse")).toBeInTheDocument();
+  });
+
   it("filing reads card shows n/needed and spread", async () => {
     serve({ ...BOARD, counts: { ...BOARD.counts, filing_n: 7, filing_needed: 40 },
       filings: [
