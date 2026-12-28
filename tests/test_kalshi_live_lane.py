@@ -1279,6 +1279,7 @@ def test_paused_series_get_no_new_live_decisions(monkeypatch):
     _REAL_RAW_OPEN(None, datetime(2026, 11, 24, 16, 0, tzinfo=timezone.utc))
     assert "KXNATGAS15M" in lane.PAUSED_SERIES
     assert "KXNATGAS15M" not in seen
+    assert "KXSILVER15M" not in seen
     assert {"KXWTI15M", "KXBRENT15M"} <= set(seen)
 
 

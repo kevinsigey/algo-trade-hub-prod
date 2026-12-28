@@ -519,7 +519,9 @@ def _alert(supa, *, target: str, event: str, title: str, body: str,
 # natural gas. The model reads the Hyperliquid perp but Kalshi settles on
 # Pyth, and since Nov 10 gas lost 22 trades the perp said it won (1 the
 # other way). Open gas rows still settle; lift this when the basis is fixed.
-PAUSED_SERIES = frozenset({"KXNATGAS15M"})
+# Kevin, 2026-12-28: silver NO paused live until the Jan 5 review. It went +10c (n=32) Dec 11-16
+# to -11.7c +/-5.5 (n=58) Dec 17-23, the clearest leak. The recorder shadows still record it.
+PAUSED_SERIES = frozenset({"KXNATGAS15M", "KXSILVER15M"})
 # Kevin, 2026-12-10: YES side only live; NO stays on paper (live NO fills won 5 of 24
 # Dec 8-10 under side50). Superseded 2026-12-12 by SCHEDULE below, which picks the side
 # per time of day; kept empty so the schedule alone decides.
