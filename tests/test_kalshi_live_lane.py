@@ -903,7 +903,8 @@ def test_settles_wti_and_brent_observations(db, monkeypatch):
     assert all(r["outcome"] == 1 for r in db.db[lane.PROD_FILLS])
 
 
-def test_daily_stop_keys_on_settlement_session(db):
+def test_daily_stop_keys_on_settlement_session(db, monkeypatch):
+    monkeypatch.setattr(lane, "ROLLING_STOP_USD", 99.0)   # the 3-day stop would fire first
     # Placed 23:50 ET yesterday, settled 00:05 ET today: today's loss, toward the $8 day cap.
     seed_rows(db, [order_row(status="settled", pnl=-8.00,
                              created_at="2026-11-23T04:50:00+00:00",
@@ -941,7 +942,8 @@ def test_close_buffer_rechecked_after_claim(monkeypatch):
     assert row["skip_reason"] == "close_buffer"
 
 
-def test_daily_stop_counts_delayed_settlement(db):
+def test_daily_stop_counts_delayed_settlement(db, monkeypatch):
+    monkeypatch.setattr(lane, "ROLLING_STOP_USD", 99.0)   # the 3-day stop would fire first
     # Window closed yesterday ET, settled (and the loss booked) today.
     seed_rows(db, [order_row(status="settled", pnl=-8.00,
                              window_close="2026-11-22T20:00:00+00:00",
@@ -1869,3 +1871,40 @@ def test_gold_is_off_noon_to_six_et():
     assert not lane.wanted("KXGOLD15M", "side50", "no", at(17))
     assert lane.wanted("KXGOLD15M", "trend", "no", at(18))
     assert lane.wanted("KXSILVER15M", "trend", "no", at(14))   # silver unchanged
+
+
+def _past(n, pnl, hours_ago):
+    at = (NOW - timedelta(hours=hours_ago)).isoformat()
+    return order_row(status="settled", pnl=pnl, target=f"kalshi:KXWTI15M-r{n}", ticker=f"KXWTI15M-r{n}",
+                     created_at=at, settled_at=at, window_close=at)
+
+
+def test_rolling_loss_halts_a_slow_bleed_under_the_block_and_day_stops(db, monkeypatch):
+    # Kevin, 2026-12-28: Dec 22-27 lost ~$18 with no block or day stop firing.
+    sent = []
+    monkeypatch.setattr(lane.health_alerts, "send_alert", lambda m: sent.append(m) or True)
+    seed_rows(db, [_past(1, -2.50, 50), _past(2, -2.00, 26), _past(3, -1.60, 3), _past(4, -5.00, 80)])
+    seed_open(db, [decision()])
+    portfolio = FakeLivePortfolio()
+    summary = lane.run_once(db, portfolio, NOW)
+    assert summary["halted"] == "rolling_loss" and summary["rolling_loss"] == 6.1   # 80 h ago is out
+    assert portfolio.placed == [] and _state(db)["halt"]["reason"] == "rolling_loss"
+    assert len(sent) == 1 and "3-day loss stop" in sent[0]
+    lane.run_once(db, portfolio, NOW + timedelta(minutes=1))   # stays halted, no second push
+    assert len(sent) == 1 and portfolio.placed == []
+    # Kevin re-enables: losses before that no longer count, so it trades again.
+    lane.set_trading(db, True, NOW + timedelta(minutes=2))
+    summary = lane.run_once(db, portfolio, NOW + timedelta(minutes=3))
+    assert summary.get("halted") is None and summary["rolling_loss"] == 0
+    assert len(portfolio.placed) == 1
+
+
+def test_rolling_loss_warns_at_three_dollars_and_keeps_trading(db, monkeypatch):
+    sent = []
+    monkeypatch.setattr(lane.health_alerts, "send_alert", lambda m: sent.append(m) or True)
+    seed_rows(db, [_past(1, -2.00, 40), _past(2, -1.20, 20)])
+    seed_open(db, [decision()])
+    portfolio = FakeLivePortfolio()
+    summary = lane.run_once(db, portfolio, NOW)
+    assert summary.get("halted") is None and len(portfolio.placed) == 1
+    assert any(a["evidence"]["event"] == "rolling_warn" for a in alerts(db)) and len(sent) == 1
