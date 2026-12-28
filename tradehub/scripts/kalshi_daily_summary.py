@@ -130,7 +130,11 @@ def poll(get=requests.get) -> int:
     if not token or not chat:
         return 0
     url = f"https://api.telegram.org/bot{token}/getUpdates"
-    updates = get(url, params={"timeout": 0}, timeout=10).json().get("result") or []
+    try:   # a requests error carries the URL, which holds the token: log only the class name
+        updates = get(url, params={"timeout": 0}, timeout=10).json().get("result") or []
+    except (requests.RequestException, ValueError) as exc:
+        print("poll failed:", type(exc).__name__)
+        return 0
     for u in updates:
         msg = u.get("message") or {}
         if str((msg.get("chat") or {}).get("id")) != chat:
@@ -139,7 +143,10 @@ def poll(get=requests.get) -> int:
         if reply:
             health_alerts.send_alert(reply)
     if updates:
-        get(url, params={"offset": updates[-1]["update_id"] + 1, "timeout": 0}, timeout=10)
+        try:
+            get(url, params={"offset": updates[-1]["update_id"] + 1, "timeout": 0}, timeout=10)
+        except requests.RequestException as exc:
+            print("confirm failed:", type(exc).__name__)
     return len(updates)
 
 

@@ -77,3 +77,14 @@ def test_poll_replies_to_kevins_chat_only_and_confirms(monkeypatch):
                              {"update_id": 9, "message": {"chat": {"id": 42}, "text": "hi"}}]})
     assert ds.poll(get) == 3
     assert sent == ["re:/status"] and calls[-1]["offset"] == 10
+
+
+def test_poll_failure_never_prints_the_token(monkeypatch, capsys):
+    import requests
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "SECRET123")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+
+    def get(url, params, timeout):
+        raise requests.ConnectionError(f"failed {url}")
+    assert ds.poll(get) == 0
+    assert "SECRET123" not in capsys.readouterr().out
