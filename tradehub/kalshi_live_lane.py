@@ -609,10 +609,15 @@ WTI_YES_SERIES = frozenset({"KXWTI15M"})
 LIVE_SERIES = OIL_SERIES | METALS_NO_SERIES
 # Kevin, 2026-12-23: no gold 12-18 ET. Lost live (-11c, n=14) and on clean shadow seconds (-42c, n=16).
 GOLD_OFF_HOURS_ET = range(12, 18)
+# Kevin, 2026-12-28: Brent NO paused live (both rules: trend NO 06-12 ET, side50 NO 12-18 ET).
+# Since Dec 1, side50 NO -18.4c (n=23) and trend NO -13.5c (n=20). Brent YES still trades.
+PAUSED_SERIES_SIDES = frozenset({("KXBRENT15M", "no")})
 
 
 def wanted(series: str, rule_name: str, side: str, decided: datetime) -> bool:
     """Metals: NO from either rule. WTI: YES from either rule. Brent: the time-of-day schedule's rule and side."""
+    if (series, side) in PAUSED_SERIES_SIDES:
+        return False
     if series == "KXGOLD15M" and decided.astimezone(ET).hour in GOLD_OFF_HOURS_ET:
         return False
     if series in METALS_NO_SERIES:
