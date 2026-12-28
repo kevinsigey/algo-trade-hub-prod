@@ -591,7 +591,10 @@ def scheduled(at: datetime) -> tuple[str, str]:
     return next((rule, side) for lo, hi, rule, side in SCHEDULE if lo <= h < hi)
 
 
-FAST_FRESHNESS = timedelta(seconds=15)
+# Kevin, 2026-12-28: 3 s, was 15 s. Kalshi catches up to Hyperliquid within 1-2 s, and fills sent
+# more than 4 s after the decision lost all month (Dec 1-16 -2.4c n=38 vs +8.7c under 1.5 s).
+# Paired with the cron loop running ~55 min instead of 45 s, so there's no per-minute restart gap.
+FAST_FRESHNESS = timedelta(seconds=3)
 # The recorder also decides natgas, gold, silver and copper (paper shadow, 2026-12-12). The live
 # lane trades this allow-list only; a KXCOPPER15M row in a decision file is never sent.
 OIL_SERIES = frozenset({"KXWTI15M", "KXBRENT15M"})

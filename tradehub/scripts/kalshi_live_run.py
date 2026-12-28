@@ -23,6 +23,11 @@ freeze->send gap on the first side50 day (15 of 20 decisions skipped
 because the ask had moved). During each window's freeze minute and the
 one after, passes now repeat every FAST_S seconds; the rest of the
 minute keeps --interval.
+
+Loop amendment (2026-12-28, Kevin): the cron now runs `--loop 3300` (one long loop, restarted by
+the next minute's cron through flock if it ends or dies) instead of `--loop 45`. Each restart cost
+~8 s of startup plus the rest of the minute, so ~21% of orders went out over 4 s after the
+decision. Paired with the lane's 3 s freshness limit.
 """
 
 from __future__ import annotations
