@@ -154,6 +154,7 @@ def test_new_markets_scores_each_rule_per_new_series(tmp_path, monkeypatch):
 
 def test_loss_study_tests_split_the_lanes_first_decisions_four_ways(tmp_path, monkeypatch):
     ns = int(datetime(2026, 12, 23, 20, tzinfo=UTC).timestamp() * 1e9)   # 15:00 ET: WTI YES, metals NO
+    monkeypatch.setattr(sb, "PAUSED_SERIES", frozenset({"KXNATGAS15M"}))   # silver paused live since Dec 28
 
     def d(t, side, hl10, ask=0.40, p=0.60, bid=0.38, yask=0.40, kc=0.0, at=ns):
         return {"ticker": t, "side": side, "p": p, "cost": ask, "hl_10s_bp": hl10, "yes_bid": bid,
