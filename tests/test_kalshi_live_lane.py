@@ -1586,10 +1586,13 @@ def test_fast_decisions_follow_the_time_of_day_schedule(tmp_path):
     paths = {"trend": str(trend), "side50": str(side50)}
     got = _REAL_FAST_OPEN(None, now, paths=paths)
     assert [(d["ticker"], d["side"], d["rule"]) for d in got] == [("KXBRENT15M-A", "no", "side50")]
-    # A decision made at 11:59:58 ET belongs to the morning
-    # to the morning block (trend NO), even when it is read after noon.
-    now = NOW + timedelta(seconds=2)
-    trend.write_text(json.dumps({"decisions": [row("KXBRENT15M-F", BRENT, 4, "no")]}))
+    # A decision made at 11:59:59 ET belongs to the morning block (trend NO), even when it is
+    # read after noon.
+    now = NOW + timedelta(seconds=1)
+    trend.write_text(json.dumps({"decisions": [row("KXBRENT15M-F", BRENT, 2, "no")]}))
+    # Older than FAST_FRESHNESS (3 s, Dec 28): never sent.
+    trend.write_text(json.dumps({"decisions": [row("KXBRENT15M-F", BRENT, 2, "no"),
+                                               row("KXBRENT15M-G", BRENT, 4, "no")]}))
     side50.write_text("{not json")
     assert [d["ticker"] for d in _REAL_FAST_OPEN(None, now, paths=paths)] == ["KXBRENT15M-F"]
     assert _REAL_FAST_OPEN(None, now, paths={"trend": str(tmp_path / "missing")}) == []
@@ -1608,17 +1611,17 @@ def test_schedule_covers_every_hour_once():
 
 def test_fast_decisions_take_gold_and_silver_no_only(tmp_path):
     import json
-    # 11:59:57 ET: the morning block, trend NO (oil); metals take NO from either rule.
-    row = lambda tk, series, side="no", lag=3: {
+    # 11:59:58 ET: the morning block, trend NO (oil); metals take NO from either rule.
+    row = lambda tk, series, side="no", lag=2: {
         "ticker": tk, "series": series, "side": side, "p": 0.31, "cost": 0.6,
         "decided_ns": int((NOW.timestamp() - lag) * 1e9), "close_time": "2026-11-23T17:15:00+00:00"}
     trend, side50 = tmp_path / "trend_live.json", tmp_path / "side50_live.json"
     trend.write_text(json.dumps({"decisions": [
-        row("KXGOLD15M-26NOV231200-00", "KXGOLD15M", lag=2),
+        row("KXGOLD15M-26NOV231200-00", "KXGOLD15M", lag=1),
         row("KXCOPPER15M-26NOV231200-00", "KXCOPPER15M"),
         row("KXWTI15M-26NOV231200-00", WTI, side="yes")]}))
     side50.write_text(json.dumps({"decisions": [
-        row("KXGOLD15M-26NOV231200-00", "KXGOLD15M", lag=4),       # earlier: this one bets
+        row("KXGOLD15M-26NOV231200-00", "KXGOLD15M", lag=3),       # earlier: this one bets
         row("KXSILVER15M-26NOV231200-00", "KXSILVER15M", side="yes"),
         row("KXBRENT15M-26NOV231200-00", "KXBRENT15M")]}))
     got = _REAL_FAST_OPEN(None, NOW, paths={"trend": str(trend), "side50": str(side50)})
