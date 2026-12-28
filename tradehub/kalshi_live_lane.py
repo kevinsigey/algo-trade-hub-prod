@@ -41,7 +41,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from tradehub import fifteen_tracking, kalshi_prod_book
+from tradehub import fifteen_tracking, health_alerts, kalshi_prod_book
 from tradehub import oil_fifteen_rule as rule
 from tradehub.core.kalshi_live_portfolio import NotLiveHostError
 from tradehub.fifteen_volregime import clustered_low95
@@ -110,6 +110,12 @@ DAILY_STOP_USD = 4.00        # net settled block loss that stops new orders unti
 BLOCK_HOURS = 6
 DAY_CAP_USD = 8.00           # net settled session loss that stops new orders for the day
 FLOOR_USD = 5.00             # balance below this halts the lane
+# Kevin, 2026-12-28: Dec 22-27 lost ~$18 with no block or day stop firing (a slow bleed under
+# both). Net settled loss over the last 72 h (counted from Kevin's last re-enable, if later)
+# warns at $3 and halts the lane at $6 until Kevin turns it back on. Both alerts go to Telegram.
+ROLLING_HOURS = 72
+ROLLING_WARN_USD = 3.00
+ROLLING_STOP_USD = 6.00
 STAGE_FLOOR_PCT = 0.80       # once %-sizing starts: halt below 80% of the stage-start balance
 GATE1_FILLS = 50             # execution check at this many live fills
 GATE1_MAX_SLIPPAGE = 0.02    # ...halts if mean fill - frozen exceeds 2c
@@ -468,6 +474,38 @@ def _halt_value(reason: str, now: datetime) -> dict:
     return {"halted": True, "reason": reason, "at": _iso(now)}
 
 
+def rolling_loss(rows: list[dict], now: datetime, since: datetime | None = None) -> float:
+    """Net settled loss (positive = lost) over the last ROLLING_HOURS, from `since` if later."""
+    lo = max(now - timedelta(hours=ROLLING_HOURS), since or datetime.min.replace(tzinfo=timezone.utc))
+    return -sum(float(r.get("pnl") or 0) for r in rows if r["status"] == "settled"
+                and _dt(r.get("settled_at") or r["window_close"]) >= lo)
+
+
+def _rolling_stop(supa, state: dict, rows: list[dict], now: datetime, summary: dict) -> bool:
+    halt = state.get("halt") or {}
+    since = _dt(halt["at"]) if halt.get("reason") == "resumed_by_kevin" and halt.get("at") else None
+    loss = rolling_loss(rows, now, since)
+    summary["rolling_loss"] = round(loss, 2)
+    day = now.astimezone(ET).date().isoformat()
+    if loss >= ROLLING_STOP_USD:
+        _halt(supa, state, "rolling_loss", now)
+        summary["halted"] = "rolling_loss"
+        _alert(supa, target=f"rolling-stop:{_iso(now)}", event="rolling_stop",
+               title="Kalshi live pilot HALTED: 3-day loss stop",
+               body=(f"Net settled live losses over the last {ROLLING_HOURS} h reached ${loss:.2f} "
+                     f"(stop: ${ROLLING_STOP_USD:.2f}). The lane is halted until Kevin turns "
+                     "Auto-trading back on. Real money account."),
+               evidence={"rolling_loss": round(loss, 2)}, push=True)
+        return True
+    if loss >= ROLLING_WARN_USD:
+        _alert(supa, target=f"rolling-warn:{day}", event="rolling_warn",
+               title="Kalshi live pilot: down $3+ over 3 days",
+               body=(f"Net settled live losses over the last {ROLLING_HOURS} h are ${loss:.2f}. "
+                     f"The lane halts at ${ROLLING_STOP_USD:.2f}. Real money account."),
+               evidence={"rolling_loss": round(loss, 2)}, push=True)
+    return False
+
+
 def _halt(supa, state: dict, reason: str, now: datetime) -> None:
     _set_state(supa, state, {"halt": _halt_value(reason, now)})
 
@@ -489,7 +527,7 @@ def set_trading(supa, enabled: bool, now: datetime) -> dict:
 # -- alerts -------------------------------------------------------------------
 
 def _alert(supa, *, target: str, event: str, title: str, body: str,
-           evidence: dict[str, Any] | None = None) -> bool:
+           evidence: dict[str, Any] | None = None, push: bool = False) -> bool:
     """One pending watcher_alerts row (kind kalshi_live), deduplicated
     on (target, event) across all rows ever written -- the demo lane's
     outbox pattern: an event is announced once, however many passes
@@ -508,6 +546,8 @@ def _alert(supa, *, target: str, event: str, title: str, body: str,
             "title": title, "body": body, "evidence": ev,
             "status": "pending",
         }).execute()
+        if push:  # straight to Telegram too, once per event; no-op until the bot keys are set
+            health_alerts.send_alert(f"{title}\n{body}")
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -1488,9 +1528,11 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                      f"${FLOOR_USD:.2f} floor. The live lane is halted "
                      "and stays halted until Kevin re-enables it. "
                      "Real money account."),
-               evidence={"balance": balance})
+               evidence={"balance": balance}, push=True)
         return summary
     if _stage_floor(supa, state, balance, now, summary):
+        return summary
+    if _rolling_stop(supa, state, rows, now, summary):
         return summary
 
     day_start = session_start(now)
@@ -1514,7 +1556,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                      f"${session_loss:.2f} (day cap: ${DAY_CAP_USD:.2f}). "
                      "No new orders for the rest of the session. "
                      "Real money account."),
-               evidence={"session": session, "session_loss": round(session_loss, 2)})
+               evidence={"session": session, "session_loss": round(session_loss, 2)}, push=True)
         return summary
     if block_loss >= DAILY_STOP_USD:
         summary["block_stop"] = round(block_loss, 2)
@@ -1524,7 +1566,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                      f"${block_loss:.2f} (stop: ${DAILY_STOP_USD:.2f}). No new orders "
                      f"until the next 6-hour block. Real money account."),
                evidence={"block": block.isoformat(), "block_loss": round(block_loss, 2),
-                         "session_loss": round(session_loss, 2)})
+                         "session_loss": round(session_loss, 2)}, push=True)
         return summary
     downshift = block_loss >= DOWNSHIFT_USD
     if downshift:
