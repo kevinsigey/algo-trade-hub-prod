@@ -1568,7 +1568,8 @@ def test_confirm_shadow_keeps_the_raw_rules_decisions(monkeypatch):
     assert d["side"] == "yes"
 
 
-def test_fast_decisions_follow_the_time_of_day_schedule(tmp_path):
+def test_fast_decisions_follow_the_time_of_day_schedule(tmp_path, monkeypatch):
+    monkeypatch.setattr(lane, "PAUSED_SERIES_SIDES", frozenset())   # Brent NO paused live since Dec 28
     import json
     # One minute past Mon 12:00 ET: the noon-6 PM block belongs to side50 NO.
     now = NOW + timedelta(minutes=1)
@@ -1629,7 +1630,8 @@ def test_fast_decisions_take_gold_and_silver_no_only(tmp_path):
     # copper, silver YES and the off-schedule Brent (side50) never reach the lane
 
 
-def test_fast_decisions_take_wti_yes_only_from_either_rule(tmp_path):
+def test_fast_decisions_take_wti_yes_only_from_either_rule(tmp_path, monkeypatch):
+    monkeypatch.setattr(lane, "PAUSED_SERIES_SIDES", frozenset())   # Brent NO paused live since Dec 28
     import json
     # 12:01 ET: the side50 NO block. WTI takes YES from either rule, never NO; Brent keeps the schedule.
     now = NOW + timedelta(minutes=1)
@@ -1650,7 +1652,8 @@ def test_metals_and_oil_have_separate_window_caps():
     assert lane.window_key("KXSILVER15M", "t") == lane.window_key("KXGOLD15M", "t")
 
 
-def test_fast_decisions_ignore_crypto_that_is_only_paper(tmp_path):
+def test_fast_decisions_ignore_crypto_that_is_only_paper(tmp_path, monkeypatch):
+    monkeypatch.setattr(lane, "PAUSED_SERIES_SIDES", frozenset())   # Brent NO paused live since Dec 28
     import json
     path = tmp_path / "trend_live.json"
     ns = int((NOW.timestamp() - 3) * 1e9)
@@ -1911,3 +1914,11 @@ def test_rolling_loss_warns_at_three_dollars_and_keeps_trading(db, monkeypatch):
     summary = lane.run_once(db, portfolio, NOW)
     assert summary.get("halted") is None and len(portfolio.placed) == 1
     assert any(a["evidence"]["event"] == "rolling_warn" for a in alerts(db)) and len(sent) == 1
+
+
+def test_brent_no_is_paused_live_from_both_rules():
+    from datetime import datetime, timezone
+    at = lambda h: datetime(2026, 12, 29, h + 5, 0, tzinfo=timezone.utc)   # h ET
+    assert not lane.wanted("KXBRENT15M", "trend", "no", at(8))
+    assert not lane.wanted("KXBRENT15M", "side50", "no", at(14))
+    assert lane.wanted("KXBRENT15M", "trend", "yes", at(2))
