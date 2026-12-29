@@ -561,7 +561,9 @@ def _alert(supa, *, target: str, event: str, title: str, body: str,
 # other way). Open gas rows still settle; lift this when the basis is fixed.
 # Kevin, 2026-12-28: silver NO paused live until the Jan 5 review. It went +10c (n=32) Dec 11-16
 # to -11.7c +/-5.5 (n=58) Dec 17-23, the clearest leak. The recorder shadows still record it.
-PAUSED_SERIES = frozenset({"KXNATGAS15M", "KXSILVER15M"})
+# Kevin, 2026-12-28 ("Brent YES only"): gold and WTI paused live too. On clean paper (1 s ask, after fee)
+# every gold and WTI rule went from positive Dec 1-16 to negative Dec 17-27; only Brent YES held.
+PAUSED_SERIES = frozenset({"KXNATGAS15M", "KXSILVER15M", "KXGOLD15M", "KXWTI15M"})
 # Kevin, 2026-12-10: YES side only live; NO stays on paper (live NO fills won 5 of 24
 # Dec 8-10 under side50). Superseded 2026-12-12 by SCHEDULE below, which picks the side
 # per time of day; kept empty so the schedule alone decides.
@@ -605,7 +607,9 @@ METALS_NO_SERIES = frozenset({"KXGOLD15M", "KXSILVER15M"})
 # Kevin, 2026-12-18: WTI YES only, from either rule at any hour, as metals NO. Live-price shadow
 # Dec 7-18, first decision per window at the 1 s ask: WTI YES +14.5c [+3, +26] (n=138) vs NO
 # +5.0c [-4, +14] (n=239). Brent stays on the time-of-day schedule.
-WTI_YES_SERIES = frozenset({"KXWTI15M"})
+# Kevin, 2026-12-28: Brent YES joins it, from either rule at any hour (no time-of-day block held up
+# beyond chance). Clean paper Dec 1-16 -> Dec 17-27: side50 YES +9.5c -> +3.9c, trend YES +7.4c -> +14.8c.
+YES_ANY_RULE_SERIES = frozenset({"KXWTI15M", "KXBRENT15M"})
 LIVE_SERIES = OIL_SERIES | METALS_NO_SERIES
 # Kevin, 2026-12-23: no gold 12-18 ET. Lost live (-11c, n=14) and on clean shadow seconds (-42c, n=16).
 GOLD_OFF_HOURS_ET = range(12, 18)
@@ -615,14 +619,14 @@ PAUSED_SERIES_SIDES = frozenset({("KXBRENT15M", "no")})
 
 
 def wanted(series: str, rule_name: str, side: str, decided: datetime) -> bool:
-    """Metals: NO from either rule. WTI: YES from either rule. Brent: the time-of-day schedule's rule and side."""
+    """Metals: NO from either rule. WTI and Brent: YES from either rule. PAUSED_SERIES still wins upstream."""
     if (series, side) in PAUSED_SERIES_SIDES:
         return False
     if series == "KXGOLD15M" and decided.astimezone(ET).hour in GOLD_OFF_HOURS_ET:
         return False
     if series in METALS_NO_SERIES:
         return side == "no"
-    if series in WTI_YES_SERIES:
+    if series in YES_ANY_RULE_SERIES:
         return side == "yes"
     return scheduled(decided) == (rule_name, side)
 

@@ -1922,3 +1922,28 @@ def test_brent_no_is_paused_live_from_both_rules():
     assert not lane.wanted("KXBRENT15M", "trend", "no", at(8))
     assert not lane.wanted("KXBRENT15M", "side50", "no", at(14))
     assert lane.wanted("KXBRENT15M", "trend", "yes", at(2))
+
+
+def test_brent_yes_only_live_from_either_rule_any_hour(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(lane, "PAUSED_SERIES", _LIVE_PAUSED_SERIES)
+    monkeypatch.setattr(lane, "YES_ANY_RULE_SERIES", _LIVE_YES_ANY_RULE)
+    at = lambda h: datetime(2026, 12, 29, 5, 0, tzinfo=timezone.utc) + timedelta(hours=h)   # h ET
+    for h in (2, 8, 14, 20):
+        assert lane.wanted("KXBRENT15M", "trend", "yes", at(h))
+        assert lane.wanted("KXBRENT15M", "side50", "yes", at(h))
+    assert not lane.wanted("KXBRENT15M", "side50", "no", at(20))
+    assert {"KXGOLD15M", "KXWTI15M", "KXSILVER15M", "KXNATGAS15M"} <= lane.PAUSED_SERIES
+    assert "KXBRENT15M" not in lane.PAUSED_SERIES
+
+
+# The live config since Dec 28 is Brent YES only. The mechanics tests above still drive WTI, gold and
+# the Brent schedule, so they run against the Dec 27 config; the test above checks the live one.
+_LIVE_PAUSED_SERIES = lane.PAUSED_SERIES
+_LIVE_YES_ANY_RULE = lane.YES_ANY_RULE_SERIES
+
+
+@pytest.fixture(autouse=True)
+def _dec27_markets(monkeypatch):
+    monkeypatch.setattr(lane, "PAUSED_SERIES", frozenset({"KXNATGAS15M", "KXSILVER15M"}))
+    monkeypatch.setattr(lane, "YES_ANY_RULE_SERIES", frozenset({"KXWTI15M"}))
