@@ -110,6 +110,9 @@ DAILY_STOP_USD = 4.00        # net settled block loss that stops new orders unti
 BLOCK_HOURS = 6
 DAY_CAP_USD = 8.00           # net settled session loss that stops new orders for the day
 FLOOR_USD = 5.00             # balance below this halts the lane
+# Kevin, 2026-12-29: the market's own exchange needs only $1 (was the $5 account floor). Kalshi splits
+# cash per exchange; Brent's held $4.95 of $8.59 and every pick since Dec 27 was skipped for it.
+EXCHANGE_FLOOR_USD = 1.00
 # Kevin, 2026-12-28: Dec 22-27 lost ~$18 with no block or day stop firing (a slow bleed under
 # both). Net settled loss over the last 72 h (counted from Kevin's last re-enable, if later)
 # warns at $3 and halts the lane at $6 until Kevin turns it back on. Both alerts go to Telegram.
@@ -1673,7 +1676,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
 
         sizing_balance = _exchange_balance(portfolio, d["ticker"],
                                            balance, by_exchange)
-        if sizing_balance < FLOOR_USD:
+        if sizing_balance < EXCHANGE_FLOOR_USD:
             # Not the sticky floor halt: moving cash onto the exchange
             # fixes it, and the account-level floor above still halts.
             skip("skipped_cap", "exchange_balance_low", price, alert=False)
@@ -1683,7 +1686,7 @@ def _place(supa, portfolio, now, state, rows, summary, prod_keys, t0) -> dict[st
                    title="Kalshi live pilot: oil exchange cash too low",
                    body=(f"{d['ticker']}'s exchange holds "
                          f"${sizing_balance:.2f} of the ${balance:.2f} "
-                         f"balance (floor ${FLOOR_USD:.2f}). Orders there "
+                         f"balance (floor ${EXCHANGE_FLOOR_USD:.2f}). Orders there "
                          "are skipped until cash is moved onto that "
                          "exchange in Kalshi. Real money account."),
                    evidence={"ticker": d["ticker"],
