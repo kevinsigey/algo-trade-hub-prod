@@ -1947,3 +1947,10 @@ _LIVE_YES_ANY_RULE = lane.YES_ANY_RULE_SERIES
 def _dec27_markets(monkeypatch):
     monkeypatch.setattr(lane, "PAUSED_SERIES", frozenset({"KXNATGAS15M", "KXSILVER15M"}))
     monkeypatch.setattr(lane, "YES_ANY_RULE_SERIES", frozenset({"KXWTI15M"}))
+
+
+def test_exchange_floor_is_one_dollar_not_the_account_floor(db):
+    portfolio = SplitBalancePortfolio(oil_usd=4.95)   # Brent's exchange, Dec 29
+    seed_open(db, [decision(series=BRENT)])
+    lane.run_once(db, portfolio, NOW)
+    assert len(portfolio.placed) == 1
