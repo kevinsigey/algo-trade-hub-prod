@@ -107,19 +107,46 @@ def send_alert(
     return True
 
 
+# Kevin, 2026-12-30: no hourly repeats. A problem list is sent once, when it changes, plus one
+# "all clear" when it empties. The last list sent lives here (the /cache volume outlives job containers).
+STATE_PATH = os.getenv("HEALTH_ALERT_STATE", "/cache/health_alert_last.txt")
+
+
+def _read(path: str) -> str:
+    try:
+        with open(path) as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def _write(path: str, text: str) -> None:
+    try:
+        with open(path, "w") as fh:
+            fh.write(text)
+    except OSError:
+        pass  # ponytail: no state file means repeats come back, never that an alert is lost
+
+
 def alert_on_failures(
     report: dict[str, Any],
     *,
     post: Callable[..., Any] = requests.post,
+    state_path: str | None = None,
 ) -> bool:
-    """Send an alert if the report is degraded AND Telegram is configured; else no-op.
+    """Send an alert when the problem list changes (or clears) AND Telegram is configured; else no-op.
 
-    Returns True only when a message was actually delivered. False covers both "healthy" and "not
-    configured", so a caller that wants to distinguish them checks `build_alert_message` first.
+    Returns True only when a message was actually delivered.
     """
-    message = build_alert_message(report)
-    if not message:
-        return False
     if not telegram_configured():
         return False
-    return send_alert(message, post=post)
+    path = state_path or STATE_PATH
+    problems = "\n".join(sorted(str(p) for p in report.get("problems") or []))
+    last = _read(path)
+    if problems == last:
+        return False
+    message = build_alert_message(report) or "Algo Trade Hub health check: all clear."
+    sent = send_alert(message, post=post)
+    if sent:
+        _write(path, problems)
+    return sent
