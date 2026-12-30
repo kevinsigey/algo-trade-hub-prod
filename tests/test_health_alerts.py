@@ -6,6 +6,7 @@ out loud rather than implying an alert was delivered).
 """
 from __future__ import annotations
 
+import pytest
 from tradehub.health_alerts import alert_on_failures, build_alert_message, telegram_configured
 
 NOW = "2026-10-17T12:00:00+00:00"
@@ -115,3 +116,27 @@ def test_one_rejected_chunk_fails_the_whole_send(monkeypatch):
         status_code = 500
 
     assert alert_on_failures(_report(["timer journal is stale"]), post=lambda *a, **k: Resp()) is False
+
+
+@pytest.fixture(autouse=True)
+def _state(tmp_path, monkeypatch):
+    import tradehub.health_alerts as ha
+    monkeypatch.setattr(ha, "STATE_PATH", str(tmp_path / "last.txt"))
+
+
+def test_same_problems_send_once_then_one_all_clear(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "tok")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    texts = []
+
+    class Resp:
+        status_code = 200
+
+    post = lambda url, json=None, timeout=None: texts.append(json["text"]) or Resp()
+    assert alert_on_failures(_report(["journal run failed for: rain"]), post=post) is True
+    assert alert_on_failures(_report(["journal run failed for: rain"]), post=post) is False   # next hour
+    assert alert_on_failures(_report(["journal run failed for: rain", "x"]), post=post) is True  # changed
+    assert alert_on_failures(_report([], status="ok"), post=post) is True
+    assert "all clear" in texts[-1]
+    assert alert_on_failures(_report([], status="ok"), post=post) is False
+    assert len(texts) == 3
