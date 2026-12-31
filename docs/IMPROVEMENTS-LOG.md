@@ -38,3 +38,4 @@ Newest first. One line per change: what changed, why, the measured effect. Add a
 - **$1 per-exchange floor** (Kevin, Dec 29): `EXCHANGE_FLOOR_USD = 1.00` replaces the $5 account floor for the market's own exchange. Brent's exchange held $4.95 of $8.59 and skipped every pick since Dec 27; the $5 account floor and 3-day stop are unchanged.
 - **Health alerts once, not hourly** (Kevin, Dec 30): `alert_on_failures` sends a problem list only when it changes, plus one "all clear" when it empties; the last list sent is kept in `/cache/health_alert_last.txt`.
 - 2026-12-31: weather journals stop failing hourly — a market Kalshi has delisted (KXRAIN-26OCT30-PHX) is skipped like a voided one instead of crashing the settle step.
+- 2026-12-31: silver late entry marked dropped on the 15-minute scoreboard (tick replay: paper +7.8c → ~0c at real prices), plus a What we learned line.
