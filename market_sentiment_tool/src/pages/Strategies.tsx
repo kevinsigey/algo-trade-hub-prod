@@ -530,6 +530,7 @@ function RecordLine({ text, tone }: { text: string | null; tone?: string }) {
 
 /** What we learned, newest first. Append a row here when a finding lands. */
 const LEARNED: { date: string; text: string }[] = [
+  { date: "2026-12-31", text: "Silver late entry (minutes 11–13) made +7.8¢ a trade on paper but about 0¢ at the real Kalshi price 1–5 seconds later (307 trades). The paper edge came from frozen minute quotes, so the test is dropped." },
   { date: "2026-12-14", text: "Crypto 15-minute heavy favorites (90¢+) are priced fair: they won 95.4% against 95.4% paid on 18,754 new bets, and lose about 0.9¢ a bet after 1¢ slippage. Failed both the dev and second-look checks." },
   { date: "2026-12-13", text: "Crypto 15-minute markets: six months of models on Coinbase minute prices failed the locked holdout (−1.1¢ a trade). Kalshi's crypto prices are well calibrated; the test left is the final-minute index lag." },
   { date: "2026-12-13", text: "Oil fills right after the perp moved our way pay less: +3.6¢ against +14.2¢ a trade. They still win, so skipping them cuts total profit about 9%; the guard stays on paper until it proves itself." },

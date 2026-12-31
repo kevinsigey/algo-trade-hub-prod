@@ -466,6 +466,12 @@ def _candidate_trades(supa, offsets: list[dict], fills: dict) -> dict[str, dict[
     return out
 
 
+# Killed by hand after a tick replay (Kevin, 2026-12-31): silver late entry's
+# +7.8c paper edge was ~0c at the real top of book 1-5 s later (n=307,
+# model-studies/fill-selection/silver_late_replay.py).
+MANUAL_KILLS = {"v8-silver-late-shadow": "killed"}
+
+
 def board(supa) -> dict[str, Any]:
     """The full board: commodity cards with every model scored on each."""
     from tradehub import fifteen_binance, fifteen_blend, fifteen_volregime
@@ -572,6 +578,7 @@ def board(supa) -> dict[str, Any]:
         scored = verdicts(supa, "fifteen")
     except Exception:  # noqa: BLE001 -- no verdicts reads as "recording"
         scored = {}
+    scored.update(MANUAL_KILLS)
     oil = pooled_oil(pool, [r for r in offsets if r["series"] in POOLED])
     for m in oil["models"]:
         m["markout"] = markout_read([t for s in POOLED for t in pool[m["version"]][s][0][3]], mids, close_of)
