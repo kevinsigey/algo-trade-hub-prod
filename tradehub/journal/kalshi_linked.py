@@ -12,6 +12,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
+from tradehub.core.kalshi_feed import MarketNotFound
 from tradehub.data.kalshi_live import LiveMarket
 from tradehub.journal.contract import CalendarEntry, Forecast, Settlement
 from tradehub.settlement import SETTLED, parse_market_result
@@ -55,8 +56,12 @@ def entry_for(lm: LiveMarket, family: str, cadence: str) -> CalendarEntry:
 
 
 def settle_on_kalshi(target: str, fetch_market: Callable[[str], Any]) -> Settlement | None:
-    """Kalshi's final yes/no, or None while it is open. A voided market never settles (None forever)."""
-    disposition, outcome = parse_market_result(fetch_market(ticker_of(target)))
+    """Kalshi's final yes/no, or None while it is open. A voided or delisted market never settles (None forever)."""
+    try:
+        market = fetch_market(ticker_of(target))
+    except MarketNotFound:  # Dec 31: one delisted Phoenix rain market failed both weather journals hourly
+        return None
+    disposition, outcome = parse_market_result(market)
     if disposition != SETTLED or outcome is None:
         return None
     return Settlement(target, outcome, SETTLEMENT_SOURCE)
