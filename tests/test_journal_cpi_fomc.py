@@ -10,6 +10,7 @@ from tradehub.data.kalshi_live import LiveMarket
 from tradehub.edges import Quote
 from tradehub.journal.forecasters.cpi import CpiForecaster
 from tradehub.journal.forecasters.fomc import FomcMapped, hold_probability, is_hold_market
+from tradehub.core.kalshi_feed import MarketNotFound
 from tradehub.journal.kalshi_linked import KalshiImplied, settle_on_kalshi
 from tradehub.journal.runner import run_journal
 from tradehub.markets import parse_cpi_market, parse_market
@@ -74,6 +75,10 @@ def test_kalshi_settlement_only_on_a_final_yes_or_no():
     assert settle_on_kalshi("kalshi:X", _result("no")).outcome == 0
     assert settle_on_kalshi("kalshi:X", _result(None)) is None  # voided: never settles
     assert settle_on_kalshi("kalshi:X", lambda t: {"market": {"status": "open"}}) is None
+
+    def gone(ticker):
+        raise MarketNotFound(ticker)
+    assert settle_on_kalshi("kalshi:X", gone) is None  # delisted (KXRAIN-26OCT30-PHX): skipped, not a crash
 
 
 def test_hold_probability_is_the_prior_at_target_and_falls_away_from_it():

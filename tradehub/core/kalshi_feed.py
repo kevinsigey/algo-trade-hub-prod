@@ -557,6 +557,10 @@ def get_kalshi_event_url(event_ticker):
     return f"https://kalshi.com/markets/{series}/{event_lower}"
 
 
+class MarketNotFound(RuntimeError):
+    """Kalshi no longer lists the market (404 and absent from its event), e.g. KXRAIN-26OCT30-PHX."""
+
+
 def fetch_market(ticker: str, *, get: callable | None = None) -> dict:
     """Fetch the public market snapshot for a ticker (`GET /markets/{ticker}`).
 
@@ -666,7 +670,7 @@ def fetch_market(ticker: str, *, get: callable | None = None) -> dict:
                     # Fallback success: do NOT reset circuit breaker.
                     # Only a successful SINGLE-market endpoint call may close the breaker.
                     return {"market": m}
-            raise RuntimeError(f"Ticker {ticker} not found in event_ticker {event_ticker} markets")
+            raise MarketNotFound(f"Ticker {ticker} not found in event_ticker {event_ticker} markets")
         elif 500 <= resp.status_code < 600:
             _record_fetch_failure(is_retryable=True)
             raise RuntimeError(f"Fallback event_ticker fetch failed with {resp.status_code}")
