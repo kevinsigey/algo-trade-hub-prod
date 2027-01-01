@@ -82,6 +82,9 @@ class Dial:
     # the trade is decided on its own minute, then priced at the ask
     # `late_min` minutes on, after the taker fee. No later quote, no trade.
     late_min: int = 0
+    # A price-only rule (no model needed) scores every window, not just the
+    # windows where the live model traded (2026-12-31, silver cheap-YES).
+    price_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -267,7 +270,7 @@ CANDIDATES.update({
     # Found on the price map (best of ~250 cells), so the band is board-wide.
     "v10-silver-cheap-yes-shadow": Candidate(
         default=None,
-        per_series={SILVER: Dial((2, 5), 0.10, transform=cheap_yes_no_row)},
+        per_series={SILVER: Dial((2, 5), 0.10, transform=cheap_yes_no_row, price_only=True)},
         prereg_at=CHEAP_YES_PREREG_AT, band_family=BOARD_FAMILY),
 })
 

@@ -441,7 +441,10 @@ def _candidate_trades(supa, offsets: list[dict], fills: dict) -> dict[str, dict[
                 continue
             if fc.window_open(wrows[0]) < getattr(candidate, "prereg_at", fc.PREREG_AT):
                 continue  # the candidate scores only from its own preregistration
-            if not any(fc._settled_trade(r) for r in wrows):
+            if candidate.dial_for(series).price_only:
+                if any(r.get("outcome") is None for r in wrows):
+                    continue  # not settled yet
+            elif not any(fc._settled_trade(r) for r in wrows):
                 continue
             mine = fc.candidate_trade(wrows, candidate, series)
             trades, sat_out, short = per_series.get(series, ([], [], 0))
