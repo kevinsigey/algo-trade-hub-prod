@@ -1,11 +1,12 @@
 import { useSearchParams } from "react-router-dom";
 
 import Strategies from "@/pages/Strategies";
+import PriceMap from "@/pages/lab/PriceMap";
 import StocksTab from "@/pages/lab/StocksTab";
 
-const TABS = ["markets", "stocks"] as const;
+const TABS = ["markets", "stocks", "map"] as const;
 type Tab = (typeof TABS)[number];
-const TAB_LABEL: Record<Tab, string> = { stocks: "Stocks", markets: "Prediction markets" };
+const TAB_LABEL: Record<Tab, string> = { stocks: "Stocks", markets: "Prediction markets", map: "Price map" };
 
 /**
  * Strategy Lab (Kevin, 2026-12-08): the Ideas page and the Strategies page in one, so every test the hub
@@ -15,7 +16,8 @@ const TAB_LABEL: Record<Tab, string> = { stocks: "Stocks", markets: "Prediction 
 export default function StrategyLab() {
   const [params, setParams] = useSearchParams();
   // Opens on Prediction markets (Kevin, 2026-12-08); /ideas and old links land on ?tab=stocks.
-  const tab: Tab = params.get("tab") === "stocks" ? "stocks" : "markets";
+  const raw = params.get("tab");
+  const tab: Tab = raw === "stocks" || raw === "map" ? raw : "markets";
   const pick = (t: Tab) => {
     const next = new URLSearchParams(params);
     next.set("tab", t);
@@ -35,7 +37,7 @@ export default function StrategyLab() {
           ))}
         </div>
       </div>
-      <div className="mt-2">{tab === "markets" ? <Strategies embedded /> : <StocksTab />}</div>
+      <div className="mt-2">{tab === "markets" ? <Strategies embedded /> : tab === "stocks" ? <StocksTab /> : <PriceMap />}</div>
     </div>
   );
 }

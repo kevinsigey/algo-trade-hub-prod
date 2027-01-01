@@ -198,3 +198,24 @@ def _build_trials(supabase) -> dict:
                 row.update(_row(id_, name, tests, needed, unit))
         out.append(row)
     return {"trials": out}
+
+
+@router.get("/api/calibration-map", tags=["Strategies"])
+def get_calibration_map():
+    """Kalshi calibration map (Strategy Lab, Price map tab): where the market's
+    own price is biased and whether that survives the spread and fee. Built
+    nightly by a host cron running tradehub/sql/calibration_map.sql in the DB
+    container; this only serves the file. Missing or unreadable is a 503."""
+    import json
+    import os
+    from pathlib import Path
+
+    from fastapi import HTTPException
+
+    path = Path(os.environ.get("TRADEHUB_CALIBRATION_MAP", "/cache/calibration_map.json"))
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        raise HTTPException(503, detail="calibration map not built yet (nightly job)")
+    except (OSError, ValueError) as exc:
+        raise HTTPException(503, detail=f"calibration map unreadable: {exc}")

@@ -40,3 +40,4 @@ Newest first. One line per change: what changed, why, the measured effect. Add a
 - 2026-12-31: weather journals stop failing hourly — a market Kalshi has delisted (KXRAIN-26OCT30-PHX) is skipped like a voided one instead of crashing the settle step.
 - 2026-12-31: silver late entry marked dropped on the 15-minute scoreboard (tick replay: paper +7.8c → ~0c at real prices), plus a What we learned line.
 - 2026-12-31: /api/crypto/sniper-verdict 503 fixed — default snapshot path pointed one folder too deep (tradehub/api/data); test now covers the default path.
+- 2026-12-31: Strategy Lab → Price map tab: Kalshi's own price vs settlement for 21 markets × 10 price bands, with taker P&L after spread and fee (clustered by event); leads need z ≥ 3 and 30+ events. Nightly host cron runs tradehub/sql/calibration_map.sql.
