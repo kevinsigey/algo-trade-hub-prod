@@ -39,3 +39,4 @@ Newest first. One line per change: what changed, why, the measured effect. Add a
 - **Health alerts once, not hourly** (Kevin, Dec 30): `alert_on_failures` sends a problem list only when it changes, plus one "all clear" when it empties; the last list sent is kept in `/cache/health_alert_last.txt`.
 - 2026-12-31: weather journals stop failing hourly — a market Kalshi has delisted (KXRAIN-26OCT30-PHX) is skipped like a voided one instead of crashing the settle step.
 - 2026-12-31: silver late entry marked dropped on the 15-minute scoreboard (tick replay: paper +7.8c → ~0c at real prices), plus a What we learned line.
+- 2026-12-31: /api/crypto/sniper-verdict 503 fixed — default snapshot path pointed one folder too deep (tradehub/api/data); test now covers the default path.

@@ -95,6 +95,18 @@ def test_verdict_endpoint_serves_the_snapshot_and_503s_when_missing(tmp_path, mo
     assert "sniper_regrade" in missing.json()["detail"]
 
 
+def test_verdict_endpoint_default_path_is_the_committed_snapshot(monkeypatch):
+    # Dec 31: the default resolved to tradehub/api/data/ and 503'd live.
+    from fastapi.testclient import TestClient
+
+    from tradehub.api import main
+
+    monkeypatch.delenv("TRADEHUB_SNIPER_VERDICT", raising=False)
+    r = TestClient(main.app).get("/api/crypto/sniper-verdict")
+    assert r.status_code == 200, r.text
+    assert r.json()["overall"]["count"] > 0
+
+
 def test_board_endpoint_delegates_to_the_board_builder(monkeypatch):
     from fastapi.testclient import TestClient
 
