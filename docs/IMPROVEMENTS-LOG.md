@@ -41,3 +41,4 @@ Newest first. One line per change: what changed, why, the measured effect. Add a
 - 2026-12-31: silver late entry marked dropped on the 15-minute scoreboard (tick replay: paper +7.8c → ~0c at real prices), plus a What we learned line.
 - 2026-12-31: /api/crypto/sniper-verdict 503 fixed — default snapshot path pointed one folder too deep (tradehub/api/data); test now covers the default path.
 - 2026-12-31: Strategy Lab → Price map tab: Kalshi's own price vs settlement for 21 markets × 10 price bands, with taker P&L after spread and fee (clustered by event); leads need z ≥ 3 and 30+ events. Nightly host cron runs tradehub/sql/calibration_map.sql.
+- 2026-12-31: new paper test v10-silver-cheap-yes-shadow: silver 15m, buy NO when YES ≤ 10¢ at minutes 2–5 (price-map lead, tick replay +3.4 to +5.2¢); scored from Jan 1 03:00 UTC, board-wide band.

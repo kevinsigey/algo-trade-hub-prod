@@ -295,7 +295,7 @@ def test_fills_reads_four_columns_and_keeps_only_the_minutes_something_trades_at
     got = _fills(None, [{"series": "KXWTI15M", "close_time": "c1"}], {5, 12})
     assert got == {("KXWTI15M", "c1", 5): {"yes": 50, "no": 5}, ("KXWTI15M", "c1", 12): {"yes": 120, "no": 12}}
     assert asked == ["close_time,elapsed_min,yes_ask_size,no_ask_size"]
-    assert {5, 6, 11, 12, 13} == _fill_minutes()
+    assert {2, 3, 4, 5, 6, 11, 12, 13} == _fill_minutes()  # 2-4: silver cheap-YES (Dec 31)
 
 
 def test_the_account_replay_does_not_depend_on_read_order():

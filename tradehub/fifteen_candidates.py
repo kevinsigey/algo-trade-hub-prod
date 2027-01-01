@@ -162,6 +162,8 @@ GAS_BAND_FAMILY = 2             # the prereg's own family: these two candidates
 SIDE50_LATE_PREREG_AT = datetime(2026, 12, 2, 0, 0, tzinfo=UTC)
 SILVER_LATE_PREREG_AT = datetime(2026, 12, 9, 1, 0, tzinfo=UTC)
 FAVOURITES_PREREG_AT = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+CHEAP_YES_PREREG_AT = datetime(2027, 1, 1, 3, 0, tzinfo=UTC)
+CHEAP_YES_MAX_MID = 0.10
 _N = __import__("statistics").NormalDist()
 
 
@@ -212,6 +214,21 @@ def gas_move_gate_row(row: dict) -> dict | None:
     return row if abs(z) * math.sqrt(t / WINDOW_MINUTES) >= GAS_MOVE_GATE else None
 
 
+
+def cheap_yes_no_row(row: dict) -> dict | None:
+    """Buy NO when YES is a long shot (mid <= 10c), whatever the model says
+    (price-map lead, 2026-12-31): NO at 1 - yes_bid, fee-netted. edge_net is
+    set to 1.0 so the dial's bar never filters; the price is the whole rule."""
+    from tradehub import oil_fifteen_rule as rule
+    bid, ask, outcome = row.get("yes_bid"), row.get("yes_ask"), row.get("outcome")
+    if bid is None or ask is None or outcome is None or float(bid) <= 0:
+        return None
+    if (float(bid) + float(ask)) / 2 > CHEAP_YES_MAX_MID:
+        return None
+    cost = round(1 - float(bid), 4)
+    return {**row, "side": "no", "side_cost": cost, "edge_net": 1.0,
+            "pnl": rule.pnl("no", cost, int(outcome))}
+
 CANDIDATES.update({
     "v6-gas-basis-shadow": Candidate(
         default=None,
@@ -244,6 +261,14 @@ CANDIDATES.update({
         default=None,
         per_series={s: Dial((LIVE_MINUTE, LIVE_MINUTE), 0.10, min_cost=0.50) for s in (WTI, BRENT)},
         prereg_at=FAVOURITES_PREREG_AT, band_family=BOARD_FAMILY),
+    # Silver long-shot fade (Kevin, 2026-12-31; prereg
+    # docs/superpowers/specs/2026-12-31-silver-cheap-yes-prereg.md): buy NO
+    # when YES is priced 10c or less at minutes 2-5 (10-13 min before close).
+    # Found on the price map (best of ~250 cells), so the band is board-wide.
+    "v10-silver-cheap-yes-shadow": Candidate(
+        default=None,
+        per_series={SILVER: Dial((2, 5), 0.10, transform=cheap_yes_no_row)},
+        prereg_at=CHEAP_YES_PREREG_AT, band_family=BOARD_FAMILY),
 })
 
 

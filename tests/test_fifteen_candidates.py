@@ -311,3 +311,22 @@ def test_favourites_trade_oil_sides_costing_50c_or_more():
         assert fc.candidate_trade([row(0.50)], c, s) is not None
         assert fc.candidate_trade([row(0.45)], c, s) is None       # long shot refused
         assert fc.candidate_trade([{**row(0.6), "side_cost": None}], c, s) is None
+
+
+def test_silver_cheap_yes_buys_no_when_yes_is_a_long_shot():
+    from datetime import UTC, datetime
+
+    from tradehub import fifteen_candidates as fc
+    c = fc.CANDIDATES["v10-silver-cheap-yes-shadow"]
+    assert all(c.dial_for(s) is None for s in (fc.WTI, fc.BRENT, fc.GOLD, fc.NATGAS, fc.COPPER))
+    assert c.prereg_at == datetime(2027, 1, 1, 3, tzinfo=UTC) and c.band_family == fc.BOARD_FAMILY
+    # No model trade needed: side is None on the raw row, the price alone decides.
+    row = lambda k, bid, ask, out=0: {"offset_min": k, "side": None, "yes_bid": bid, "yes_ask": ask,
+                                      "outcome": out, "pnl": None, "edge_net": None}
+    t = fc.candidate_trade([row(1, 0.05, 0.06), row(3, 0.06, 0.07), row(4, 0.02, 0.03)], c, fc.SILVER)
+    assert t["offset_min"] == 3 and t["side"] == "no" and t["side_cost"] == 0.94   # minute 1 is outside 2-5
+    assert 0.05 < t["pnl"] < 0.06                                                  # 6c minus ~0.4c fee
+    assert fc.candidate_trade([row(3, 0.06, 0.07, out=1)], c, fc.SILVER)["pnl"] < -0.9
+    assert fc.candidate_trade([row(3, 0.10, 0.12)], c, fc.SILVER) is None          # mid 11c
+    assert fc.candidate_trade([row(6, 0.05, 0.06)], c, fc.SILVER) is None          # too late
+    assert fc.candidate_trade([row(3, 0.0, 0.02)], c, fc.SILVER) is None           # no bid to sell into
