@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 vi.mock("@/pages/Strategies", () => ({ default: ({ embedded }: { embedded?: boolean }) => <div>markets body {String(embedded)}</div> }));
 vi.mock("@/components/RequireAdmin", () => ({ sessionToken: async () => null }));
 vi.mock("@/pages/lab/StocksTab", () => ({ default: () => <div>stocks body</div> }));
+vi.mock("@/pages/lab/PriceMap", () => ({ default: () => <div>map body</div> }));
 
 import StrategyLab from "@/pages/StrategyLab";
 
@@ -22,6 +23,12 @@ describe("Strategy Lab", () => {
   it("?tab=stocks renders the stock board", () => {
     at("/strategies?tab=stocks");
     expect(screen.getByText("stocks body")).toBeInTheDocument();
+  });
+
+  it("?tab=map renders the price map (2026-12-31)", () => {
+    at("/strategies?tab=map");
+    expect(screen.getByText("map body")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Price map" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("switches tabs from the control, which sits with the title", () => {
