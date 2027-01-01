@@ -338,3 +338,19 @@ def test_markout_read_finds_a_raw_shadows_entry_minute_from_its_freeze_time():
               for d in range(days)]
     got = markout_read(trades, mids, close_of)
     assert got["n"] == days and got["cents"] == 6.0
+
+
+def test_price_only_candidate_scores_windows_the_model_sat_out():
+    """Silver cheap-YES ignores the model, so a window with no model trade still counts (2026-12-31)."""
+    from tradehub.fifteen_board import _candidate_trades
+
+    def rows(close, out, bid):
+        return [{"series": "KXSILVER15M", "target": f"kalshi:{close}", "close_time": close, "offset_min": k,
+                 "side": None, "side_cost": None, "edge_net": None, "pnl": None, "prob_up": 0.05,
+                 "yes_bid": bid, "yes_ask": bid + 0.01, "outcome": out} for k in range(16)]
+    offsets = rows("2027-01-02T15:00:00+00:00", 0, 0.05) + rows("2027-01-02T15:15:00+00:00", None, 0.05) \
+        + rows("2027-01-02T15:30:00+00:00", 1, 0.40)
+    got = _candidate_trades(None, offsets, {})["v10-silver-cheap-yes-shadow"]["KXSILVER15M"]
+    trades, sat_out, short = got
+    assert [(t["side"], t["cost"], t["offset"]) for t in trades] == [("no", 0.95, 2)]
+    assert len(sat_out) == 1 and short == 0      # the 40c window sat out; the unsettled one is not scored
