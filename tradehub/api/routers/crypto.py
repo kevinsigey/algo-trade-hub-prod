@@ -72,7 +72,7 @@ def get_sniper_verdict():
 
     path = _Path(_os.environ.get(
         "TRADEHUB_SNIPER_VERDICT",
-        str(_Path(__file__).resolve().parents[1] / "data" / "sniper_verdict.json"),
+        str(_Path(__file__).resolve().parents[2] / "data" / "sniper_verdict.json"),
     ))
     try:
         return _json.loads(path.read_text())
